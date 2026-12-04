@@ -24,14 +24,18 @@ class HooksConfig(unittest.TestCase):
                 for h in group["hooks"]:
                     self.assertEqual(h["type"], "command")
                     self.assertEqual(h["command"], "sh")  # exec form: no shell quoting of the plugin path
-                    self.assertEqual(h["args"], ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", event])
+                    self.assertEqual(h["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", event])
                     self.assertLessEqual(h["timeout"], 15)
-        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "bin", "nsit-hook")))
+        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "nsit-hook")))
 
     def test_scripts_have_lf_endings(self):
-        for name in ("nsit", "nsit-hook"):
-            with open(os.path.join(PLUGIN, "bin", name), "rb") as f:
-                self.assertNotIn(b"\r\n", f.read(), name)
+        for rel in ("bin/nsit", "scripts/nsit-hook"):
+            with open(os.path.join(PLUGIN, *rel.split("/")), "rb") as f:
+                self.assertNotIn(b"\r\n", f.read(), rel)
+
+    def test_only_the_cli_is_on_claudes_path(self):
+        # Claude Code puts a plugin's bin/ on the Bash tool's PATH (seen in the spike), so keep it to `nsit`.
+        self.assertEqual(sorted(os.listdir(os.path.join(PLUGIN, "bin"))), ["nsit"])
 
 
 class HookEntry(unittest.TestCase):
@@ -78,7 +82,7 @@ class Wrappers(unittest.TestCase):
             p.cleanup()
 
     def test_hook_wrapper(self):
-        out = subprocess.run(["sh", os.path.join(PLUGIN, "bin", "nsit-hook"), "Stop"], input="{}",
+        out = subprocess.run(["sh", os.path.join(PLUGIN, "scripts", "nsit-hook"), "Stop"], input="{}",
                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         self.assertEqual(out.returncode, 0, out.stderr)
 
@@ -91,7 +95,7 @@ class Wrappers(unittest.TestCase):
         sh = shutil.which("sh")
         self.addCleanup(shutil.rmtree, bindir, True)
         for event, expect in (("SessionStart", "python3 is not installed"), ("PreToolUse", "")):
-            out = subprocess.run([sh, os.path.join(PLUGIN, "bin", "nsit-hook"), event], input="{}", env=env,
+            out = subprocess.run([sh, os.path.join(PLUGIN, "scripts", "nsit-hook"), event], input="{}", env=env,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(out.returncode, 0, out.stderr)
             if expect:

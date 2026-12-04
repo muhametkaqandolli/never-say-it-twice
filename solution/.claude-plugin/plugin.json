@@ -1,5 +1,7 @@
 {
   "name": "never-say-it-twice",
   "version": "0.1.0",
-  "description": "Learns your project as you work: keeps each rule with why, who said it and where it applies, ends rules when they stop being true, and blocks a rule that keeps getting broken."
+  "description": "Learns your project as you work: keeps each rule with why, who said it and where it applies, ends rules when they stop being true, and blocks a rule that keeps getting broken.",
+  "author": { "name": "muhametkaqandolli" },
+  "network": { "hosts": [] }
 }

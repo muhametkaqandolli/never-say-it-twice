@@ -252,16 +252,25 @@ Established by looking, on Fri 4 Dec 2026:
   - PreToolUse denies a call with `hookSpecificOutput.permissionDecision: "deny"` and a `permissionDecisionReason`.
   - UserPromptSubmit can add context but can't change the prompt, and a timed-out UserPromptSubmit hook's output is thrown away.
   - Prompt hooks (`type: "prompt"`) and experimental agent hooks exist. We don't use them.
+- **From the spike** (Claude Code 2.1.336 in WSL Ubuntu, `claude -p`, loaded the way `try-plugin` loads a plugin, Fri 4 Dec):
+  - All six events we rely on fire headless: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop. So the scenario runner can rely on them.
+  - `additionalContext` from SessionStart and from UserPromptSubmit both reach Claude.
+  - A PreToolUse `deny` stops the call, and Claude sees the `permissionDecisionReason` word for word.
+  - A Stop hook's `"decision": "block"` with a reason makes Claude continue. The second Stop arrives with `stop_hook_active`. Under `-p` the printed result is then the continuation's message.
+  - A failing command fires PostToolUseFailure with an `error` field. A denied call fires neither PostToolUse nor PostToolUseFailure.
+  - **A plugin's `bin/` folder is on the Bash tool's PATH.** So Claude calls the CLI as plain `nsit`, and the hook runner lives in `scripts/` so it stays off that PATH. `claude plugin validate` warns that the claude.ai plugin directory refuses `bin/`, which doesn't affect installing from GitHub.
+  - Hooks get `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_DATA` (`~/.claude/plugins/data/<plugin>-<marketplace>`).
+  - **Block comments in CLAUDE.md are stripped, including one directly under a list line**, so Claude never sees the bookkeeping comments.
+  - `claude plugin validate solution` passes. `"network": {"hosts": []}` in `plugin.json` is accepted as an explicit "reaches no hosts".
 
 ## Risks
 
 - **python3 might be missing on the scoring machine** (Q4). My understanding, still unverified, is that macOS ships python3 with the Xcode Command Line Tools, which also provide git. Mitigation: the sh guard warns visibly, and we ask the organisers.
-- **Hooks under `claude -p` are unverified** (Q14). The scenario runner depends on them firing headless. Check this on day 1 with a throwaway hook.
 - **Windows-to-Linux traps** (Q1). CRLF endings or a lost executable bit silently break hooks on Linux. Mitigation: `.gitattributes` with `eol=lf`, scripts called through `python3`, and every test run in WSL.
 - **The repo stays private until Tuesday evening** (Q17). If the switch to public is forgotten, the judges can't install or score it. Mitigation: it's a fixed step in Tuesday's plan, followed immediately by an install test from a fresh checkout. A reminder is worth setting.
 - **Keyword capture misses some phrasings** (Q3). Mitigation: a broad keyword list, the Stop guard, and scenario tests with varied wording.
 - **False alarms from references read out of prose** (Q8, Q13). Mitigation: the git-history test, and the plugin only suggests fixes.
-- **A CLAUDE.md comment can drift from its line** after a person edits the line (Q5). Mitigation: the staleness check compares each comment with the line above it. Also unverified: whether a block comment placed directly under a list item counts as block-level and gets stripped. Check this on day 1.
+- **A CLAUDE.md comment can drift from its line** after a person edits the line (Q5). Mitigation: the staleness check compares each comment with the line above it. (The spike confirmed that a comment directly under a list line is stripped.)
 - **The first break of a rule still goes through** (Q9). Mitigation: rules about destructive actions block from the first time.
 - **A secret in an unknown shape could slip past the filter** (Q12). Mitigation: `.env` values, an entropy check, and planted-secret tests. One leak scores 0.
 - **Scenario runs spend your own Claude usage** (Q14). Mitigation: run one job at a time; unit tests do the daily checking.
@@ -277,9 +286,17 @@ None. Every question was answered.
 ## Open threads
 
 - **Where is "the kit's practice app" for the demo video**, and does the scoring machine have python3? Ask both in one message in #hackathon-2026. I'll draft it; you post it.
-- **Do hooks fire under `claude -p`?** Verify on day 1 before building the scenario runner around it.
 - **Which public repo we use.** I shortlist three that match Q21 on build day; you pick.
-- **Exact file names** for the store, index and archive inside the project, for example `.claude/never-say-it-twice/`, and for the plugin-written `.claude/rules/` files. To settle while building the CLI on day 1.
+
+Settled on build day:
+- **Hooks under `claude -p`** fire. See Verified facts, "From the spike".
+- **File names inside a project:**
+  - **CLAUDE.md:** project-wide rules go under a `## Agreed rules` heading, each with an `<!-- nsit:rN | who | when | source … -->` comment.
+  - **Folder rules:** `.claude/rules/never-say-it-twice/rN-<slug>.md`.
+  - **Store:** `.claude/never-say-it-twice/store/rN-<slug>.md`.
+  - **Index:** `.claude/never-say-it-twice/index.json`.
+  - **Archive:** `.claude/never-say-it-twice/archive.md`.
+  - **Session state:** `.claude/never-say-it-twice/.state/`, kept out of git by its own `.gitignore`.
 
 ## Plan: what we need to do
 
