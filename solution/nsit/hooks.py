@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from . import capture, ending, enforce, failures, stale, state, triggers
+from . import capture, ending, enforce, failures, stale, state, tidy, triggers
 from . import places as P
 from . import rules as R
 from . import similar as S
@@ -57,23 +57,57 @@ def session_start(data, root):
     items = _stale_for_session(root, sid, files, index, redactor)
     if items:
         notes.append(stale.note(items))
+    untidy = _for_session("tidy", root, sid, files, index, redactor)  # job 5
+    if untidy:
+        notes.append(tidy.note(untidy))
     if not notes:
         return out or None
     out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": redactor.text("\n\n".join(notes))}
     return out
 
 
-def _stale_for_session(root, sid, files, index, redactor):
-    """Stale instructions not yet reported in this session; remembered so Stop can check they were seen to."""
+# What the session-start pass reports, and Stop checks was seen to: (scan, key, stop reason, state file, sessions).
+FINDINGS = {
+    "stale": (stale.scan, stale.key, stale.stop_reason, stale.REPORTED, stale.MAX_REPORTS),
+    "tidy": (lambda root, files, index: tidy.scan(root, files, index, everything=False),
+             tidy.key, tidy.stop_reason, tidy.REPORTED, tidy.MAX_REPORTS),
+}
+
+
+def _for_session(kind, root, sid, files, index, redactor):
+    """Findings not yet reported in this session; the ones to fix now are remembered for the Stop check."""
     if not P.instruction_files(root) and not index.active():
         return []
+    scan, key, _, where, most = FINDINGS[kind]
     sess = state.session(root, sid)
-    known = (sess.get("stale") or {}).get("keys") or []
-    items = stale.fresh(root, sid, stale.scan(root, files, index), redactor, already=known)
-    if items:
-        sess["stale"] = {"keys": known + [it["id"] for it in items], "revision": index.revision, "asked": False}
+    known = (sess.get(kind) or {}).get("keys") or []
+    items = stale.fresh(root, sid, scan(root, files, index), redactor, already=known, where=where, keyfn=key, most=most)
+    now = [it["id"] for it in items if it.get("fix_now", True)]
+    if now:
+        sess[kind] = {"keys": known + now, "revision": index.revision, "asked": False}
         state.save_session(root, sid, sess, redactor)
     return items
+
+
+def _stale_for_session(root, sid, files, index, redactor):
+    return _for_session("stale", root, sid, files, index, redactor)
+
+
+def _left_as_they_were(sess, root, files, index):
+    """Stop's check: findings reported for fixing now, untouched since, and still there. Asks once per session."""
+    reasons = []
+    for kind, (scan, key, stop_reason, _, _) in FINDINGS.items():
+        st = sess.get(kind) or {}
+        if not st.get("keys") or st.get("asked"):
+            continue
+        st["asked"] = True
+        if st.get("revision") != index.revision:
+            continue  # something was kept, updated or retired since: Claude saw to it
+        keys = set(st["keys"])
+        left = [it for it in scan(root, files, index) if key(it) in keys]
+        if left:
+            reasons.append(stop_reason(left))
+    return reasons
 
 
 @handler("UserPromptSubmit")
@@ -187,8 +221,8 @@ def post_tool_use_failure(data, root):
 
 @handler("Stop")
 def stop(data, root):
-    """Jobs 1, 2 and 4: hold the turn open once if a rule-like prompt, a failure and its fix, or a stale
-    instruction reported at session start was left as it was."""
+    """Jobs 1, 2, 4 and 5: hold the turn open once if a rule-like prompt, a failure and its fix, or a stale or
+    untidy instruction reported at session start was left as it was."""
     sid = data.get("session_id")
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
@@ -198,13 +232,8 @@ def stop(data, root):
     found = failures.pairs(sess, revision)
     if found:
         failures.mark_asked(sess)
-    left, asked_now = [], False
-    st = sess.get("stale") or {}
-    if st.get("keys") and not st.get("asked"):
-        st["asked"] = asked_now = True  # asked once per session at most
-        if st.get("revision") == revision:  # nothing was kept, updated or retired since they were reported
-            keys = set(st["keys"])
-            left = [it for it in stale.scan(root, files, index) if stale.key(it) in keys]
+    asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)
+    left = _left_as_they_were(sess, root, files, index) if asked_now else []
     if not (pending or found or asked_now):
         return None
     state.save_session(root, sid, sess, Redactor(root))
@@ -219,8 +248,7 @@ def stop(data, root):
             "with a one-line note saying so." % pending.get("cue", ""))
     if found:
         reasons.append(failures.stop_reason(found))
-    if left:
-        reasons.append(stale.stop_reason(left))
+    reasons += left
     if not reasons:
         return None
     return {"decision": "block", "reason": " ".join(reasons)}

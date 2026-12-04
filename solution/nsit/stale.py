@@ -356,18 +356,18 @@ def key(item):
     return "%s|%s|%s" % (item["ref"].rsplit(":", 1)[0], item["what"], item["key"])
 
 
-def fresh(root, sid, items, redactor, already=()):
-    """Items to report in this session: not reported here yet, and seen in fewer than MAX_REPORTS sessions."""
-    path = os.path.join(root, *REPORTED.split("/"))
+def fresh(root, sid, items, redactor, already=(), where=REPORTED, keyfn=None, most=MAX_REPORTS):
+    """Items to report in this session: not reported here yet, and seen in fewer than `most` sessions."""
+    path = os.path.join(root, *where.split("/"))
     seen = read_json(path)
     out = []
     for it in items:
-        it["id"] = k = key(it)
+        it["id"] = k = (keyfn or key)(it)
         sessions = seen.get(k) or []
-        if k in already or (sid not in sessions and len(sessions) >= MAX_REPORTS):
+        if k in already or (sid not in sessions and len(sessions) >= most):
             continue
         if sid not in sessions:
-            seen[k] = (sessions + [sid])[-MAX_REPORTS:]
+            seen[k] = (sessions + [sid])[-most:]
         out.append(it)
     if out:
         write_json(root, path, seen, redactor)

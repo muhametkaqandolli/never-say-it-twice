@@ -10,7 +10,8 @@
   list      list rules; show prints one rule in full
   failures  list failed commands the hooks saved, to keep a lesson from one with add --failure fN
   update    swap a reference that moved (a path, a script) in one line or rule, keeping the rest
-  check     retire rules whose end came, and list ends to judge and instructions gone stale
+  check     retire rules whose end came; list ends to judge, stale instructions and what to tidy
+  move      give a rule a narrower place, such as a CLAUDE.md line for one folder into a paths: rule
 
 Text can come as flags or as JSON on stdin (--json -), which avoids shell quoting.
 Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 similar rules found, 4 not found.
@@ -25,6 +26,7 @@ from . import ending as E
 from . import failures as F
 from . import places as P
 from . import stale as ST
+from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
@@ -297,11 +299,18 @@ def cmd_add(ctx, args):
         if hits:
             print("Not added yet: these rules look related to the new one.")
             _print_similar(hits)
-            print("If one of them says the same thing or is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
+            print("If one of them already says this and still holds, add nothing: the rule is kept once. "
+                  "Use `replace <id or FILE:LINE>` only to give it a reason or a scope it lacks.")
+            print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
             print("If the new rule is different from all of them, run the same add again with --force.")
             return EXIT_SIMILAR
     rec = ctx.clean_record(_new_from_args(ctx, args))
     ctx.changes += P.place(ctx.files, rec, target=args.file)
+    if rec["place"] == "inline":
+        n = len(ctx.files.read(rec["file"]).splitlines())
+        if n > T.LONG:
+            ctx.notes.append("Note: %s has %d lines now; Claude Code's guidance is under %d. `nsit check` lists lines "
+                             "to move into folder rules or retire." % (rec["file"], n, T.LONG))
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]))
@@ -594,6 +603,58 @@ def cmd_check(ctx, args):
             print("        fix: %s" % it["fix"])
     else:
         print("No stale instructions found.")
+    untidy = T.scan(ctx.root, ctx.files, ctx.index)
+    if untidy:
+        print("Could be cleaner:")
+        for it in untidy:
+            print("  %s: %s" % (it["kind"], it["evidence"]))
+            print("        fix: %s" % it["fix"])
+    else:
+        print("No duplicates, contradictions or misplaced lines found.")
+    return EXIT_OK
+
+
+def cmd_move(ctx, args):
+    paths = _list_arg(args.paths)
+    words = [w.lower() for w in _list_arg(args.words)]
+    tools = _tool_triggers(args.on)
+    if not (paths or words or tools):
+        raise Fail("say where it applies now: --paths, --words or --on")
+    reason = clean_text(args.reason) or "It applies only there, so it should load only there, not in every session."
+    rec, line = ctx.resolve(args.ref)
+    if line is not None:  # a line a person wrote: keep their words, who and when
+        path, i = line
+        before = ctx.files.read(path).splitlines()[i]
+        rule, _, why = P.strip_mark(before).partition(" Why: ")
+        b = P.blame(ctx.root, path, i + 1)
+        who, when = b if b else (person(ctx.root), now_iso())
+        rec = R.new_record(ctx.index.new_id(), rule, why, who, when,
+                           {"kind": "file", "text": "%s:%d, written %s" % (path, i + 1, "by " + b[0] if b else "before the plugin")},
+                           paths=paths, words=words, tools=tools, anchors=_anchors(ctx.root, rule, []), origin="person")
+        rec["text"] = rule.strip()
+        ctx.clean_record(rec)
+        leave = clean_text(args.leave) if args.leave else None
+        if leave:  # the line also describes the project: that part stays where every session reads it
+            indent = re.match(r"\s*(?:[-*+]\s+|\d+[.)]\s+)?", before).group(0)
+            leave = leave if leave.startswith(indent) else indent + leave.lstrip("-*+ ")
+            rec["left"] = leave[len(indent):].strip()  # said on purpose in both places: not a duplicate
+        ctx.changes.append(P.remove_line(ctx.files, path, i, leave=leave))
+        ctx.changes += P.place(ctx.files, rec)
+        ref = "%s:%d" % (path, i + 1)
+    else:
+        if rec.get("status") != "active":
+            raise Fail("%s is %s; nothing to move" % (rec["id"], rec["status"]))
+        before = "%s in %s (%s)" % (rec["text"], rec.get("file"), R.scope_label(rec))
+        ctx.changes += P.unplace(ctx.files, rec)
+        rec["scope"] = {"paths": paths, "words": words, "tools": tools}
+        ctx.changes += P.place(ctx.files, rec)
+        rec.setdefault("updates", []).append({"when": now_iso(), "from": before, "to": rec["file"], "reason": reason})
+        ref = rec["id"]
+    after = "%s in %s (%s)" % (rec["text"], rec["file"], R.scope_label(rec))
+    ctx.changes.append(P.archive_update(ctx.files, ref, before, after, "Moved. " + reason))
+    ctx.index.put(rec)
+    ctx.save()
+    _print_changes(ctx, "Moved %s to %s as %s (%s)" % (ref, rec["file"], rec["id"], R.scope_label(rec)))
     return EXIT_OK
 
 
@@ -692,8 +753,17 @@ def build_parser():
     p.add_argument("--reason", help="why (default: the evidence the stale check found)")
     p.set_defaults(func=cmd_update)
 
-    p = sub.add_parser("check", help="retire ended rules; list ends to judge and stale instructions")
+    p = sub.add_parser("check", help="retire ended rules; list ends to judge, stale instructions and what to tidy")
     p.set_defaults(func=cmd_check)
+
+    p = sub.add_parser("move", help="give a rule a narrower place: a folder, a task or a moment")
+    p.add_argument("ref", help="FILE:LINE or a rule id")
+    p.add_argument("--paths", action="append", help="file globs it applies to")
+    p.add_argument("--words", action="append", help="prompt words that bring it up")
+    p.add_argument("--on", action="append", help="Tool:pattern that brings it up before a call")
+    p.add_argument("--reason", help="why it moves (default: it applies only there)")
+    p.add_argument("--leave", help="for a line that also describes the project: the description to leave in its place")
+    p.set_defaults(func=cmd_move)
 
     p = sub.add_parser("failures", help="list failed commands the hooks saved")
     p.add_argument("--last", type=int, default=10, help="how many, newest last (default 10)")

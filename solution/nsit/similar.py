@@ -28,8 +28,38 @@ FAMILIES = {
     "language": {"typescript", "javascript", "python", "rust"},
 }
 MEMBER_OF = {m: fam for fam, members in FAMILIES.items() for m in members}
+# Names for the same tool: `npx vitest` and `npm run dev` don't disagree about the package manager.
+ALIASES = {"npx": "npm", "pnpx": "pnpm", "postgresql": "postgres", "mongo": "mongodb"}
+NEGATION = re.compile(r"\b(?:not|never|no|don'?t|do not|instead of|rather than|avoid|stop using|drop|dropped|replaced?)\s+"
+                      r"(?:(?!(?:for|with|to|by|favou?r|of)\b)\w+\s+){0,2}$")
+
+
+def canonical(word):
+    return ALIASES.get(word, word)
+
+
+EXECUTORS = {"npx", "pnpx", "bunx"}  # run a tool under any package manager: no stance on which one to use
+
+
+def _named(text, family):
+    """(member, negated) for each member of a family a line names, in order."""
+    low = (text or "").lower()
+    return [(canonical(m.group(0)), bool(NEGATION.search(low[:m.start()])))
+            for m in re.finditer(r"[a-z0-9]+", low)
+            if m.group(0) not in EXECUTORS and MEMBER_OF.get(canonical(m.group(0))) == family]
+
+
+def prefers(text, family):
+    """The member of a family a line says to use: the first one it names that is not negated."""
+    return next((name for name, negated in _named(text, family) if not negated), None)
+
+
+def negates(text, family):
+    """The members of a family a line says not to use."""
+    return {name for name, negated in _named(text, family) if negated}
 
 DUPLICATE_SCORE = 0.5
+DIRECTIVE = re.compile(r"\b(?:do not|don'?t|never|always|must not|mustn'?t|should not|shouldn'?t|avoid)\b", re.I)
 
 
 def _stem(word):
@@ -57,20 +87,26 @@ def members(text):
     """The family members a text names, grouped by family."""
     found = {}
     for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
+        w = canonical(w)
         fam = MEMBER_OF.get(w)
         if fam:
             found.setdefault(fam, set()).add(w)
     return found
 
 
+def overlap(a, b):
+    """How much two token sets say the same, 0 to 1."""
+    if not (a and b):
+        return 0.0
+    inter = len(a & b)
+    if inter < 2:  # one shared word is chance; containment weighs more, so a short rule inside a long one counts
+        return 0.0
+    return 0.4 * inter / len(a | b) + 0.6 * inter / min(len(a), len(b))
+
+
 def compare(a_text, b_text):
     """(score, reason) for two rule texts; reason is None when they look unrelated."""
-    a, b = tokens(a_text), tokens(b_text)
-    score = 0.0
-    if a and b:
-        inter = len(a & b)
-        if inter >= 2:  # one shared word is chance; containment weighs more, so a short rule inside a long one counts
-            score = 0.4 * inter / len(a | b) + 0.6 * inter / min(len(a), len(b))
+    score = overlap(tokens(a_text), tokens(b_text))
     if score >= DUPLICATE_SCORE:
         return score, "says nearly the same"
     ma, mb = members(a_text), members(b_text)
@@ -78,6 +114,11 @@ def compare(a_text, b_text):
         if ma[fam] != mb[fam]:
             names = sorted(ma[fam] | mb[fam])
             return max(score, 0.4), "same subject (%s: %s)" % (fam, ", ".join(names))
+    # Two rules about one path may say the same in other words ("never edit `src/components/ui/`" and
+    # "`src/components/ui/`: do not modify these"). A description that only names the path is no rule.
+    paths = sorted(w for w in tokens(a_text) & tokens(b_text) if "/" in w)
+    if paths and DIRECTIVE.search(a_text or "") and DIRECTIVE.search(b_text or ""):
+        return max(score, 0.4), "same subject (both are rules about %s)" % paths[0]
     return score, None
 
 

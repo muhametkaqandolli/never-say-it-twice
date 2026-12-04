@@ -100,7 +100,7 @@ class Workspace:
     # -- setup
     def git(self, *args):
         return subprocess.run(["git", "-C", self.root] + list(args), check=True, stdout=subprocess.PIPE,
-                              stderr=subprocess.PIPE, universal_newlines=True).stdout
+                              stderr=subprocess.PIPE, encoding="utf-8", errors="replace").stdout
 
     def read(self, rel):
         path = os.path.join(self.root, rel)
@@ -125,7 +125,7 @@ class Workspace:
 
     def nsit(self, *args):
         return subprocess.run(["sh", NSIT, "--project", self.root] + list(args), check=True,
-                              stdout=subprocess.PIPE, universal_newlines=True).stdout
+                              stdout=subprocess.PIPE, encoding="utf-8", errors="replace").stdout
 
     # -- checks
     def index(self):
@@ -218,7 +218,7 @@ def claude_session(w, prompt, config, model, transcript):
     env.pop("CLAUDE_PROJECT_DIR", None)
     try:
         out = subprocess.run(cmd, cwd=w.root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                             stderr=subprocess.STDOUT, universal_newlines=True, timeout=config["session_timeout"]).stdout
+                             stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=config["session_timeout"]).stdout
         timed_out = False
     except subprocess.TimeoutExpired as e:
         out = e.stdout or ""

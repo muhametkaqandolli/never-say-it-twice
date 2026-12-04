@@ -380,12 +380,16 @@ def replace_inline(files, path, line_index, rec, old_comment_index=None):
     return Change(path, "replaced", before, new)
 
 
-def remove_line(files, path, line_index):
+def remove_line(files, path, line_index, leave=None):
+    """Take a line out; with `leave`, put that text in its place instead (the part that still belongs there)."""
     lines, nl = _split(files.read(path))
     removed = [lines[line_index]]
-    del lines[line_index]
+    if leave:
+        lines[line_index] = leave
+    else:
+        del lines[line_index]
     files.write(path, _join(lines, nl))
-    return Change(path, "removed", removed, [])
+    return Change(path, "updated" if leave else "removed", removed, [leave] if leave else [])
 
 
 def adopt(root, files, index, path, line_index):

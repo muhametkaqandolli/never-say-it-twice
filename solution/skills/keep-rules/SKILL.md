@@ -44,7 +44,8 @@ Run each `nsit` command on its own. It prints what it did, including when it sto
 
 `nsit add` first lists rules that look related, and stops with exit code 3. Then do one of these:
 
-- if one says the same thing or is now wrong, replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote;
+- if one already says the same and still holds, add nothing, and tell the person it was already kept. Replace it only to give it a reason or a scope it lacks;
+- if one is now wrong (the person changed their mind, or the code moved on), replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote. Never leave both: two lines that disagree are worse than one;
 - if the new rule is truly different, run the same add with `--force`.
 
 ## 4. When a rule ends, or an instruction goes stale
@@ -55,7 +56,9 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 - **A rule with an end in words, next to the commits since it was kept:** if the commits show it ended, run `nsit retire <id or FILE:LINE> --reason '<what in the log ended it>'`. If it still applies, leave it.
 - **An instruction that points at something that moved:** run each suggested fix on its own, in the order given, before the task. `nsit update CLAUDE.md:59 --from 'src/lib/old.ts' --to 'src/lib/new.ts'` changes only that text, keeps the rest of the line as the person wrote it, and records why in the archive. It works on a rule id too, and updates the rule's paths. For something deleted with no new place, `nsit retire FILE:LINE --reason '...'`. Don't edit these lines by hand.
 
-`nsit check` runs the same pass whenever you want it.
+- **Duplicates or contradictions:** run the suggested fix. For a duplicate, retire the weaker copy. For a contradiction, the note says which line the code agrees with (a lockfile, package.json, the branches); retire or replace the other. When nothing shows which one holds, ask the person.
+
+`nsit check` runs the same pass whenever you want it. When the person asks to tidy up or shorten the instructions, run it first, then work through what it lists. For a rule that applies to one folder only, `nsit move CLAUDE.md:71 --paths 'src/components/ui/**'` moves it into a folder rule, keeping the person's words, who and when. Keep descriptions of the project where every session reads them; move only rules. When one line does both ("`src/components/ui/`: shadcn primitives; do not modify these"), add `--leave` with the description part (`--leave '`src/components/ui/`: shadcn primitives'`), so it stays in its place.
 
 ## 5. Other commands
 

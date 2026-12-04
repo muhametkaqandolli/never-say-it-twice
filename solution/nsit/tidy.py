@@ -1,0 +1,268 @@
+"""Job 5: keep the instructions clean.
+
+`nsit add` already stops on a rule that looks like one already there, so Claude replaces the old line
+instead of adding a second. The tidy pass looks at what is already there, across all three places
+(CLAUDE.md at any depth and a person's .claude/rules/ files, the plugin's rules files, its store), at
+session start:
+
+- duplicates: two lines that say nearly the same thing;
+- contradictions: two lines on the same subject that name different tools (npm and pnpm, jest and
+  vitest, main and master), with what the code itself says when it can tell: a lockfile, package.json,
+  the branches;
+- a CLAUDE.md over 200 lines, the length Claude Code's guidance gives;
+- a CLAUDE.md line that is a rule for one folder only. As a `paths:` rule it would load only there.
+
+The plugin flags; Claude fixes through the CLI (`retire`, `replace`, `move`), or asks the person when
+nothing shows which of two lines holds.
+"""
+
+import hashlib
+import itertools
+import json
+import os
+import posixpath
+
+from . import places as P
+from . import similar as S
+from . import stale as ST
+from .ending import main_branch
+from .state import STATE
+
+REPORTED = STATE + "/tidy.json"
+MAX_REPORTS = 2        # a finding comes up in at most this many sessions: the plugin flags, the person decides
+LONG = 200
+MAX_LINES = 600        # lines compared pairwise at most: a hook stays well inside its timeout
+PER_KIND = 3           # findings of one kind shown at a time; fixing them brings up the next
+DIRECTIVE = S.DIRECTIVE
+LOCKFILES = {"npm": ["package-lock.json", "npm-shrinkwrap.json"], "pnpm": ["pnpm-lock.yaml"], "yarn": ["yarn.lock"],
+             "bun": ["bun.lockb", "bun.lock"], "poetry": ["poetry.lock"], "uv": ["uv.lock"], "pipenv": ["Pipfile.lock"]}
+PACKAGES = {"biome": "@biomejs/biome", "postgres": "pg", "drizzle": "drizzle-orm", "playwright": "@playwright/test"}
+
+
+# ---------- what the code says ----------
+
+def _deps(root):
+    try:
+        with open(os.path.join(root, "package.json"), encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return set()
+    names = set()
+    for key in ("dependencies", "devDependencies", "peerDependencies", "optionalDependencies"):
+        names |= set((data.get(key) or {}) if isinstance(data, dict) else {})
+    return names
+
+
+def code_says(root, family, names):
+    """(names the code uses, evidence) for one family, or (set(), "") when the code doesn't tell."""
+    if family == "package manager":
+        found = {n: f for n in names for f in LOCKFILES.get(n, []) if os.path.exists(os.path.join(root, f))}
+        if found:
+            return set(found), "the repo has " + ", ".join("`%s`" % f for f in sorted(found.values()))
+        return set(), ""
+    if family == "base branch":
+        main = main_branch(root)
+        return ({main}, "the main branch is `%s`" % main) if main in names else (set(), "")
+    deps = _deps(root)
+    used = {n for n in names if n in deps or PACKAGES.get(n) in deps}
+    if used and used != set(names):
+        return used, "package.json lists %s" % ", ".join("`%s`" % (PACKAGES.get(n) if PACKAGES.get(n) in deps else n)
+                                                         for n in sorted(used))
+    return set(), ""
+
+
+# ---------- the lines ----------
+
+def _lines(root, files, index):
+    """(ref, text, file, kind) for every rule-like line in every place: a person's lines and kept rules."""
+    out = [(ref, text, f, "person") for ref, text, f in P.human_lines(root, files)]
+    out += [(r["id"], r["text"], r.get("file") or "", "kept") for r in index.active()]
+    return out
+
+
+def _when(root, ref, index):
+    rec = index.get(ref)
+    if rec:
+        return (rec.get("when") or "")[:10]
+    path, _, line = ref.rpartition(":")
+    b = P.blame(root, path, int(line)) if line.isdigit() else None
+    return b[1] if b else ""
+
+
+def _keep_first(root, index, a, b):
+    """Of two duplicates, the one to keep: a kept rule with a why, then a kept rule, then the longer line."""
+    def weight(item):
+        rec = index.get(item[0])
+        return (bool(rec and rec.get("why")), bool(rec), len(item[1]))
+    return (a, b) if weight(a) >= weight(b) else (b, a)
+
+
+def _left_on_purpose(index, a, b):
+    """A rule moved out of a line that also described the project, and the description left in its place."""
+    for rule, line in ((a, b), (b, a)):
+        rec = index.get(rule[0]) if rule[3] == "kept" else None
+        if rec and line[3] == "person" and rec.get("left") and rec["left"] == line[1].strip():
+            return True
+    return False
+
+
+def _q(text):
+    return "'%s'" % str(text).replace("'", "'\\''")
+
+
+def scan(root, files, index, everything=True):
+    """Everything worth tidying, worst first: [{kind, refs, texts, evidence, fix, fix_now}].
+
+    everything=False is the session-start view: one-folder lines only in a CLAUDE.md that is too long.
+    """
+    lines = _lines(root, files, index)[:MAX_LINES]
+    toks = [S.tokens(line[1]) for line in lines]          # each line read once, so a long file stays quick
+    stances = [_stances(line[1]) for line in lines]
+    clashes, dups, dropped = [], [], set()
+    for i, j in itertools.combinations(range(len(lines)), 2):
+        a, b = lines[i], lines[j]
+        if a[0] == b[0]:
+            continue
+        clash = _opposed(stances[i], stances[j])
+        if clash:
+            if len(clashes) < PER_KIND:
+                clashes.append((a, b, clash))
+        elif len(dups) < PER_KIND and S.overlap(toks[i], toks[j]) >= S.DUPLICATE_SCORE and not _left_on_purpose(index, a, b):
+            keep, drop = _keep_first(root, index, a, b)
+            if not {keep[0], drop[0]} & dropped:  # three copies: retiring one copy at a time, each named once
+                dropped.add(drop[0])
+                dups.append((keep, drop))
+        if len(clashes) >= PER_KIND and len(dups) >= PER_KIND:
+            break  # enough to fix for now; fixing them brings up the next ones
+    items = [_contradiction(root, index, a, b, clash) for a, b, clash in clashes]
+    items += [{"kind": "duplicate", "refs": [keep[0], drop[0]], "texts": [keep[1], drop[1]], "fix_now": True,
+               "evidence": '%s and %s say nearly the same: "%s" / "%s"' % (keep[0], drop[0], keep[1][:100], drop[1][:100]),
+               "fix": "nsit retire %s --reason %s" % (drop[0], _q("duplicate of %s" % keep[0]))} for keep, drop in dups]
+    long = _long(root, files)
+    # A one-folder line costs every session one line. At session start that is worth raising only when the
+    # file is over the limit; `nsit check`, run when the person asks to tidy up, always lists them.
+    items += [it for it in _one_folder(root, files)
+              if everything or any(it["refs"][0].rsplit(":", 1)[0] == big["refs"][0] for big in long)]
+    items += long
+    return items  # contradictions, duplicates, one-folder lines, long files: worst first, a few of each
+
+
+def _contradiction(root, index, a, b, clash):
+    family, (pa, na), (pb, nb) = clash
+    used, why = code_says(root, family, ({pa, pb} | na | nb) - {None})
+    dates = "%s written %s, %s written %s" % (a[0], _when(root, a[0], index) or "?", b[0], _when(root, b[0], index) or "?")
+    evidence = '%s and %s disagree on the %s (%s / %s): "%s" / "%s" (%s)' % (
+        a[0], b[0], family, _stance(pa, na), _stance(pb, nb), a[1][:100], b[1][:100], dates)
+    right = [x for x, p, n in ((a, pa, na), (b, pb, nb)) if (p in used if p else bool(n) and not n & used)] if used else []
+    if len(right) == 1:
+        wrong = b if right[0] is a else a
+        evidence += "; %s, which agrees with %s" % (why, right[0][0])
+        fix = "nsit retire %s --reason %s" % (wrong[0], _q("contradicted %s; %s" % (right[0][0], why)))
+    else:
+        fix = "ask the person which one holds, then `nsit retire` the other, or `nsit replace` it with what holds now"
+    return {"kind": "contradiction", "refs": [a[0], b[0]], "texts": [a[1], b[1]], "evidence": evidence,
+            "fix": fix, "fix_now": True}
+
+
+def _stances(text):
+    """{family: (the member it says to use, the members it says not to)} for each kind of tool a line names."""
+    return {family: (S.prefers(text, family), S.negates(text, family)) for family in S.members(text)}
+
+
+def _opposed(sa, sb):
+    """(family, (uses, not) of a, (uses, not) of b) when two lines say opposite things about one kind of tool."""
+    for family in sorted(set(sa) & set(sb)):
+        (pa, na), (pb, nb) = sa[family], sb[family]
+        if (pa and pb and pa != pb) or (pa and pa in nb) or (pb and pb in na):
+            return family, (pa, na), (pb, nb)
+    return None  # "Use pnpm, not npm" and "Never use npm" agree
+
+
+def _clash(a, b):
+    return _opposed(_stances(a), _stances(b))
+
+
+def _stance(uses, nots):
+    return uses or "not " + "/".join(sorted(nots))
+
+
+def _folder_of(paths):
+    """The one folder every path is in, at least one level down; None for a top-level file or none in common."""
+    dirs = []
+    for p in paths:
+        last = p.rstrip("/").rsplit("/", 1)[-1]
+        d = p.rstrip("/") if p.endswith("/") or "." not in last else (p.rsplit("/", 1)[0] if "/" in p else "")
+        if not d:
+            return None
+        dirs.append(d)
+    common = posixpath.commonpath(dirs) if dirs else ""
+    return common or None
+
+
+def _one_folder(root, files):
+    code = ST.Code(root)
+    out = []
+    for ref, text, f in P.human_lines(root, files):
+        if os.path.basename(f) not in ("CLAUDE.md", "CLAUDE.local.md") or "/" in f.replace(".claude/", ""):
+            continue  # a nested CLAUDE.md or a rules file is already scoped to its folder
+        if not DIRECTIVE.search(text):
+            continue  # a fact for orientation belongs where every session reads it
+        paths = [v for k, v in ST.refs_in(text) if k == "path" and code.exists(v)]
+        # A line that names a file ("calls go through `src/lib/api.ts`") says what to use everywhere; only a
+        # line about a folder ("never edit `src/components/ui/`") is a rule for working in that folder.
+        if not paths or not all(os.path.isdir(os.path.join(root, *p.rstrip("/").split("/"))) for p in paths):
+            continue
+        folder = _folder_of(paths)
+        if folder:
+            out.append({"kind": "one folder", "refs": [ref], "texts": [text], "fix_now": False,
+                        "evidence": "%s is a rule only for `%s/`, but CLAUDE.md loads it in every session" % (ref, folder),
+                        "fix": "nsit move %s --paths %s" % (ref, _q(folder + "/**"))})
+    return out[:3]
+
+
+def _long(root, files):
+    out = []
+    for f in P.instruction_files(root):
+        if os.path.basename(f) not in ("CLAUDE.md", "CLAUDE.local.md"):
+            continue
+        n = len(files.read(f).splitlines())
+        if n > LONG:
+            out.append({"kind": "long", "refs": [f], "texts": [f], "fix_now": False,
+                        "evidence": "%s has %d lines; Claude Code's guidance is under %d, and every line loads in every session" % (f, n, LONG),
+                        "fix": "move rules for one folder into `paths:` rules with `nsit move`, and retire lines that are stale or said twice"})
+    return out
+
+
+# ---------- reporting ----------
+
+def key(item):
+    """Names a finding across sessions by what the lines say, so a shifted line number is the same finding."""
+    return "%s|%s" % (item["kind"], hashlib.sha1(chr(10).join(item["texts"]).encode("utf-8")).hexdigest()[:12])
+
+
+def _fix(item):
+    """A command to run goes in backticks; advice in words stays as it is."""
+    return "`%s`" % item["fix"] if item["fix"].startswith("nsit ") else item["fix"]
+
+
+def note(items):
+    parts =["never-say-it-twice: the project's instructions could be cleaner:"]
+    for it in items:
+        parts.append("- %s: %s. Fix: %s" % (it["kind"], it["evidence"], _fix(it)))
+    now = any(it["fix_now"] for it in items)
+    parts.append(("Fix the duplicates and contradictions now, one `nsit` command at a time, before you go on; "
+                  "the rest are suggestions for when it fits the task. " if now else
+                  "These are suggestions: do them when they fit the task, or when the person asks to tidy up. ")
+                 + "If one should stay as it is, say so in one line.")
+    return "\n".join(parts)
+
+
+def stop_reason(items):
+    parts = ["never-say-it-twice: %s reported at the start of this session %s still there, and nothing was changed:"
+             % ("an untidy instruction" if len(items) == 1 else "%d untidy instructions" % len(items),
+                "is" if len(items) == 1 else "are")]
+    for it in items:
+        parts.append("%s (fix: %s)." % (it["evidence"], _fix(it)))
+    parts.append("Fix them now, one `nsit` command at a time, then finish. If one should stay, or only the person can "
+                 "say which line holds, end with a one-line note saying so.")
+    return " ".join(parts)

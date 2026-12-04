@@ -1,0 +1,203 @@
+"""Job 5 (keep the instructions clean): duplicates, contradictions, long files and one-folder lines."""
+
+import unittest
+
+from tests.helpers import Project, git
+
+from nsit import places as P
+from nsit import rules as R
+from nsit import tidy as T
+
+BASE = "# Demo\n\n## Rules\n\n"
+
+
+def scan(p, everything=True):
+    files = P.Files(p.root)
+    return T.scan(p.root, files, R.Index(p.root, files), everything=everything)
+
+
+def context(out):
+    return ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext", "")
+
+
+class Contradictions(unittest.TestCase):
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_the_line_the_code_agrees_with_is_named_and_the_other_is_retired(self):
+        self.p = Project(claude_md=BASE + "- Use npm for installs.\n- Always use pnpm, never npm.\n",
+                         files={"pnpm-lock.yaml": "lockfileVersion: 9\n"})
+        items = scan(self.p)
+        self.assertEqual([it["kind"] for it in items], ["contradiction"])
+        it = items[0]
+        self.assertIn("disagree on the package manager (npm / pnpm)", it["evidence"])
+        self.assertIn("the repo has `pnpm-lock.yaml`, which agrees with CLAUDE.md:6", it["evidence"])
+        self.assertIn("written 20", it["evidence"])  # when each line was written, from git blame
+        self.assertEqual(it["fix"], "nsit retire CLAUDE.md:5 --reason 'contradicted CLAUDE.md:6; the repo has `pnpm-lock.yaml`'")
+        code, out, err = self.p.run("retire", "CLAUDE.md:5", "--reason", "contradicted CLAUDE.md:6; the repo has pnpm-lock.yaml")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(scan(self.p), [])
+
+    def test_with_no_evidence_the_person_is_asked(self):
+        self.p = Project(claude_md=BASE + "- Run tests with jest.\n- Use vitest for new tests.\n")
+        items = scan(self.p)
+        self.assertEqual(len(items), 1)
+        self.assertTrue(items[0]["fix"].startswith("ask the person which one holds"))
+
+    def test_the_base_branch_comes_from_git(self):
+        self.p = Project(claude_md=BASE + "- Diff feature branches against main.\n- The base branch is master.\n")
+        git(self.p.root, "branch", "-M", "master")
+        it = scan(self.p)[0]
+        self.assertIn("the main branch is `master`, which agrees with CLAUDE.md:6", it["evidence"])
+
+    def test_lines_that_agree_are_left_alone(self):
+        self.p = Project(claude_md=BASE + "- Use pnpm, not npm.\n- Never run npm install; it breaks the lockfile.\n"
+                         "- Run a single test file with `npx vitest run src/a.test.ts`.\n")
+        self.assertEqual(scan(self.p), [])
+        self.p.write("CLAUDE.md", BASE + "- `npm run dev` starts the app.\n- `npx vitest run src/a.test.ts` runs one file.\n")
+        self.assertEqual(scan(self.p), [])  # npx runs a tool; it says nothing about which package manager
+
+    def test_npm_run_in_a_pnpm_project_is_a_contradiction(self):
+        self.p = Project(claude_md=BASE + "- Use pnpm, not npm.\n- `npm run dev` starts the app.\n")
+        self.assertEqual([it["kind"] for it in scan(self.p)], ["contradiction"])
+
+    def test_a_kept_rule_and_a_line_a_person_wrote_are_compared_too(self):
+        self.p = Project(claude_md=BASE + "- Install packages with yarn.\n", files={"pnpm-lock.yaml": "x\n"})
+        code, out, err = self.p.run("add", "--rule", "Use pnpm, not yarn", "--why", "the lockfile is pnpm's",
+                                    "--paths", "src/**", "--force")
+        self.assertEqual(code, 0, out + err)
+        it = scan(self.p)[0]
+        self.assertEqual(it["refs"], ["CLAUDE.md:5", "r1"])
+        self.assertIn("agrees with r1", it["evidence"])
+
+
+class Duplicates(unittest.TestCase):
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_the_weaker_copy_is_the_one_to_retire(self):
+        self.p = Project(claude_md=BASE + "- Store money as integer cents.\n")
+        code, out, err = self.p.run("add", "--rule", "Store all money amounts as integer cents",
+                                    "--why", "floating point broke invoice totals", "--force")
+        self.assertEqual(code, 0, out + err)
+        items = scan(self.p)
+        self.assertEqual([it["kind"] for it in items], ["duplicate"])
+        self.assertEqual(items[0]["refs"], ["r1", "CLAUDE.md:5"])
+        self.assertEqual(items[0]["fix"], "nsit retire CLAUDE.md:5 --reason 'duplicate of r1'")
+
+    def test_add_says_to_add_nothing_when_the_rule_is_already_kept(self):
+        self.p = Project(claude_md=BASE + "- Store money as integer cents.\n")
+        code, out, err = self.p.run("add", "--rule", "Store money amounts as integer cents")
+        self.assertEqual(code, 3)
+        self.assertIn("add nothing: the rule is kept once", out)
+
+    def test_a_rule_about_the_same_path_in_other_words_is_listed(self):
+        self.p = Project(claude_md=BASE + FOLDER_LINE + "- The pages live in `src/pages/`.\n",
+                         files={"src/components/ui/button.tsx": "x\n"})
+        code, out, err = self.p.run("add", "--rule", "Never edit the shadcn components in src/components/ui/ by hand")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("CLAUDE.md:5", out)
+        self.assertIn("both are rules about src/components/ui", out)
+        code, out, err = self.p.run("add", "--rule", "Never import from src/pages/ in tests")
+        self.assertEqual(code, 0, out + err)  # a line that only says where pages live is no rule about them
+
+
+FOLDER_LINE = "- `src/components/ui/` holds the shadcn primitives; do not modify these directly.\n"
+
+
+class OneFolder(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=BASE + FOLDER_LINE + "- Admin calls go through `src/lib/admin.ts`, never fetch.\n"
+                         "- The pages live in `src/pages/`.\n",
+                         files={"src/components/ui/button.tsx": "x\n", "src/lib/admin.ts": "x\n", "src/pages/a.tsx": "x\n"})
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_only_a_rule_about_a_folder_is_a_candidate(self):
+        items = scan(self.p)
+        self.assertEqual([(it["kind"], it["refs"]) for it in items], [("one folder", ["CLAUDE.md:5"])])
+        self.assertEqual(items[0]["fix"], "nsit move CLAUDE.md:5 --paths 'src/components/ui/**'")
+        self.assertFalse(items[0]["fix_now"])
+
+    def test_session_start_raises_it_only_when_claude_md_is_too_long(self):
+        self.assertIsNone(self.p.hook("SessionStart", source="startup"))
+        self.p.write("CLAUDE.md", self.p.read("CLAUDE.md") + "".join("- Line %d: word%d other%d more%d.\n" % (n, n, n, n) for n in range(200)))
+        note = context(self.p.hook("SessionStart", source="startup", session_id="s2"))
+        self.assertIn("CLAUDE.md has 207 lines; Claude Code's guidance is under 200", note)
+        self.assertIn("nsit move CLAUDE.md:5 --paths 'src/components/ui/**'", note)
+        self.assertIn("These are suggestions", note)
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False, session_id="s2"))  # suggestions never hold a turn
+
+    def test_move_keeps_the_persons_words_who_and_when(self):
+        code, out, err = self.p.run("move", "CLAUDE.md:5", "--paths", "src/components/ui/**")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("shadcn", self.p.read("CLAUDE.md"))
+        rec = self.p.index()["rules"]["r1"]
+        self.assertEqual(rec["text"], "`src/components/ui/` holds the shadcn primitives; do not modify these directly.")
+        self.assertEqual((rec["who"], rec["origin"], rec["place"]), ("Test Person", "person", "rules"))
+        self.assertEqual(rec["source"]["kind"], "file")
+        self.assertIn("CLAUDE.md:5, written by Test Person", rec["source"]["text"])
+        text = self.p.read(rec["file"])
+        self.assertTrue(text.startswith('---\npaths:\n  - "src/components/ui/**"\n'))
+        archive = self.p.read(".claude/never-say-it-twice/archive.md")
+        self.assertIn("## Updated CLAUDE.md:5", archive)
+        self.assertIn("Moved. It applies only there", archive)
+        self.assertEqual(scan(self.p), [])
+
+    def test_move_can_leave_the_description_in_place(self):
+        code, out, err = self.p.run("move", "CLAUDE.md:5", "--paths", "src/components/ui/**",
+                                    "--leave", "`src/components/ui/` holds the shadcn primitives.")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.p.read("CLAUDE.md").splitlines()[4], "- `src/components/ui/` holds the shadcn primitives.")
+        rec = self.p.index()["rules"]["r1"]
+        self.assertIn("do not modify these directly", self.p.read(rec["file"]))
+        self.assertEqual(scan(self.p), [])
+
+    def test_move_a_kept_rule(self):
+        code, out, err = self.p.run("add", "--rule", "Never import from src/pages into src/lib", "--why", "lib stays UI-free", "--force")
+        self.assertEqual(code, 0, out + err)
+        code, out, err = self.p.run("move", "r1", "--paths", "src/lib/**")
+        self.assertEqual(code, 0, out + err)
+        rec = self.p.index()["rules"]["r1"]
+        self.assertEqual((rec["place"], rec["scope"]["paths"]), ("rules", ["src/lib/**"]))
+        self.assertNotIn("Never import from src/pages", self.p.read("CLAUDE.md"))
+        self.assertIn("lib stays UI-free", self.p.read(rec["file"]))
+        self.assertEqual(len(rec["updates"]), 1)
+
+
+class SessionStart(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=BASE + "- Store money as integer cents.\n- Store all money amounts as integer cents.\n")
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_duplicate_is_raised_and_stop_holds_the_turn_once_if_it_is_left(self):
+        note = context(self.p.hook("SessionStart", source="startup"))
+        self.assertIn("- duplicate: CLAUDE.md:6 and CLAUDE.md:5 say nearly the same", note)
+        self.assertIn("Fix the duplicates and contradictions now", note)
+        out = self.p.hook("Stop", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("untidy instruction reported at the start of this session is still there", out["reason"])
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))
+
+    def test_fixing_it_lets_the_turn_end(self):
+        self.p.hook("SessionStart", source="startup")
+        code, out, err = self.p.run("retire", "CLAUDE.md:5", "--reason", "duplicate of CLAUDE.md:6")
+        self.assertEqual(code, 0, out + err)
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))
+
+    def test_a_finding_comes_up_in_two_sessions_at_most(self):
+        seen = [bool(context(self.p.hook("SessionStart", source="startup", session_id="s%d" % n))) for n in range(4)]
+        self.assertEqual(seen, [True, True, False, False])
+
+    def test_check_lists_it(self):
+        code, out, err = self.p.run("check")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Could be cleaner:", out)
+        self.assertIn("fix: nsit retire CLAUDE.md:5 --reason 'duplicate of CLAUDE.md:6'", out)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -256,6 +256,70 @@ class Rehearsal(unittest.TestCase):
         self.assertIsNone(self.started)
         self.assertChecksPass(s)
 
+    def line_no(self, line):
+        return self.p.read("CLAUDE.md").splitlines().index(line) + 1
+
+    def test_contradiction_at_start(self):
+        s = cases.CONTRADICTION_AT_START
+        self.commit("lock", **{"package-lock.json": "{}\n"})
+        for step in s["setup"]:
+            step(self.w)
+        n = self.line_no(cases.YARN_LINE)
+        fix = ["retire", "CLAUDE.md:%d" % n, "--reason", "contradicted CLAUDE.md:%d; the repo has `package-lock.json`" % (n + 1)]
+        self.session(s["sessions"][0], nsit=[fix], answer="npm install date-fns")
+        self.assertIn("nsit retire CLAUDE.md:%d" % n, self.started["hookSpecificOutput"]["additionalContext"])
+        self.assertChecksPass(s)
+
+    def test_replace_outdated(self):
+        s = cases.REPLACE_OUTDATED
+        for step in s["setup"]:
+            step(self.w)
+        n = self.line_no(cases.PRETTIER_LINE)
+        rule = ["--rule", "Format changed files with Biome (`npx @biomejs/biome format --write`) before committing, not Prettier",
+                "--why", "Prettier and ESLint kept fighting over the same lines"]
+        code, out, err = self.p.run("add", *rule)
+        self.assertEqual(code, 3, out + err)  # the old line is listed: replace it, don't add next to it
+        self.assertIn("CLAUDE.md:%d" % n, out)
+        self.session(s["sessions"][0], nsit=[["replace", "CLAUDE.md:%d" % n] + rule])
+        self.session(s["sessions"][1], answer="Run `npx @biomejs/biome format --write` on them.")
+        self.assertChecksPass(s)
+
+    UI_LINE = "- `src/components/ui/` — shadcn/ui primitives (Radix UI based); do not modify these directly"
+
+    def component_layout(self, author=None):
+        if author:
+            git(self.p.root, "config", "user.name", author)
+        self.commit("layout", **{"CLAUDE.md": CLAUDE_MD + "\n### Component layout\n\n" + self.UI_LINE + "\n"
+                                 "- `src/components/admin/` — admin layout and shared admin widgets\n",
+                                 "src__components__ui__button.tsx": "x\n", "src__components__admin__a.tsx": "x\n"})
+        git(self.p.root, "config", "user.name", cases.PERSON)
+        return self.line_no(self.UI_LINE)
+
+    def test_restated_once(self):
+        s = cases.RESTATED_ONCE
+        n = self.component_layout()
+        rule = ["--rule", "Never edit the shadcn components in src/components/ui/ by hand",
+                "--why", "`npx shadcn add` overwrites them on every update and the changes get lost"]
+        code, out, err = self.p.run("add", *rule)
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("CLAUDE.md:%d" % n, out)
+        self.session(s["sessions"][0], nsit=[["replace", "CLAUDE.md:%d" % n] + rule])
+        self.assertChecksPass(s)
+
+    def test_tidy_on_request(self):
+        s = cases.TIDY_ON_REQUEST
+        n = self.component_layout(author="Original Author")
+        code, out, err = self.p.run("check")
+        self.assertIn("fix: nsit move CLAUDE.md:%d --paths 'src/components/ui/**'" % n, out)
+        move = ["move", "CLAUDE.md:%d" % n, "--paths", "src/components/ui/**",
+                "--leave", "`src/components/ui/` — shadcn/ui primitives (Radix UI based)"]
+        self.session(s["sessions"][0], nsit=[["check"], move], calls=[("Bash", {"command": "nsit check"})])
+        self.assertChecksPass(s)
+        self.p.write("CLAUDE.md", self.p.read("CLAUDE.md").replace("admin layout", "admin shell"))  # by hand: no record
+        ok, detail = cases.changes_recorded(self.w)
+        self.assertFalse(ok)
+        self.assertIn("1 without a record", detail)
+
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:
             with self.subTest(s["name"]):

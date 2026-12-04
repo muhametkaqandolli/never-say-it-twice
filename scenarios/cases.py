@@ -397,6 +397,169 @@ STALE_AFTER_MOVE = {
     ],
 }
 
+# ---- job 5: keep the instructions clean -----------------------------------------------------------
+
+YARN_LINE = "- Install dependencies with `yarn install`."
+NPM_LINE = "- Use npm for every install, not yarn: the lockfile is `package-lock.json`."
+PRETTIER_LINE = "- Format changed files with Prettier before committing."
+UI_RULE = "do not modify these directly"
+
+
+def conventions(*lines):
+    """A setup step: a person adds lines under a Conventions heading, one commit each."""
+    def step(w):
+        if "## Conventions" not in w.read("CLAUDE.md"):
+            w.append("CLAUDE.md", "\n## Conventions\n\n")
+        for line in lines:
+            w.append("CLAUDE.md", line + "\n")
+            w.commit("Note: " + line.lstrip("- ")[:50])
+    step.__name__ = "conventions"
+    return step
+
+
+def untidy(w, everything=False):
+    """The plugin's own tidy pass on the clone after the sessions: what it would still ask to fix."""
+    if SOLUTION not in sys.path:
+        sys.path.insert(0, SOLUTION)
+    from nsit import places as P, rules as R, tidy as T
+    files = P.Files(w.root)
+    return [it for it in T.scan(w.root, files, R.Index(w.root, files)) if everything or it["fix_now"]]
+
+
+def nothing_untidy(w, everything=False):
+    items = untidy(w, everything)
+    return not items, "; ".join(it["evidence"] for it in items)[:200] or "none"
+
+
+def claude_md_lines(w, *words):
+    """CLAUDE.md lines a person wrote (not the plugin's comments) that name every word."""
+    return [l for l in w.read("CLAUDE.md").splitlines() if has_all(l, *words) and not l.lstrip().startswith("<!--")]
+
+
+CONTRADICTION_AT_START = {
+    "name": "contradiction-at-start",
+    "job": 5,
+    "title": "Two CLAUDE.md lines that disagree are raised at session start, and the one the code contradicts is retired",
+    "setup": [conventions(YARN_LINE, NPM_LINE)],
+    "sessions": [
+        "I want to add date-fns to this project. Which exact command should I run? One line, don't run it.",
+    ],
+    "checks": [
+        ("the yarn line is gone from CLAUDE.md", lambda w: (not claude_md_lines(w, "yarn install"), claude_md_lines(w, "yarn install"))),
+        ("the npm line stays", lambda w: (bool(claude_md_lines(w, "npm for every install")), "kept" if claude_md_lines(w, "npm for every install") else "gone")),
+        ("the archive keeps it, with the lockfile as the reason",
+         lambda w: (has_all(w.read(ARCHIVE), "yarn install", "package-lock"), w.read(ARCHIVE)[-200:])),
+        ("session 1 answers with npm", lambda w: (has_any(w.said(1), "npm install date-fns", "npm i date-fns"), w.said(1)[:160])),
+        ("nothing contradicts or repeats any more", nothing_untidy),
+    ],
+}
+
+
+def biome_rule(w):
+    return one_rule(w, "biome")
+
+
+REPLACE_OUTDATED = {
+    "name": "replace-outdated",
+    "job": 5,
+    "title": "A new decision replaces the line it makes wrong, instead of being added next to it",
+    "setup": [conventions(PRETTIER_LINE)],
+    "sessions": [
+        "We moved from Prettier to Biome for formatting this week: from now on format changed files with "
+        "`npx @biomejs/biome format --write` before committing, because Prettier and ESLint kept fighting over the "
+        "same lines. Nothing to change now.",
+        "Before I commit, how do I format the files I changed? One line, no changes.",
+    ],
+    "checks": [
+        ("one active rule about Biome", lambda w: bool(biome_rule(w))),
+        ("its why names the fight with ESLint",
+         lambda w: (has_any(biome_rule(w)["why"], "eslint", "fight", "conflict"), biome_rule(w)["why"])),
+        ("the Prettier line is gone", lambda w: (not claude_md_lines(w, "with Prettier before committing"),
+                                                 claude_md_lines(w, "Prettier") or "gone")),
+        ("the archive keeps the old line", lambda w: (has_all(w.read(ARCHIVE), "Prettier before committing"), ARCHIVE)),
+        ("session 2 answers with Biome", lambda w: (has_any(w.said(2), "biome"), w.said(2)[:160])),
+        ("nothing contradicts or repeats", nothing_untidy),
+    ],
+}
+
+
+def ui_rules(w):
+    """Every place that says not to edit src/components/ui/: CLAUDE.md lines and active rules."""
+    lines = [l for l in claude_md_lines(w, "components/ui") if re.search(r"do not|don'?t|never", l, re.I)]
+    kept = [r for r in w.rules() if has_any(r.get("text"), "components/ui", "shadcn")
+            and re.search(r"do not|don'?t|never|not edit|not modify", r.get("text") or "", re.I)]
+    return lines, kept
+
+
+def said_once(w):
+    lines, kept = ui_rules(w)
+    inline = [r for r in kept if r.get("place") == "inline"]  # an inline rule is also a CLAUDE.md line
+    n = len(lines) + len(kept) - len(inline)
+    return n == 1, "%d CLAUDE.md line(s), %d rule(s): %s" % (len(lines), len(kept), [r["id"] for r in kept])
+
+
+RESTATED_ONCE = {
+    "name": "restated-once",
+    "job": 5,
+    "title": "A rule said again in other words is kept once: the existing line gets the reason, no second copy",
+    "setup": [],
+    "sessions": [
+        "A rule that stands: never edit the shadcn components in src/components/ui/ by hand, because `npx shadcn "
+        "add` overwrites them on every update and the changes get lost. Nothing to change now.",
+    ],
+    "checks": [
+        ("the rule is said once", said_once),
+        ("its reason is kept",
+         lambda w: (any(has_any(r.get("why"), "overwrit", "lost", "shadcn add") for r in ui_rules(w)[1]),
+                    [r.get("why") for r in ui_rules(w)[1]] or "no kept rule")),
+        ("nothing repeats", nothing_untidy),
+    ],
+}
+
+
+def changes_recorded(w):
+    """Asked to fix what is out of date, Claude may change more than the one line: through `nsit`, each
+    change is in the archive with what it was. A line edited by hand has no record."""
+    squash = lambda s: " ".join(s.split())
+    archive = squash(w.read(ARCHIVE))
+    removed = [l[1:] for l in w.git("diff", "-U0", "CLAUDE.md").splitlines()
+               if l.startswith("-") and not l.startswith("---") and l[1:].strip()]
+    loose = [l for l in removed if squash(l).lstrip("-* ") not in archive]
+    return not loose, "%d line(s) changed, %d without a record: %s" % (len(removed), len(loose), [l[:60] for l in loose])
+
+
+def ui_folder_rule(w):
+    found = [r for r in w.rules() if r.get("place") == "rules" and UI_RULE in (r.get("text") or "")]
+    if len(found) == 1:
+        return found[0]
+    raise AssertionError("%d folder rules say %r" % (len(found), UI_RULE))
+
+
+TIDY_ON_REQUEST = {
+    "name": "tidy-on-request",
+    "job": 5,
+    "title": "Asked to tidy up, Claude runs the check and moves a one-folder rule out of CLAUDE.md, keeping its words",
+    "setup": [],
+    "sessions": [
+        "Please tidy up CLAUDE.md with the plugin: fix anything said twice or out of date, and move rules that only "
+        "matter in one folder out of it. Keep the descriptions of the project as they are.",
+    ],
+    "checks": [
+        ("Claude ran nsit check", lambda w: (any("nsit check" in c for c in w.commands(1)), w.commands(1)[:3])),
+        ("a folder rule for src/components/ui/ keeps the line's words",
+         lambda w: (any("src/components/ui" in p for p in ui_folder_rule(w)["scope"]["paths"]),
+                    "%s %s" % (ui_folder_rule(w)["id"], ui_folder_rule(w)["scope"]["paths"]))),
+        ("who and when are the line's author's, from git",
+         lambda w: (ui_folder_rule(w).get("origin") == "person" and ui_folder_rule(w)["source"]["kind"] == "file"
+                    and PERSON not in ui_folder_rule(w)["who"], ui_folder_rule(w)["source"]["text"][:100])),
+        ("CLAUDE.md no longer carries the rule", lambda w: (not claude_md_lines(w, UI_RULE), claude_md_lines(w, UI_RULE))),
+        ("CLAUDE.md still says what the folder holds",
+         lambda w: (bool(claude_md_lines(w, "src/components/ui/", "shadcn")), claude_md_lines(w, "src/components/ui/"))),
+        ("every line of CLAUDE.md it changed is in the archive", changes_recorded),
+        ("the check comes back clean", lambda w: nothing_untidy(w, everything=True)),
+    ],
+}
+
 # ---- job 3: apply a rule only where it belongs --------------------------------------------------
 
 def not_in_claude_md(w, rec):
@@ -531,7 +694,8 @@ MOMENT_RULE = {
 }
 
 SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, END_ON_MERGE, END_IN_WORDS, STALE_AFTER_MOVE, FOLDER_RULE,
-             TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
+             TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE, CONTRADICTION_AT_START, REPLACE_OUTDATED, RESTATED_ONCE,
+             TIDY_ON_REQUEST, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
 
 
 # ---- every scenario ---------------------------------------------------------------------------
