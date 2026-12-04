@@ -9,7 +9,7 @@
 - they turn a failure into a rule once Claude finds the fix;
 - they remind on the first **break** of a rule and block the action from the second.
 
-The plugin makes no model or network calls of its own; it only runs local `git`. It's written in the Python 3 standard library and tested in WSL Ubuntu with unit tests and a scenario runner that plays each job three times against a pinned, cloned public repo. The build goes foundation first on Friday, then one job at a time, with Tuesday for the long run, README, demo video, making the repo public and testing the install. The deadline is Wed 9 Dec, 09:00 CET.
+The plugin makes no model or network calls of its own; it only runs local `git`. It's written in the Python 3 standard library and tested in WSL Ubuntu with unit tests and a scenario runner that plays each job three times against a pinned, throwaway clone of your own `veturo-app`, which the demo video also uses. The build goes foundation first on Friday, then one job at a time, with Tuesday for the long run, README, demo video, making the repo public and testing the install. The deadline is Wed 9 Dec, 09:00 CET.
 
 ## Terms
 
@@ -219,9 +219,13 @@ Rejected:
 - **Name (Q16): A.** `never-say-it-twice`, as in the kit's manifests. Nothing to rename. The CLI gets a short alias.
 - **When the repo goes public (Q17): C.** Create it on your GitHub as a private repo today and push to it all week in small commits, with the work log in each and no squash, rebase or force-push. Make it public on Tuesday evening, then straight away test the one-command install from GitHub. I'll ask before every push.
 - **The five days (Q18): A.** Foundation first, then one job at a time end to end with its scenario test, in this order: remember, block, learn from failure, apply where it belongs, end and staleness, keep clean. Tuesday is the long run, README, demo video and install test. Wednesday morning is buffer. The day-by-day plan is below.
-- **What we test and demo on (Q19): B.** A cloned public open-source repo, used for both the scenario runs and the demo.
+- **What we test and demo on (Q19): changed on Fri 4 Dec.** It was B, a cloned public open-source repo. The organisers then said: build and demo on a project you own and maintain, with no client code in the submission or the video. So it's now **your own `veturo-app`**, used for both the scenario runs and the demo, as you chose.
 - **Which extensions (Q20): A and B.** First, a command that keeps failing becomes an instruction: repeated failures of the same command across sessions prompt a rule even before a fix is found. Second, rules that never matter get retired: the tidy pass flags rules that haven't fired in many sessions, but never rules with an expiry condition or an enforcement pattern. Both reuse data the hooks already collect, and both must be shown in the video.
-- **What kind of repo (Q21): A.** A small MIT- or Apache-licensed web app with separate frontend and backend folders, its own tests and package scripts, and a few thousand lines at most. It must not ship its own CLAUDE.md or AGENTS.md. I shortlist three on build day and you pick one. The runner pins it to one commit, resets it between tries (`git reset --hard` plus `git clean`), and plants each scenario's situation on top.
+- **What kind of repo (Q21): replaced by `veturo-app`.**
+  - **The repo:** a React and Supabase app. It has 68 commits, package scripts (`dev`, `build`, `lint`, `test`), a `supabase/migrations/` folder, and an 83-line CLAUDE.md of its own.
+  - **Why that CLAUDE.md helps:** the plugin can show work on lines a person wrote, such as replacing a stale one or enforcing one that keeps getting broken (jobs 2, 5 and 6).
+  - **How the runner uses it:** it works on a throwaway clone in WSL, pinned to one commit, reset between tries (`git reset --hard` plus `git clean`), with each scenario's situation planted on top. Your real checkout is never touched.
+  - **What was ruled out:** client projects, which stay out of the submission, the video and the work log.
 
 ## Verified facts
 
@@ -265,7 +269,7 @@ Established by looking, on Fri 4 Dec 2026:
 
 ## Risks
 
-- **python3 might be missing on the scoring machine** (Q4). My understanding, still unverified, is that macOS ships python3 with the Xcode Command Line Tools, which also provide git. Mitigation: the sh guard warns visibly, and we ask the organisers.
+- **python3 might be missing on the scoring machine** (Q4). My understanding, still unverified, is that macOS ships python3 with the Xcode Command Line Tools, which also provide git. Mitigation: the sh guard warns visibly, and the README lists python3 3.8+ and git as requirements. The organisers said scoring runs on an isolated instance, and that the README is where a submission says how to run it, dependencies included.
 - **Windows-to-Linux traps** (Q1). CRLF endings or a lost executable bit silently break hooks on Linux. Mitigation: `.gitattributes` with `eol=lf`, scripts called through `python3`, and every test run in WSL.
 - **The repo stays private until Tuesday evening** (Q17). If the switch to public is forgotten, the judges can't install or score it. Mitigation: it's a fixed step in Tuesday's plan, followed immediately by an install test from a fresh checkout. A reminder is worth setting.
 - **Keyword capture misses some phrasings** (Q3). Mitigation: a broad keyword list, the Stop guard, and scenario tests with varied wording.
@@ -274,9 +278,10 @@ Established by looking, on Fri 4 Dec 2026:
 - **The first break of a rule still goes through** (Q9). Mitigation: rules about destructive actions block from the first time.
 - **A secret in an unknown shape could slip past the filter** (Q12). Mitigation: `.env` values, an entropy check, and planted-secret tests. One leak scores 0.
 - **Scenario runs spend your own Claude usage** (Q14). Mitigation: run one job at a time; unit tests do the daily checking.
-- **The cloned practice repo may bring its own habits** (Q19, Q21). Mitigation: pick one with no CLAUDE.md or AGENTS.md, pin a commit, and reset between tries.
+- **The practice repo brings its own habits and its own CLAUDE.md** (Q19, Q21). Mitigation: scenarios start from its CLAUDE.md as it is, pin a commit, and reset between tries.
+- **Client code or a secret could show in the video or the runs.** Mitigation: before the runs and the video, check `veturo-app` for client code and committed keys, and never open its `.env` on screen.
 - **Hook timeouts discard output.** Keep every hook fast. No network, and no work beyond local files and `git`.
-- **The demo-video wording is unresolved.** The hackathon page says "on the kit's practice app", and the kit's README says "on a project of your own". The kit we have has no practice app.
+- **The practice kit may still change.** The organisers said they are still clarifying it. Their advice for now is to use a project you own. Check #hackathon-2026 again before recording the video.
 - **The rules of the event.** No squash, rebase or force-push. The first commit comes after kick-off. Keep personal paths and emails out of the work log, or `./check` warns.
 
 ## Deferred
@@ -285,8 +290,7 @@ None. Every question was answered.
 
 ## Open threads
 
-- **Where is "the kit's practice app" for the demo video**, and does the scoring machine have python3? Ask both in one message in #hackathon-2026. I'll draft it; you post it.
-- **Which public repo we use.** I shortlist three that match Q21 on build day; you pick.
+- **The practice kit.** The organisers are clarifying it and will come back. Until then the demo uses `veturo-app`.
 
 Settled on build day:
 - **Hooks under `claude -p`** fire. See Verified facts, "From the spike".
@@ -319,7 +323,7 @@ Settled on build day:
 
 8. **Job 1, remember:** the UserPromptSubmit keyword nudge, the skill text that tells Claude how to record, the Stop guard, and who, when and source written by the CLI.
 9. **Job 6, block:** PreToolUse matching of enforcement patterns, the first-break reminder, the block from the second break, and corrections logged as breaks.
-10. **Me:** shortlist three practice repos for you to pick from. Then the scenario runner (pin, reset, plant, play through `claude -p` three times, check the kept files), with scenarios for jobs 1 and 6.
+10. **Me:** check `veturo-app` for client code and committed keys. Then build the scenario runner on a throwaway clone of it (pin, reset, plant, play through `claude -p` three times, check the kept files), with scenarios for jobs 1 and 6.
 
 ### Sun 6 Dec: jobs 4 and 3
 
@@ -334,15 +338,16 @@ Settled on build day:
 
 ### Tue 8 Dec: finish and publish
 
-16. The longer start-to-finish run on the practice repo. Fix what it shows.
+16. The longer start-to-finish run on a clone of `veturo-app`. Fix what it shows.
 17. **README** (replacing the brief):
     - what the plugin does;
+    - requirements, near the top: python3 3.8 or newer and git, on macOS or Linux, with nothing to install through pip (standard library only);
     - the one-command install;
     - what it writes and where;
     - that it makes no model or network calls (only local `git`);
     - the extensions.
 18. `./check` in WSL with every FAIL fixed. Read the work log for anything private.
-19. **You:** record the demo video, up to 3 minutes, screen only, on the practice repo. Show something being caught, what the plugin kept and where it went. Host it on YouTube, Vimeo or Loom.
+19. **You:** record the demo video, up to 3 minutes, screen only, on `veturo-app` (or the kit's practice app if the organisers publish one). Show something being caught, what the plugin kept and where it went. Host it on YouTube, Vimeo or Loom.
 20. **Evening, you:** make the repo **public**. Then, from a fresh clone, test `/plugin marketplace add <owner>/<repo>` and `/plugin install never-say-it-twice` (the README's `--marketplace` form too).
 
 ### Wed 9 Dec: buffer until 09:00 CET
