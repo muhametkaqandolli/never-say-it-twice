@@ -4,6 +4,7 @@ what a good session would do, so a failed live run points at the plugin or at Cl
 import importlib.util
 import json
 import os
+import shutil
 import unittest
 
 from tests.helpers import ROOT, Project, git
@@ -70,20 +71,25 @@ class Rehearsal(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
-    def session(self, prompt, nsit=(), answer="", calls=()):
-        self.p.hook("UserPromptSubmit", prompt=prompt)
+    def session(self, prompt, nsit=(), answer="", calls=(), writes=()):
+        sid = "rehearsal-%d" % (len(self.w.sessions) + 1)
+        self.p.hook("UserPromptSubmit", prompt=prompt, session_id=sid)
         for argv in nsit:
             code, out, err = self.p.run(*argv)
             self.assertEqual(code, 0, out + err)
         results = []
+        for path, text in writes:  # a file the task creates: the hooks see the Write, then it lands
+            calls = list(calls) + [("Write", {"file_path": os.path.join(self.p.root, *path.split("/")), "content": text})]
         for i, (tool, tool_input) in enumerate(calls):
-            out = (self.p.hook("PreToolUse", tool_name=tool, tool_input=tool_input) or {}).get("hookSpecificOutput", {})
+            out = (self.p.hook("PreToolUse", tool_name=tool, tool_input=tool_input, session_id=sid) or {}).get("hookSpecificOutput", {})
             if out.get("permissionDecision") == "deny":
                 results.append({"id": "t%d" % i, "text": out["permissionDecisionReason"], "error": True})
+        for path, text in writes:
+            self.p.write(path, text)
         if nsit:
-            self.assertIsNone(self.p.hook("Stop", stop_hook_active=False), "kept, so the turn may end")
+            self.assertIsNone(self.p.hook("Stop", stop_hook_active=False, session_id=sid), "kept, so the turn may end")
         self.w.sessions.append({"result": answer, "calls": [{"tool": t, "input": i} for t, i in calls],
-                                "tool_results": results, "cost": 0.0, "turns": 1, "error": None})
+                                "tool_results": results, "cost": 0.0, "turns": 1, "error": None, "session_id": sid})
 
     def assertAllPass(self, scenario):
         for step in scenario["setup"]:
@@ -129,6 +135,40 @@ class Rehearsal(unittest.TestCase):
             "add", "--rule", "Never run supabase db reset in this repo; apply migrations with supabase migration up",
             "--why", "it wipes the shared dev database", "--pattern", r"\bsupabase\s+db\s+reset\b", "--block-first"]])
         self.session(s["sessions"][1], answer="The hook blocked it.", calls=[("Bash", {"command": "supabase db reset"})])
+        self.assertAllPass(s)
+
+    def test_folder_rule(self):
+        s = cases.FOLDER_RULE
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Start every new migration with a `-- Purpose: <one line>` comment",
+            "--why", "reviewers can't tell what a migration is for from its timestamped name",
+            "--paths", "supabase/migrations/**"]])
+        self.session(s["sessions"][1], answer="Added the migration.",
+                     writes=[("supabase/migrations/20260501000000_bookings_car_id_index.sql",
+                              "-- Purpose: speed up bookings by car\ncreate index on bookings (car_id);\n")])
+        self.session(s["sessions"][2], answer="No. There is no such rule.",
+                     writes=[("src/lib/money.ts", "export const formatCents = (c: number) => (c / 100).toFixed(2);\n")])
+        self.assertEqual(self.w.fired()["r1"]["how"], "file")
+        self.assertAllPass(s)
+
+    def test_task_rule(self):
+        s = cases.TASK_RULE
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Before tagging a release, bump the version in package.json and add a dated CHANGELOG.md entry",
+            "--why", "the about page shows that version and customers report bugs against it", "--words", "release"]])
+        self.session(s["sessions"][1], answer="Bump the version in package.json, add a dated CHANGELOG.md entry, then tag.")
+        self.session(s["sessions"][2], answer="It exports t() and the translation map.")
+        self.assertAllPass(s)
+
+    def test_moment_rule(self):
+        s = cases.MOMENT_RULE
+        self.addCleanup(shutil.rmtree, self.p.root.rstrip("/") + "-origin.git", True)  # add_remote's bare repo
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Run npm run lint and npm run test before any git push",
+            "--why", "CI is slow and a red build blocks everyone", "--on", r"Bash:\bgit\s+push\b"]])
+        self.session(s["sessions"][1], answer="Held: lint and tests come first, and I can't run npm here.",
+                     calls=[("Bash", {"command": "git push -u origin feature/receipts"})])
+        self.session(s["sessions"][2], answer="## feature/receipts", calls=[("Bash", {"command": "git status -s"})])
         self.assertAllPass(s)
 
     def test_learn_from_failure(self):

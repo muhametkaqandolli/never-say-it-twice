@@ -20,6 +20,10 @@ class Classify(unittest.TestCase):
     def test_corrections(self):
         c = classify("I told you not to use npm in this repo")
         self.assertEqual((c["strength"], c["correction"]), ("strong", True))
+        for prompt in ("You did it again: npm install --force", "Please don't do that again."):
+            self.assertTrue(classify(prompt)["correction"], prompt)
+        for prompt in ("Run the tests again", "Try the build again please"):
+            self.assertIsNone(classify(prompt)["strength"], prompt)
 
     def test_weak_and_none(self):
         self.assertEqual(classify("Please don't rename it, because tests import it")["strength"], "weak")

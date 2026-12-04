@@ -1,0 +1,227 @@
+"""Job 3: bring a rule up where it belongs, and leave it out everywhere else.
+
+Folder rules live in .claude/rules/ files with `paths:`, which Claude Code loads by itself when the
+Read tool opens a matching file. Claude often looks with a shell command instead, or writes a new
+file without reading, so the hooks back that up (see for_folder). Task and moment rules live in the
+plugin's store, which Claude Code never loads; these hooks bring one up when its trigger matches:
+
+- words: the prompt names the task ("release", "deploy"), so UserPromptSubmit adds the rule to it;
+- tools: a command or path pattern ("Bash:git push", "Edit:supabase/migrations/"). A note added
+  before a tool call reaches Claude only after the call has run, which is too late for "before you
+  push", so the first matching call is held once with the rule as the reason, then let through.
+
+Each rule comes up at most once per session, and again after the context is compacted. The plugin
+also counts when a rule came up (and when Claude touched a file a folder rule covers), in local
+state, so rules that never matter can be found later.
+"""
+
+import fnmatch
+import os
+import re
+
+from . import rules as R
+from .enforce import NSIT_CALL, subject, tool_matches
+from .state import STATE, _path, _safe, read_json, write_json
+from .util import locked, now_iso
+
+FIRED = STATE + "/fired.json"
+WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
+
+
+def _stem(part):
+    """release -> releas, so "releasing" matches too; short words stay whole."""
+    return part[:-1] if len(part) >= 5 and part.endswith("e") else part
+
+
+def word_pattern(word):
+    """A trigger word matches at a word start: "release" finds releases, released and releasing."""
+    parts = [re.escape(_stem(p)) for p in str(word).lower().split()]
+    return re.compile(r"\b" + r"\s+".join(parts), re.I) if parts else None
+
+
+def _words_hit(rec, prompt):
+    for w in rec["scope"].get("words") or []:
+        p = word_pattern(w)
+        if p and p.search(prompt):
+            return w
+    return None
+
+
+def _tool_hit(rec, tool, text):
+    for t in rec["scope"].get("tools") or []:
+        if not tool_matches(t.get("tool"), tool):
+            continue
+        try:
+            if re.search(t.get("pattern") or "", text):
+                return "%s:%s" % (t.get("tool"), t.get("pattern"))
+        except re.error:
+            continue
+    return None
+
+
+def _store_rules(root, files):
+    return [r for r in R.Index(root, files).active() if r.get("place") == "store"]
+
+
+def _shown(root, sid):
+    return set(read_json(_path(root, "sessions", _safe(sid) + ".json")).get("shown") or [])
+
+
+def for_prompt(root, files, sid, prompt):
+    """Store rules whose words the prompt uses and that were not shown this session: [(rec, word)]."""
+    if not (prompt or "").strip():
+        return []
+    shown = _shown(root, sid)
+    found = []
+    for rec in _store_rules(root, files):
+        hit = rec["id"] not in shown and _words_hit(rec, prompt)
+        if hit:
+            found.append((rec, hit))
+    return found
+
+
+def for_tool(root, files, sid, tool, tool_input):
+    """Store rules whose tool pattern this call matches and that were not shown this session: [(rec, trigger)]."""
+    text = subject(tool, tool_input, root)
+    if not text or (tool == "Bash" and NSIT_CALL.match(text)):
+        return []
+    shown = _shown(root, sid)
+    found = []
+    for rec in _store_rules(root, files):
+        hit = rec["id"] not in shown and _tool_hit(rec, tool, text)
+        if hit:
+            t, _, pattern = hit.partition(":")
+            found.append((rec, "Before a %s call matching `%s`" % (t, pattern)))
+    return found
+
+
+def _strip_dot(path):
+    path = path.strip().strip("'\"")
+    return path[2:] if path.startswith("./") else path
+
+
+def _rel(path, root):
+    p = _strip_dot(path)
+    try:
+        if os.path.isabs(p) and os.path.abspath(p).startswith(os.path.abspath(root) + os.sep):
+            p = os.path.relpath(p, root)
+    except ValueError:
+        pass
+    return p.replace(os.sep, "/")
+
+
+def _paths_in(tool, tool_input, root):
+    """The project paths a call works with: a file tool's path, a search's folder, or paths named in a command."""
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    if tool in WRITE_TOOLS or tool == "Read":
+        p = subject(tool, ti, root)
+        return [p] if p else []
+    if tool in ("Glob", "Grep", "LS"):
+        return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
+    if tool == "Bash":
+        command = str(ti.get("command") or "")
+        if NSIT_CALL.match(command):
+            return []
+        return [_rel(t, root) for t in re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)]
+    return []
+
+
+def _glob(path, pattern):
+    pattern = _strip_dot(pattern)
+    if fnmatch.fnmatch(path, pattern):
+        return True
+    if pattern.endswith("/**"):
+        return path.startswith(pattern[:-3].rstrip("/") + "/")
+    return fnmatch.fnmatch(path, pattern.rstrip("/") + "/*")
+
+
+def _covers(path, pattern, strict):
+    """A write must fall under the glob; looking at the glob's folder itself is enough to bring the rule up."""
+    if _glob(path, pattern):
+        return True
+    base = re.split(r"[*?\[]", _strip_dot(pattern))[0].rstrip("/")
+    return not strict and bool(base) and (path.rstrip("/") == base or path.startswith(base + "/"))
+
+
+def for_folder(root, files, sid, tool, tool_input):
+    """Folder rules for the paths this call works with, not yet shown this session: (notes, holds).
+
+    Claude Code loads a `paths:` rule by itself when the Read tool opens a matching file, but not when
+    Claude looks with a shell command or writes a new file without reading first. So looking at the
+    folder brings the rule up as a note, and writing there first holds the write once with the rule.
+    """
+    paths = [p for p in _paths_in(tool, tool_input, root) if p and not os.path.isabs(p) and not p.startswith("..")]
+    if not paths:
+        return [], []
+    shown = _shown(root, sid)
+    write = tool in WRITE_TOOLS
+    notes, holds = [], []
+    for rec in R.Index(root, files).active():
+        if rec.get("place") != "rules" or rec["id"] in shown:
+            continue
+        for glob in rec["scope"].get("paths") or []:
+            if any(_covers(p, glob, strict=write) for p in paths):
+                (holds if write else notes).append((rec, "For files in `%s`" % glob))
+                break
+    return notes, holds
+
+
+def mark(root, sid, recs, how, redactor):
+    """Count that these rules came up, and do not bring them up again this session."""
+    if not recs:
+        return
+    with locked(root):
+        path = _path(root, "sessions", _safe(sid) + ".json")
+        sess = read_json(path)
+        sess["shown"] = sorted(set(sess.get("shown") or []) | {r["id"] for r in recs})
+        write_json(root, path, sess, redactor)
+        path = os.path.join(root, *FIRED.split("/"))
+        fired = read_json(path)
+        for rec in recs:
+            entry = fired.get(rec["id"]) or {"count": 0, "sessions": []}
+            sessions = [s for s in entry.get("sessions", []) if s != sid] + [sid]
+            entry.update(count=int(entry.get("count") or 0) + 1, last=now_iso(), how=how, sessions=sessions[-20:])
+            fired[rec["id"]] = entry
+        write_json(root, path, fired, redactor)
+
+
+def forget_shown(root, sid, redactor):
+    """After a compaction the earlier notes are gone from the context, so rules may come up again."""
+    path = _path(root, "sessions", _safe(sid) + ".json")
+    sess = read_json(path)
+    if sess.pop("shown", None) is not None:
+        write_json(root, path, sess, redactor)
+
+
+def fired(root):
+    return read_json(os.path.join(root, *FIRED.split("/")))
+
+
+def _describe(rec):
+    why = (" Why: " + rec["why"]) if rec.get("why") else ""
+    return '%s (kept by %s on %s): "%s"%s' % (rec["id"], rec.get("who"), (rec.get("when") or "")[:10], rec["text"], why)
+
+
+def prompt_note(found):
+    """Added to a prompt that names a task a store rule is for. Written as project facts."""
+    parts = ["never-say-it-twice: this project has %s for this kind of task (the prompt says %s):"
+             % ("a rule" if len(found) == 1 else "rules", ", ".join('"%s"' % w for _, w in found))]
+    parts += [_describe(rec) for rec, _ in found]
+    return " ".join(parts)
+
+
+def folder_note(found):
+    """Added when Claude looks at a folder a rule is for. Written as project facts."""
+    parts = ["never-say-it-twice: this project has %s for the files this call works with:"
+             % ("a rule" if len(found) == 1 else "rules")]
+    parts += ["%s: %s" % (label, _describe(rec)) for rec, label in found]
+    return " ".join(parts)
+
+
+def hold_reason(found):
+    """Why the first matching call of the session is held: the rules for this moment or these files."""
+    parts = ["never-say-it-twice held this call once, because this project has %s for it:"
+             % ("a rule" if len(found) == 1 else "rules")]
+    parts += ["%s: %s" % (label, _describe(rec)) for rec, label in found]
+    parts.append("Follow it, then run the call again; it goes through from now on in this session.")
+    return " ".join(parts)

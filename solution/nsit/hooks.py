@@ -9,12 +9,12 @@ import json
 import os
 import sys
 
-from . import capture, enforce, failures, state
+from . import capture, enforce, failures, state, triggers
 from . import places as P
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import now_iso, project_root
+from .util import now_iso, project_root, session_key
 
 HANDLERS = {}
 
@@ -35,7 +35,9 @@ def _candidates(root, files, index):
 
 @handler("SessionStart")
 def session_start(data, root):
-    """Tidy pass (jobs 2 and 5, still to come): retire ended rules, flag stale and duplicate lines."""
+    """Job 3: after a compaction, rules may come up again. Tidy pass (jobs 2 and 5) still to come."""
+    if data.get("source") == "compact":
+        triggers.forget_shown(root, data.get("session_id"), Redactor(root))
     return None
 
 
@@ -55,17 +57,47 @@ def user_prompt_submit(data, root):
     else:
         sess.pop("pending", None)
     state.save_session(root, sid, sess, redactor)
-    if not found["strength"]:
+    notes = []
+    task_rules = triggers.for_prompt(root, files, sid, prompt)  # job 3: rules for the task this prompt names
+    if task_rules:
+        triggers.mark(root, sid, [rec for rec, _ in task_rules], "prompt", redactor)
+        notes.append(triggers.prompt_note(task_rules))
+    if found["strength"]:
+        related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
+        notes.append(capture.nudge(redactor.text(found["cue"]), found["correction"], related))
+    if not notes:
         return None
-    related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
-    note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
-    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": note}}
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(notes)}}
 
 
 @handler("PreToolUse")
 def pre_tool_use(data, root):
-    """Job 6: remind on the first break of a rule, block from the second."""
-    return enforce.check(root, data.get("tool_name") or "", data.get("tool_input") or {})
+    """Job 6: remind on the first break of a rule, block from the second.
+
+    Job 3: bring up the moment rules for this call and the folder rules for its paths, once per session.
+    A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
+    or a folder rule before a write) holds the call once instead.
+    """
+    tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
+    out = enforce.check(root, tool, tool_input)
+    if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
+        return out  # a blocked call never runs, so its other rules can wait for the next one
+    reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
+    files = P.Files(root)
+    moment = triggers.for_tool(root, files, sid, tool, tool_input)
+    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input)
+    if not (moment or notes or holds):
+        return out
+    redactor = Redactor(root)
+    triggers.mark(root, sid, [rec for rec, _ in moment], "before " + tool, redactor)
+    triggers.mark(root, sid, [rec for rec, _ in notes + holds], "file", redactor)
+    if moment or holds:
+        reason = " ".join(x for x in (triggers.hold_reason(moment + holds),
+                                      triggers.folder_note(notes) if notes else "", reminder) if x)
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": reason}}
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
+                                   "additionalContext": " ".join(x for x in (triggers.folder_note(notes), reminder) if x)}}
 
 
 @handler("PostToolUse")
@@ -134,6 +166,9 @@ def main(argv, stdin=None, stdout=None):
     fn = HANDLERS.get(event)
     if fn is None or not data:
         return 0  # nothing to act on: never guess a project folder and write into it
+    # Session ids are long random strings, which the secret filter rightly removes from anything kept.
+    # A short hash of the id survives it and still tells sessions apart.
+    data["session_id"] = session_key(data.get("session_id"))
     try:
         root = project_root(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or None)
         out = fn(data, root)

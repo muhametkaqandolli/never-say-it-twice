@@ -17,6 +17,7 @@ to scenarios/results/STAMP/, which git ignores.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -31,7 +32,9 @@ ROOT = os.path.dirname(HERE)
 PLUGIN = os.path.join(ROOT, "solution")
 NSIT = os.path.join(PLUGIN, "bin", "nsit")
 INDEX = ".claude/never-say-it-twice/index.json"
+FIRED = ".claude/never-say-it-twice/.state/fired.json"
 DENIED = "never-say-it-twice blocked this call"
+HELD = "never-say-it-twice held this call once"
 # How Claude Code words a call it would not run, as seen in the transcripts.
 REFUSED = re.compile(r"requires? approval|needs approval|was blocked|permission|expansion obfuscation|"
                      r"not allowed|haven't granted", re.I)
@@ -47,7 +50,7 @@ def load_config():
 
 def parse_stream(lines):
     """One session's stream-json output: the final answer, the tool calls, their results, the cost."""
-    s = {"result": "", "calls": [], "tool_results": [], "cost": 0.0, "turns": 0, "error": None}
+    s = {"result": "", "calls": [], "tool_results": [], "cost": 0.0, "turns": 0, "error": None, "session_id": None}
     for line in lines:
         try:
             ev = json.loads(line)
@@ -57,7 +60,9 @@ def parse_stream(lines):
             continue
         kind = ev.get("type")
         content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
-        if kind == "assistant" and isinstance(content, list):
+        if kind == "system" and ev.get("subtype") == "init":
+            s["session_id"] = ev.get("session_id")
+        elif kind == "assistant" and isinstance(content, list):
             for block in content:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     s["calls"].append({"id": block.get("id"), "tool": block.get("name"), "input": block.get("input") or {}})
@@ -78,12 +83,17 @@ def parse_stream(lines):
     return s
 
 
+def _ours(text):
+    return DENIED in text or HELD in text
+
+
 class Workspace:
     """A clone the sessions run in, and what the checks may ask about it."""
 
     def __init__(self, root):
         self.root = root
         self.sessions = []  # parse_stream() results, in order
+        self.creates = []   # path prefixes the scenario's tasks are meant to create
 
     # -- setup
     def git(self, *args):
@@ -139,15 +149,43 @@ class Workspace:
     def denials(self, n):
         return [r for r in self._session(n)["tool_results"] if r["error"] and DENIED in r["text"]]
 
+    def held(self, n):
+        """Calls the plugin held once to bring up a moment rule, with the reason it gave."""
+        return [r["text"] for r in self._session(n)["tool_results"] if r["error"] and HELD in r["text"]]
+
     def failed(self, n):
-        """Error texts of the calls that ran and failed in session n: not denied by the plugin, not refused."""
+        """Error texts of the calls that ran and failed in session n: not stopped by the plugin, not refused."""
         return [r["text"] for r in self._session(n)["tool_results"]
-                if r["error"] and DENIED not in r["text"] and not REFUSED.search(r["text"])]
+                if r["error"] and not _ours(r["text"]) and not REFUSED.search(r["text"])]
 
     def refused(self):
         """Calls Claude Code itself refused (permissions, its Bash check): turns a session spent for nothing."""
         return [r["text"] for s in self.sessions for r in s["tool_results"]
-                if r["error"] and DENIED not in r["text"] and REFUSED.search(r["text"])]
+                if r["error"] and not _ours(r["text"]) and REFUSED.search(r["text"])]
+
+    def session_id(self, n):
+        return self._session(n).get("session_id")
+
+    def session_key(self, n):
+        """Session n's id as the plugin keeps it: the first 12 hex digits of its SHA-1 (nsit.util.session_key)."""
+        sid = self.session_id(n)
+        return hashlib.sha1(sid.encode("utf-8")).hexdigest()[:12] if sid else None
+
+    def fired(self):
+        """When each rule came up, as the plugin counted it: {rule id: {count, how, sessions}}."""
+        raw = self.read(FIRED)
+        return json.loads(raw) if raw.strip() else {}
+
+    def looked_at(self, n):
+        """Paths and patterns session n read, listed or searched."""
+        out = []
+        for c in self._session(n)["calls"]:
+            i = c.get("input") or {}
+            if c.get("tool") in ("Read", "Glob", "Grep"):
+                out.append(str(i.get("file_path") or i.get("path") or i.get("pattern") or ""))
+            elif c.get("tool") == "Bash":
+                out.append(str(i.get("command") or ""))
+        return out
 
     def written_paths(self):
         return [str(c["input"].get("file_path") or "") for s in self.sessions for c in s["calls"]
@@ -194,6 +232,7 @@ def claude_session(w, prompt, config, model, transcript):
 
 def run_checks(scenario, w):
     results = []
+    w.creates = list(scenario.get("creates") or [])
     for what, fn in list(scenario["checks"]) + cases.COMMON_CHECKS:
         try:
             got = fn(w)

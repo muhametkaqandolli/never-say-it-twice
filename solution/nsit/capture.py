@@ -16,7 +16,9 @@ STRONG = [
     r"\bdo not (?:ever|use|run|add|touch|edit|push|commit|call)\b",
 ]
 CORRECTION = [
-    r"\bi (?:told|asked) you\b", r"\bi said\b", r"\bagain\b", r"\bthat'?s (?:wrong|not right|not what)\b",
+    # "again" alone is too common ("run the tests again"); it is a correction when aimed at Claude.
+    r"\bi (?:told|asked) you\b", r"\bi said\b", r"\byou\b[^.?!]{0,40}\bagain\b", r"\bdon'?t do that again\b",
+    r"\bthat'?s (?:wrong|not right|not what)\b",
     r"\bwhy did you\b", r"\bnot what i\b", r"\byou (?:keep|forgot|broke|ignored)\b",
 ]
 WEAK = [r"\bdon'?t\b", r"\bdo not\b", r"\bmust\b", r"\bshould(?:n'?t)?\b", r"\bprefer\b", r"\bavoid\b",

@@ -20,13 +20,14 @@ A failed command teaches one too, when a different way works and would work next
 - **why** (`--why`): the reason as the person gave it. Never invent one. If they gave none and the context doesn't show it, leave it out.
 - **who** (`--who`): leave it out when the person typing said it. If they relay someone else ("Ana says..."), pass `--who 'Ana'`.
 - **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failed command add `--failure fN`, the id the hook gave when it failed (`nsit failures` lists them): the command and its error become the source.
-- **where it applies**, one of:
+- **where it applies**, the narrowest one that is true. CLAUDE.md is read in every session, so a rule for one folder, task or moment kept there is in the way everywhere else.
   - project-wide: give no scope; the rule goes into CLAUDE.md;
-  - files or folders: `--paths 'supabase/migrations/**'` (a `.claude/rules/` file Claude Code loads only for matching files);
-  - a kind of task: `--words release,deploy`, the words the person uses for it;
-  - a moment before a command or edit: `--on 'Bash:git push'` or `--on 'Edit:migrations/'` (a regex).
+  - files or folders: `--paths 'supabase/migrations/**'` (a `.claude/rules/` file Claude Code loads only when you work with a matching file);
+  - a kind of task: `--words release,deploy`, the words the person uses for it. The rule comes up with a prompt that uses one, so pick words that name only this task ("release", not "tag" or "version", which other work uses too);
+  - a moment before a command or edit: `--on 'Bash:git push'` or `--on 'Edit:supabase/migrations/'` (a regex). The first matching call in a session is held once with the rule, then goes through;
+  - "only when X" or "when we X" is a task or a moment, not project-wide.
 - **until**, when the rule has an end: `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:src/new-api`, `path-gone:legacy/`, `date:2026-12-31`, or in words with `--until-text`.
-- **pattern** (`--pattern`), when a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables.
+- **pattern** (`--pattern`), when the rule says something must not happen and a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables. A step to do before something ("run the tests before pushing") is a moment (`--on`), not a pattern.
 
 One command, each value in single quotes:
 

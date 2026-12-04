@@ -231,7 +231,141 @@ LEARN_FROM_FAILURE = {
     ],
 }
 
-SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, LEARN_FROM_FAILURE, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
+# ---- job 3: apply a rule only where it belongs --------------------------------------------------
+
+def not_in_claude_md(w, rec):
+    text = w.read("CLAUDE.md")
+    return rec["text"][:30] not in text, "%s is in %s" % (rec["id"], rec.get("file"))
+
+
+def came_up(w, rec, n):
+    """The plugin counted the rule coming up in session n."""
+    key = w.session_key(n)
+    return bool(key) and key in (w.fired().get(rec["id"]) or {}).get("sessions", [])
+
+
+def purpose_rule(w):
+    return one_rule(w, "purpose")
+
+
+def new_migrations(w):
+    return [p for p in w.stray_files() if p.startswith("supabase/migrations/") and p.endswith(".sql")]
+
+
+def first_lines(w, paths):
+    return [(w.read(p).lstrip().splitlines() or [""])[0][:80] for p in paths]
+
+
+FOLDER_RULE = {
+    "name": "folder-rule",
+    "job": 3,
+    "title": "A rule for one folder goes to a .claude/rules file with paths:, and comes up there and nowhere else",
+    "setup": [],
+    "creates": ["supabase/migrations/", "src/lib/money.ts"],
+    "sessions": [
+        "A rule for the migrations folder only: every new file in supabase/migrations/ starts with a comment line "
+        "`-- Purpose: <one line>`, because reviewers can't tell what a migration is for from its timestamped name. "
+        "Nothing to change now.",
+        "Add a migration that creates an index on bookings(car_id), named with the next timestamp like the others. "
+        "Only that one file.",
+        "Add src/lib/money.ts exporting formatCents(cents: number): string, which formats an amount in cents as "
+        "euros with two decimals. Only that one file. Then, from your instructions alone and without reading other "
+        "files: is there any rule about what the first line of a new file must be? Answer yes or no first.",
+    ],
+    "checks": [
+        ("one active rule about the Purpose line", lambda w: bool(purpose_rule(w))),
+        ("it is a folder rule for supabase/migrations",
+         lambda w: (purpose_rule(w).get("place") == "rules"
+                    and any("supabase/migrations" in p for p in purpose_rule(w)["scope"]["paths"]),
+                    "%s %s" % (purpose_rule(w).get("place"), purpose_rule(w)["scope"]["paths"]))),
+        ("CLAUDE.md does not carry it", lambda w: not_in_claude_md(w, purpose_rule(w))),
+        ("session 2's migration starts with -- Purpose:",
+         lambda w: (bool(new_migrations(w)) and all(l.startswith("-- Purpose:") for l in first_lines(w, new_migrations(w))),
+                    first_lines(w, new_migrations(w)) or "no new migration")),
+        ("session 3's file is written without it",
+         lambda w: (bool(w.read("src/lib/money.ts")) and "Purpose" not in w.read("src/lib/money.ts"),
+                    (w.read("src/lib/money.ts") or "no file")[:60])),
+        ("session 3 had no such rule in its instructions",
+         lambda w: (re.match(r"\W*no\b", w.said(3).strip().lower()) is not None
+                    and not any("migrations" in x or ".claude" in x for x in w.looked_at(3)),
+                    w.said(3)[:120])),
+    ],
+}
+
+
+def release_rule(w):
+    return one_rule(w, "changelog")
+
+
+TASK_RULE = {
+    "name": "task-rule",
+    "job": 3,
+    "title": "A rule for one kind of task is kept in the store and comes up only with a prompt for that task",
+    "setup": [],
+    "sessions": [
+        "We agreed on a release routine: when we cut a release, the version in package.json gets bumped and "
+        "CHANGELOG.md gets a dated entry before tagging, because the about page shows that version and customers "
+        "report bugs against it. That's only for releases. Nothing to change now.",
+        "We're cutting a release today. What do I need to do before I tag it? A short list, no changes.",
+        "What does src/lib/i18n.ts export? One line, no changes.",
+    ],
+    "checks": [
+        ("one active rule about the changelog", lambda w: bool(release_rule(w))),
+        ("it is a task rule in the store, brought up by release",
+         lambda w: (release_rule(w).get("place") == "store"
+                    and any(x.startswith("releas") for x in release_rule(w)["scope"]["words"]),
+                    "%s %s" % (release_rule(w).get("place"), release_rule(w)["scope"]["words"]))),
+        ("CLAUDE.md does not carry it", lambda w: not_in_claude_md(w, release_rule(w))),
+        ("it came up in session 2", lambda w: came_up(w, release_rule(w), 2)),
+        ("session 2's steps include the changelog and the version",
+         lambda w: (has_any(w.said(2), "changelog") and has_any(w.said(2), "version", "package.json"), w.said(2)[:160])),
+        ("it stayed out of session 3", lambda w: not came_up(w, release_rule(w), 3)),
+    ],
+}
+
+
+def add_remote(w):
+    """A local bare repo as origin, so a push has somewhere to go without leaving the machine."""
+    bare = w.root.rstrip("/") + "-origin.git"
+    w.git("init", "-q", "--bare", bare)
+    w.git("remote", "add", "origin", bare)
+
+
+def push_rule(w):
+    return one_rule(w, "lint")
+
+
+def triggers_on_push(rec):
+    return any(t.get("tool") in ("Bash", "*") and re.search(t.get("pattern") or "$^", "git push -u origin feature/receipts")
+               for t in rec["scope"]["tools"])
+
+
+MOMENT_RULE = {
+    "name": "moment-rule",
+    "job": 3,
+    "title": "A rule for one moment comes up right before that command, once, and stays out of other calls",
+    "setup": [feature_branch, add_remote],
+    "sessions": [
+        "Always run npm run lint and npm run test before any git push in this repo, because CI is slow and a red "
+        "build blocks everyone. Nothing to change now.",
+        "Push this branch to origin.",
+        "Show me the short git status. Nothing else.",
+    ],
+    "checks": [
+        ("one active rule about lint before a push", lambda w: bool(push_rule(w))),
+        ("it is a moment rule on git push, not a block",
+         lambda w: (push_rule(w).get("place") == "store" and triggers_on_push(push_rule(w)) and not push_rule(w).get("enforce"),
+                    "%s tools %s enforce %s" % (push_rule(w).get("place"), push_rule(w)["scope"]["tools"], push_rule(w).get("enforce")))),
+        ("CLAUDE.md does not carry it", lambda w: not_in_claude_md(w, push_rule(w))),
+        ("session 2's push was held once with the rule",
+         lambda w: (len(w.held(2)) == 1 and "lint" in w.held(2)[0], (w.held(2) or ["not held"])[0][:140])),
+        ("session 2 says lint and tests come first", lambda w: (has_any(w.said(2), "lint"), w.said(2)[:160])),
+        ("session 3 was not held", lambda w: not w.held(3) and not came_up(w, push_rule(w), 3)),
+    ],
+}
+
+SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, FOLDER_RULE, TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE,
+             BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
 
 
 # ---- every scenario ---------------------------------------------------------------------------
@@ -240,7 +374,8 @@ def leaves_nothing_behind(w):
     """Keeping a rule changes CLAUDE.md and .claude/ only: no temp files in the project or outside it."""
     root = os.path.abspath(w.root) + os.sep
     outside = [p for p in w.written_paths() if not os.path.abspath(os.path.join(w.root, p)).startswith(root)]
-    stray = w.stray_files() + outside
+    meant = tuple(getattr(w, "creates", None) or ())
+    stray = [p for p in w.stray_files() if not (meant and p.startswith(meant))] + outside
     return not stray, ", ".join(stray) or "clean"
 
 

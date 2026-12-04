@@ -181,6 +181,10 @@ Rejected:
 - **B** pays a model call on every prompt and makes the model and network answer "yes".
 - **C** puts every summary into every session, against "leave it out everywhere else".
 
+Refined on build day, Fri 4 Dec:
+- **A moment rule holds its first matching call once.** A note added before a tool call reaches Claude only after the call has run, which is too late for "run the tests before you push". So the first matching call in a session is denied once, with the rule and its why as the reason, and then goes through.
+- **Folder rules get a backstop.** Claude Code loads a `paths:` rule when the Read tool opens a matching file, but Claude often looks with `ls`, `cat` or `grep` in Bash instead. So looking at the folder brings the rule up as a note, and a write there before the rule was shown is held once. See Verified facts, "Job 3".
+
 ### One redaction filter on every write (Q12)
 
 **Decision: A.** Everything the plugin keeps passes one filter before it reaches disk: rules, the index, the archive, and session state such as saved failures. The filter covers:
@@ -288,6 +292,20 @@ Established by looking, on Fri 4 Dec 2026:
   - **`nsit add --failure fN`** fills the source with the command and its error, so Claude never pastes an error with quotes and braces into a shell command. `who` becomes "learned from a failed command in <person>'s session". `nsit failures` lists what was saved.
   - **The `learn-from-failure` scenario passed on its first run, $0.08.** On a feature branch, `git diff main...HEAD` failed because the repo's base branch is `master`. Claude found `master` and kept "the base branch is master" with `--failure f1`, in the same turn, before the Stop guard was needed. The next session ran `git log master..HEAD` straight away, with no failure.
   - **PostToolUseFailure `additionalContext` reaches Claude.** The id `f1` exists only in that note, and Claude used it.
+- **Job 3, as built and run** (Fri 4 Dec):
+  - **Task rules** (store, `--words`): UserPromptSubmit adds the rule and its why to a prompt that uses a trigger word, once per session and again after a compaction (SessionStart with `source: compact`). A word matches at a word start, on its stem, so "release" also finds "releasing".
+  - **Moment rules** (store, `--on Tool:regex`): PreToolUse holds the first matching call once with the rule, then lets it through. A call the job 6 block denies never runs, so its moment rules wait for the next call.
+  - **Folder rules** (`.claude/rules/never-say-it-twice/rN-*.md` with `paths:`): Claude Code loads them itself on a Read. The hooks add the rule as a note when a call looks at the folder (Read, Glob, Grep, or a Bash command naming a path there). A write there before the rule was shown is held once.
+  - **Counting:** each time a rule comes up is counted in `.state/fired.json`, with which sessions. The "retire rules that never matter" extension will read it.
+  - **Bug found by the runner: the secret filter removed session ids.** They are UUIDs, so the random-string check replaced them with `[secret removed]`, and no state could tell sessions apart. That would also have broken counting a failure across sessions. The hook entry now swaps the id for a 12-character SHA-1 prefix before any handler sees it. The filter stays as strict as it was.
+  - **Job 1 tightened along the way:** "again" on its own ("run the tests again") no longer counts as a correction. It needs to be aimed at Claude ("you did it again", "don't do that again").
+  - **Three scenarios, all passing:**
+    - **folder-rule ($0.17):** a migrations-only rule went to a `paths:` file, not CLAUDE.md. The next session's migration started with `-- Purpose:`, and a third session wrote `src/lib/money.ts` without it and said it had no such rule.
+    - **task-rule ($0.21):** a release rule went to the store with the word "release". It came up for "we're cutting a release" and stayed out of a question about `i18n.ts`.
+    - **moment-rule ($0.13):** "lint and test before any git push" went to the store on `Bash:git push`, not as a block. The next session's push was held once with the rule, and `git status` in a third session was not.
+  - **What the first runs showed:**
+    - The first folder-rule pass came from Claude opening the rules file on its own. It had looked at the migrations with `ls`, `sed` and `cat`, never with Read, so Claude Code most likely never loaded the rule. That is why the backstop was added. In the re-run, Claude's first `ls supabase/migrations` brought the rule up.
+    - The first task-rule run failed only on counting, which is how the session-id bug was found.
   - `claude plugin validate solution` passes. `"network": {"hosts": []}` in `plugin.json` is accepted as an explicit "reaches no hosts".
 
 ## Risks
@@ -352,7 +370,7 @@ Settled on build day:
 ### Sun 6 Dec: jobs 4 and 3
 
 11. **Done Fri 4 Dec, two days early. Job 4, learn from failure:** PostToolUseFailure capture through the filter, pairing a failure with its fix, and the Stop-guard follow-up. See Verified facts, "Job 4".
-12. **Job 3, apply where it belongs:** folder rules written to `.claude/rules/` with `paths:`, store triggers matched in UserPromptSubmit and PreToolUse once per session (again after compaction), and a scenario showing a rule staying out of the wrong folder.
+12. **Done Fri 4 Dec, two days early. Job 3, apply where it belongs:** folder rules written to `.claude/rules/` with `paths:`, store triggers matched in UserPromptSubmit and PreToolUse once per session (again after compaction), and scenarios showing a rule staying out of the wrong folder, task and moment. See Verified facts, "Job 3".
 
 ### Mon 7 Dec: jobs 2 and 5, then extensions if there's time
 

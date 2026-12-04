@@ -2,6 +2,7 @@
 
 import contextlib
 import datetime
+import hashlib
 import os
 import re
 import subprocess
@@ -10,6 +11,11 @@ import tempfile
 # Everything the plugin keeps inside a project lives under these two folders.
 STATE_DIR = ".claude/never-say-it-twice"          # index, store, archive, local session state
 RULES_DIR = ".claude/rules/never-say-it-twice"    # folder rules, loaded by Claude Code through `paths:`
+
+
+def session_key(session_id):
+    """A 12-character stand-in for a session id, short enough that the secret filter leaves it alone."""
+    return hashlib.sha1(str(session_id or "unknown").encode("utf-8")).hexdigest()[:12]
 
 
 def now_iso():
