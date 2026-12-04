@@ -7,9 +7,10 @@ local git only, and stays well inside its timeout.
 
 import json
 import os
+import re
 import sys
 
-from . import capture, enforce, failures, state, triggers
+from . import capture, ending, enforce, failures, stale, state, triggers
 from . import places as P
 from . import rules as R
 from . import similar as S
@@ -35,10 +36,44 @@ def _candidates(root, files, index):
 
 @handler("SessionStart")
 def session_start(data, root):
-    """Job 3: after a compaction, rules may come up again. Tidy pass (jobs 2 and 5) still to come."""
+    """Job 2: retire rules whose end came, show ends in words next to the log, and list stale instructions.
+
+    Job 3: after a compaction, rules may come up again.
+    """
+    sid = data.get("session_id")
+    redactor = Redactor(root)
     if data.get("source") == "compact":
-        triggers.forget_shown(root, data.get("session_id"), Redactor(root))
-    return None
+        triggers.forget_shown(root, sid, redactor)
+    notes, out = [], {}
+    retired = ending.retire_ended_now(root, redactor)
+    if retired:
+        notes.append(ending.retired_note(retired))
+        out["systemMessage"] = redactor.text(ending.retired_message(retired))
+    files = P.Files(root)
+    index = R.Index(root, files)
+    found = ending.judged(root, files, index, mark=True, redactor=redactor)
+    if found:
+        notes.append(ending.judged_note(found))
+    items = _stale_for_session(root, sid, files, index, redactor)
+    if items:
+        notes.append(stale.note(items))
+    if not notes:
+        return out or None
+    out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": redactor.text("\n\n".join(notes))}
+    return out
+
+
+def _stale_for_session(root, sid, files, index, redactor):
+    """Stale instructions not yet reported in this session; remembered so Stop can check they were seen to."""
+    if not P.instruction_files(root) and not index.active():
+        return []
+    sess = state.session(root, sid)
+    known = (sess.get("stale") or {}).get("keys") or []
+    items = stale.fresh(root, sid, stale.scan(root, files, index), redactor, already=known)
+    if items:
+        sess["stale"] = {"keys": known + [it["id"] for it in items], "revision": index.revision, "asked": False}
+        state.save_session(root, sid, sess, redactor)
+    return items
 
 
 @handler("UserPromptSubmit")
@@ -100,11 +135,41 @@ def pre_tool_use(data, root):
                                    "additionalContext": " ".join(x for x in (triggers.folder_note(notes), reminder) if x)}}
 
 
+MAY_END = re.compile(r"\bgit\s+(?:merge|pull|tag|rebase|cherry-pick|mv|rm|branch\s+-[dD]|switch|checkout|reset)\b|"
+                     r"(?:^|[\s;&|(])(?:mv|rm|rmdir|mkdir|touch|cp)\s")
+MOVES = re.compile(r"\bgit\s+(?:mv|rm|merge|pull|rebase|checkout|switch|reset)\b|(?:^|[\s;&|(])(?:mv|rm|rmdir)\s")
+
+
 @handler("PostToolUse")
 def post_tool_use(data, root):
-    """Job 4: while a failure is open, remember the commands that worked after it."""
-    failures.record_success(root, data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {})
-    return None
+    """Job 4: while a failure is open, remember the commands that worked after it.
+
+    Job 2: after a command or write that could end a rule or move what an instruction points at, check again.
+    """
+    sid, tool, tool_input = data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {}
+    failures.record_success(root, sid, tool, tool_input)
+    command = str(tool_input.get("command") or "") if tool == "Bash" and isinstance(tool_input, dict) else ""
+    if enforce.NSIT_CALL.match(command):
+        return None
+    may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
+    if not may_end:
+        return None
+    redactor = Redactor(root)
+    notes = []
+    retired = ending.retire_ended_now(root, redactor)
+    if retired:
+        notes.append(ending.retired_note(retired))
+    if command and MOVES.search(command):
+        files = P.Files(root)
+        items = _stale_for_session(root, sid, files, R.Index(root, files), redactor)
+        if items:
+            notes.append(stale.note(items, after="with that command"))
+    if not notes:
+        return None
+    out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": redactor.text("\n\n".join(notes))}}
+    if retired:
+        out["systemMessage"] = redactor.text(ending.retired_message(retired))
+    return out
 
 
 @handler("PostToolUseFailure")
@@ -122,15 +187,25 @@ def post_tool_use_failure(data, root):
 
 @handler("Stop")
 def stop(data, root):
-    """Jobs 1 and 4: hold the turn open once if a rule-like prompt or a failure and its fix were not kept."""
+    """Jobs 1, 2 and 4: hold the turn open once if a rule-like prompt, a failure and its fix, or a stale
+    instruction reported at session start was left as it was."""
     sid = data.get("session_id")
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
-    revision = R.Index(root, P.Files(root)).revision
+    files = P.Files(root)
+    index = R.Index(root, files)
+    revision = index.revision
     found = failures.pairs(sess, revision)
     if found:
         failures.mark_asked(sess)
-    if not pending and not found:
+    left, asked_now = [], False
+    st = sess.get("stale") or {}
+    if st.get("keys") and not st.get("asked"):
+        st["asked"] = asked_now = True  # asked once per session at most
+        if st.get("revision") == revision:  # nothing was kept, updated or retired since they were reported
+            keys = set(st["keys"])
+            left = [it for it in stale.scan(root, files, index) if stale.key(it) in keys]
+    if not (pending or found or asked_now):
         return None
     state.save_session(root, sid, sess, Redactor(root))
     if data.get("stop_hook_active"):
@@ -144,6 +219,8 @@ def stop(data, root):
             "with a one-line note saying so." % pending.get("cue", ""))
     if found:
         reasons.append(failures.stop_reason(found))
+    if left:
+        reasons.append(stale.stop_reason(left))
     if not reasons:
         return None
     return {"decision": "block", "reason": " ".join(reasons)}

@@ -51,6 +51,12 @@ def _matches(rec, tool, text):
         return False
 
 
+def _live(root, rec):
+    """A rule whose checkable end has come never blocks, even before a hook retires it."""
+    from . import ending
+    return not (ending.checkable(rec) and ending.ended(root, rec))
+
+
 def _where(rec):
     return "%s, %s" % (rec.get("file") or "kept rules", R.scope_label(rec))
 
@@ -61,7 +67,7 @@ def check(root, tool, tool_input):
     if not text or (tool == "Bash" and NSIT_CALL.match(text)):
         return None  # the plugin's own command is never a break
     files = P.Files(root)
-    if not any(_matches(r, tool, text) for r in R.Index(root, files).active()):
+    if not any(_matches(r, tool, text) and _live(root, r) for r in R.Index(root, files).active()):
         return None
     with locked(root):
         files = P.Files(root)
@@ -69,7 +75,7 @@ def check(root, tool, tool_input):
         redactor = Redactor(root)
         denied, reminded = [], []
         for rec in index.active():
-            if not _matches(rec, tool, text):
+            if not _matches(rec, tool, text) or not _live(root, rec):
                 continue
             e = rec["enforce"]
             if e.get("since"):

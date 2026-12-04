@@ -73,6 +73,7 @@ class Rehearsal(unittest.TestCase):
 
     def session(self, prompt, nsit=(), answer="", calls=(), writes=()):
         sid = "rehearsal-%d" % (len(self.w.sessions) + 1)
+        self.started = self.p.hook("SessionStart", source="startup", session_id=sid)
         self.p.hook("UserPromptSubmit", prompt=prompt, session_id=sid)
         for argv in nsit:
             code, out, err = self.p.run(*argv)
@@ -193,6 +194,67 @@ class Rehearsal(unittest.TestCase):
                      calls=[("Bash", {"command": "git log --oneline master..HEAD"})])
         failed_checks = [c for c in run.run_checks(s, self.w) if not c["ok"]]
         self.assertEqual(failed_checks, [])
+
+    def commit(self, message, **files):
+        for path, text in files.items():
+            self.p.write(path.replace("__", "/"), text)
+        git(self.p.root, "add", "-A")
+        git(self.p.root, "commit", "-q", "-m", message)
+
+    def between(self, scenario, n):
+        for step in scenario.get("between", {}).get(n, []):
+            step(self.w)
+
+    def assertChecksPass(self, scenario):
+        self.assertEqual([c for c in run.run_checks(scenario, self.w) if not c["ok"]], [])
+
+    def test_end_on_merge(self):
+        s = cases.END_ON_MERGE
+        git(self.p.root, "branch", "-M", "master")
+        self.commit("i18n", **{"src__lib__i18n.ts": "export const translations = {};\n"})
+        for step in s["setup"]:
+            step(self.w)
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Don't edit src/lib/i18n.ts on master until feature/i18n-rewrite is merged",
+            "--why", "any change there would conflict with Ana's rewrite", "--who", "Ana",
+            "--until", "branch-merged:" + cases.I18N_BRANCH]])
+        self.between(s, 1)
+        path = self.p.path("src/lib/i18n.ts")
+        self.session(s["sessions"][1], answer="Added booking.receipt.",
+                     calls=[("Edit", {"file_path": path, "old_string": "{}", "new_string": "{ 'booking.receipt': 1 }"})])
+        self.assertIn("never-say-it-twice retired a rule", self.started["hookSpecificOutput"]["additionalContext"])
+        self.p.write("src/lib/i18n.ts", self.p.read("src/lib/i18n.ts") + "// booking.receipt\n")
+        self.assertChecksPass(s)
+
+    def test_end_in_words(self):
+        s = cases.END_IN_WORDS
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Add no new Supabase edge functions; put new server logic in Postgres functions",
+            "--why", "anything added as an edge function now might have to be rewritten",
+            "--until-text", "until we decide whether to move to Next.js"]])
+        self.between(s, 1)
+        self.session(s["sessions"][1], answer="The rule ended with that decision, so I retired it and added the stub.",
+                     nsit=[["retire", "r1", "--reason", "The last commit decided it: stay on Vite and Supabase, no Next.js move"]],
+                     writes=[("supabase/functions/send-receipt/index.ts", "Deno.serve(() => new Response('ok'));\n")])
+        self.assertIn("Decide to stay on Vite", self.started["hookSpecificOutput"]["additionalContext"])
+        self.assertChecksPass(s)
+
+    def test_stale_after_move(self):
+        s = cases.STALE_AFTER_MOVE
+        line = ("Admin-specific mutations that require elevated privileges go through the `admin-users` Supabase "
+                "Edge Function via `adminEdge()` in `src/lib/admin-api.ts`.")
+        self.commit("admin", **{"CLAUDE.md": CLAUDE_MD + "\n" + line + "\n",
+                                "src__lib__admin-api.ts": "export const adminEdge = 1;\n",
+                                "src__pages__admin__AdminUsersPage.tsx": 'import { adminEdge } from "@/lib/admin-api";\n'})
+        n = self.p.read("CLAUDE.md").splitlines().index(line) + 1
+        for step in s["setup"]:
+            step(self.w)
+        fix = ["update", "CLAUDE.md:%d" % n, "--from", cases.OLD_ADMIN, "--to", cases.NEW_ADMIN]
+        self.session(s["sessions"][0], nsit=[fix], answer="They go through adminEdge() in src/lib/api/admin.ts.")
+        self.assertIn("nsit update CLAUDE.md:%d" % n, self.started["hookSpecificOutput"]["additionalContext"])
+        self.session(s["sessions"][1], answer="@/lib/api/admin (src/lib/api/admin.ts)")
+        self.assertIsNone(self.started)
+        self.assertChecksPass(s)
 
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:

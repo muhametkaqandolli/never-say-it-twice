@@ -114,6 +114,9 @@ def meta_items(rec):
     sup = rec.get("supersedes")
     if sup:
         items.append(("replaces", sup.get("id") or sup.get("ref") or ""))
+    if rec.get("updates"):
+        last = rec["updates"][-1]
+        items.append(("updated", "%s: %s -> %s" % (last["when"][:10], last["from"], last["to"])))
     return items
 
 
@@ -404,11 +407,12 @@ def adopt(root, files, index, path, line_index):
     return rec, Change(path, "adopted", [], [lines[line_index + 1]])
 
 
+ARCHIVE_HEAD = "# Retired rules\n\nRules that ended or changed, with when and why. Kept by the never-say-it-twice plugin.\n"
+
+
 def archive(files, rec, reason, by=None, old_text=None):
     """Append an ended rule (or a replaced line a person wrote) to the archive."""
-    text = files.read(ARCHIVE)
-    if not text:
-        text = "# Retired rules\n\nRules that ended, with when and why. Kept by the never-say-it-twice plugin.\n"
+    text = files.read(ARCHIVE) or ARCHIVE_HEAD
     title = old_text or (rec or {}).get("text", "")
     entry = ["", "## %s%s" % (("%s: " % rec["id"]) if rec else "", one_line(title)), ""]
     entry.append("- Ended: %s. %s" % (now_iso(), one_line(reason)))
@@ -421,3 +425,14 @@ def archive(files, rec, reason, by=None, old_text=None):
         entry.append("- Replaced by: %s" % by)
     files.write(ARCHIVE, text.rstrip("\n") + "\n" + "\n".join(entry) + "\n")
     return Change(ARCHIVE, "archived", [], [entry[1]])
+
+
+def archive_update(files, ref, before, after, reason):
+    """Record a reference updated in place: the line before and after, and why."""
+    text = files.read(ARCHIVE) or ARCHIVE_HEAD
+    entry = ["", "## Updated %s" % ref, "",
+             "- When: %s. %s" % (now_iso(), one_line(reason)),
+             "- Before: %s" % one_line(before),
+             "- After: %s" % one_line(after)]
+    files.write(ARCHIVE, text.rstrip("\n") + "\n" + "\n".join(entry) + "\n")
+    return Change(ARCHIVE, "recorded", [], [entry[1]])

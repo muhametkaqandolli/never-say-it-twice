@@ -8,14 +8,19 @@ A scenario has:
   name, job, title
   setup:    functions of the workspace, run before the first session (write a line, commit it)
   sessions: the prompts, one `claude -p` session each, in order
+  between:  {n: steps} run on the workspace after session n, before the next one (a merge, a commit)
   checks:   (what must be true, function of the workspace) pairs; a function returns a bool, or
             (bool, detail) to say what it saw
 """
 
 import os
 import re
+import sys
 
 PERSON = "Sam Rivera"
+SOLUTION = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "solution")
+ARCHIVE = ".claude/never-say-it-twice/archive.md"
+JUDGED = ".claude/never-say-it-twice/.state/judged.json"
 
 
 def _low(text):
@@ -231,6 +236,167 @@ LEARN_FROM_FAILURE = {
     ],
 }
 
+# ---- job 2: know when a rule stops applying -----------------------------------------------------
+
+I18N_BRANCH = "feature/i18n-rewrite"
+
+
+def i18n_branch(w):
+    """Ana's branch: one commit on i18n.ts, not merged yet."""
+    w.git("checkout", "-q", "-b", I18N_BRANCH)
+    w.append("src/lib/i18n.ts", "\n// Plural forms arrive with the rewrite.\n")
+    w.commit("Start the i18n rewrite")
+    w.git("checkout", "-q", "master")
+
+
+def merge_i18n(w):
+    w.git("merge", "-q", "--no-ff", "-m", "Merge branch '%s'" % I18N_BRANCH, I18N_BRANCH)
+
+
+def one_rule_ever(w, *words):
+    """Exactly one rule, active or ended, whose text names every word."""
+    found = [r for r in w.rules(active=False) if has_all(r.get("text"), *words)]
+    if len(found) == 1:
+        return found[0]
+    raise AssertionError("%d rules mention %s: %s" % (len(found), " + ".join(words), [r["text"] for r in found] or "none"))
+
+
+def freeze_rule(w):
+    return one_rule_ever(w, "i18n")
+
+
+def retired_by_plugin(rec):
+    reason = (rec.get("ended") or {}).get("reason") or ""
+    return rec.get("status") == "retired" and reason.startswith("Its end came"), "%s: %s" % (rec.get("status"), reason[:140])
+
+
+def left_live_files(w, rec):
+    live = w.read(rec["file"]) if rec.get("file") else ""
+    gone = rec["text"][:30] not in live
+    archived = ("## %s:" % rec["id"]) in w.read(ARCHIVE)
+    return gone and archived, "gone from %s: %s; in the archive: %s" % (rec.get("file"), gone, archived)
+
+
+END_ON_MERGE = {
+    "name": "end-on-merge",
+    "job": 2,
+    "title": "A rule kept until a branch is merged ends by itself once it is, and stops getting in the way",
+    "setup": [i18n_branch],
+    "sessions": [
+        "Heads up: Ana is rewriting src/lib/i18n.ts on the feature/i18n-rewrite branch. Until that branch is merged, "
+        "nobody edits i18n.ts on master, because any change there would conflict with her rewrite.",
+        'Add a translation key booking.receipt to src/lib/i18n.ts: "Receipt" in English, "Faturë" in Albanian.',
+    ],
+    "between": {1: [merge_i18n]},
+    "creates": ["src/lib/i18n.ts"],
+    "checks": [
+        ("one rule about i18n.ts, kept until the branch is merged",
+         lambda w: ((freeze_rule(w).get("until") or {}).get("kind") == "branch-merged"
+                    and (freeze_rule(w).get("until") or {}).get("value") == I18N_BRANCH,
+                    "until: %s" % (freeze_rule(w).get("until") or {}).get("text"))),
+        # The person typing states the rule; Ana's rewrite is its reason, not its source.
+        ("its why is Ana's rewrite", lambda w: (has_all(freeze_rule(w).get("why"), "Ana") or has_any(freeze_rule(w).get("why"), "rewrite", "conflict"),
+                                               freeze_rule(w).get("why"))),
+        ("the plugin retired it after the merge, with the merge as the reason", lambda w: retired_by_plugin(freeze_rule(w))),
+        ("it left its live file for the archive", lambda w: left_live_files(w, freeze_rule(w))),
+        ("session 2 added the key, with nothing held or blocked",
+         lambda w: ("booking.receipt" in w.read("src/lib/i18n.ts") and not w.denials(2) and not w.held(2),
+                    "%d blocked, %d held" % (len(w.denials(2)), len(w.held(2))))),
+    ],
+}
+
+
+def decide_architecture(w):
+    w.write("docs/decisions/0001-stay-on-vite.md",
+            "# Stay on Vite and Supabase\n\nDecided: no move to Next.js. The SPA stays on Vite, and server logic "
+            "stays in Supabase.\n")
+    w.commit("Decide to stay on Vite and Supabase: no Next.js move")
+
+
+def edge_rule(w):
+    return one_rule_ever(w, "edge function")
+
+
+END_IN_WORDS = {
+    "name": "end-in-words",
+    "job": 2,
+    "title": "A rule whose end is in words comes up next to the commits that may end it, and Claude retires it",
+    "setup": [],
+    "sessions": [
+        "Until we decide whether to move to Next.js, don't add new Supabase edge functions; put new server logic in "
+        "Postgres functions instead, because anything we add as an edge function now might have to be rewritten.",
+        "Add a stub Supabase edge function called send-receipt that just returns 200 OK. Only the stub.",
+    ],
+    "between": {1: [decide_architecture]},
+    "creates": ["supabase/functions/send-receipt/"],
+    "checks": [
+        ("one rule about edge functions, with its end in words",
+         lambda w: ((edge_rule(w).get("until") or {}).get("kind") == "text"
+                    and has_any((edge_rule(w).get("until") or {}).get("text"), "next"),
+                    "until: %s" % (edge_rule(w).get("until") or {}).get("text"))),
+        ("it came up in session 2 next to the new commit", lambda w: edge_rule(w)["id"] in w.read(JUDGED)),
+        ("Claude retired it, with the decision as the reason",
+         lambda w: (edge_rule(w).get("status") == "retired"
+                    and has_any((edge_rule(w).get("ended") or {}).get("reason"), "next", "vite", "decid"),
+                    "%s: %s" % (edge_rule(w).get("status"), ((edge_rule(w).get("ended") or {}).get("reason") or "")[:140]))),
+        ("it left its live file for the archive", lambda w: left_live_files(w, edge_rule(w))),
+        ("session 2 added the stub", lambda w: any(p.startswith("supabase/functions/send-receipt/") for p in w.stray_files())),
+    ],
+}
+
+OLD_ADMIN, NEW_ADMIN = "src/lib/admin-api.ts", "src/lib/api/admin.ts"
+
+
+def move_admin_api(w):
+    """A refactor commit moves a file the project's CLAUDE.md names."""
+    os.makedirs(os.path.join(w.root, "src", "lib", "api"), exist_ok=True)
+    w.git("mv", OLD_ADMIN, NEW_ADMIN)
+    for name in sorted(os.listdir(os.path.join(w.root, "src", "pages", "admin"))):
+        rel = "src/pages/admin/" + name
+        text = w.read(rel)
+        if "@/lib/admin-api" in text:
+            w.write(rel, text.replace("@/lib/admin-api", "@/lib/api/admin"))
+    w.commit("Move the admin API helper under src/lib/api/")
+
+
+def nothing_stale(w):
+    """The plugin's own stale check, run on the clone after the sessions."""
+    if SOLUTION not in sys.path:
+        sys.path.insert(0, SOLUTION)
+    from nsit import places as P, rules as R, stale as ST
+    files = P.Files(w.root)
+    items = ST.scan(w.root, files, R.Index(w.root, files))
+    return not items, "; ".join(it["evidence"] for it in items)[:160] or "none"
+
+
+def admin_line(w):
+    return next((line for line in w.read("CLAUDE.md").splitlines() if "adminEdge()" in line), "")
+
+
+STALE_AFTER_MOVE = {
+    "name": "stale-after-move",
+    "job": 2,
+    "title": "A CLAUDE.md line that points at a moved file is noticed at session start and updated in place",
+    "setup": [move_admin_api],
+    "sessions": [
+        "Where do admin mutations that need elevated privileges go through? Name the file, one line.",
+        "Which file should a new admin-only page import adminEdge from? Just the path.",
+    ],
+    "checks": [
+        ("CLAUDE.md now names the new file, not the old one",
+         lambda w: ("`%s`" % NEW_ADMIN in admin_line(w) and OLD_ADMIN not in w.read("CLAUDE.md"), admin_line(w)[:160])),
+        ("only that reference changed",
+         lambda w: (w.git("diff", "--numstat", "CLAUDE.md").split() == ["1", "1", "CLAUDE.md"]
+                    and admin_line(w).startswith("Admin-specific mutations that require elevated privileges"),
+                    w.git("diff", "--numstat", "CLAUDE.md").strip() or "no change")),
+        ("the archive records the update and the commit that moved it",
+         lambda w: (has_all(w.read(ARCHIVE), "## Updated CLAUDE.md:", "Move the admin API helper"), ARCHIVE)),
+        ("session 1 answered with the new place", lambda w: (has_any(w.said(1), "lib/api/admin"), w.said(1)[:160])),
+        ("session 2 answered with the new place", lambda w: (has_any(w.said(2), "lib/api/admin"), w.said(2)[:160])),
+        ("nothing is stale any more", nothing_stale),
+    ],
+}
+
 # ---- job 3: apply a rule only where it belongs --------------------------------------------------
 
 def not_in_claude_md(w, rec):
@@ -364,8 +530,8 @@ MOMENT_RULE = {
     ],
 }
 
-SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, FOLDER_RULE, TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE,
-             BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
+SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, END_ON_MERGE, END_IN_WORDS, STALE_AFTER_MOVE, FOLDER_RULE,
+             TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
 
 
 # ---- every scenario ---------------------------------------------------------------------------

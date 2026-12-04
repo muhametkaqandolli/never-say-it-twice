@@ -19,6 +19,7 @@ import fnmatch
 import os
 import re
 
+from . import ending
 from . import rules as R
 from .enforce import NSIT_CALL, subject, tool_matches
 from .state import STATE, _path, _safe, read_json, write_json
@@ -59,6 +60,11 @@ def _tool_hit(rec, tool, text):
     return None
 
 
+def _live(root, rec):
+    """A rule whose checkable end has come is not brought up, even before a hook retires it."""
+    return not (ending.checkable(rec) and ending.ended(root, rec))
+
+
 def _store_rules(root, files):
     return [r for r in R.Index(root, files).active() if r.get("place") == "store"]
 
@@ -75,7 +81,7 @@ def for_prompt(root, files, sid, prompt):
     found = []
     for rec in _store_rules(root, files):
         hit = rec["id"] not in shown and _words_hit(rec, prompt)
-        if hit:
+        if hit and _live(root, rec):
             found.append((rec, hit))
     return found
 
@@ -89,7 +95,7 @@ def for_tool(root, files, sid, tool, tool_input):
     found = []
     for rec in _store_rules(root, files):
         hit = rec["id"] not in shown and _tool_hit(rec, tool, text)
-        if hit:
+        if hit and _live(root, rec):
             t, _, pattern = hit.partition(":")
             found.append((rec, "Before a %s call matching `%s`" % (t, pattern)))
     return found
@@ -160,7 +166,7 @@ def for_folder(root, files, sid, tool, tool_input):
         if rec.get("place") != "rules" or rec["id"] in shown:
             continue
         for glob in rec["scope"].get("paths") or []:
-            if any(_covers(p, glob, strict=write) for p in paths):
+            if any(_covers(p, glob, strict=write) for p in paths) and _live(root, rec):
                 (holds if write else notes).append((rec, "For files in `%s`" % glob))
                 break
     return notes, holds

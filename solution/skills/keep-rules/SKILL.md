@@ -26,7 +26,7 @@ A failed command teaches one too, when a different way works and would work next
   - a kind of task: `--words release,deploy`, the words the person uses for it. The rule comes up with a prompt that uses one, so pick words that name only this task ("release", not "tag" or "version", which other work uses too);
   - a moment before a command or edit: `--on 'Bash:git push'` or `--on 'Edit:supabase/migrations/'` (a regex). The first matching call in a session is held once with the rule, then goes through;
   - "only when X" or "when we X" is a task or a moment, not project-wide.
-- **until**, when the rule has an end: `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:src/new-api`, `path-gone:legacy/`, `date:2026-12-31`, or in words with `--until-text`.
+- **until**, when the rule has an end: `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:src/new-api`, `path-gone:legacy/`, `date:2026-12-31`, or in words with `--until-text`. Prefer a checkable end: the hooks retire the rule themselves when it comes. `nsit add` refuses an end that has already come.
 - **pattern** (`--pattern`), when the rule says something must not happen and a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables. A step to do before something ("run the tests before pushing") is a moment (`--on`), not a pattern.
 
 One command, each value in single quotes:
@@ -47,7 +47,17 @@ Run each `nsit` command on its own. It prints what it did, including when it sto
 - if one says the same thing or is now wrong, replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote;
 - if the new rule is truly different, run the same add with `--force`.
 
-## 4. Other commands
+## 4. When a rule ends, or an instruction goes stale
+
+The hooks check at session start, and again after a merge, a tag or a move. Their notes say what to do:
+
+- **"retired a rule, because its end came":** the hooks already moved it to the archive. Don't follow it any more.
+- **A rule with an end in words, next to the commits since it was kept:** if the commits show it ended, run `nsit retire <id or FILE:LINE> --reason '<what in the log ended it>'`. If it still applies, leave it.
+- **An instruction that points at something that moved:** run each suggested fix on its own, in the order given, before the task. `nsit update CLAUDE.md:59 --from 'src/lib/old.ts' --to 'src/lib/new.ts'` changes only that text, keeps the rest of the line as the person wrote it, and records why in the archive. It works on a rule id too, and updates the rule's paths. For something deleted with no new place, `nsit retire FILE:LINE --reason '...'`. Don't edit these lines by hand.
+
+`nsit check` runs the same pass whenever you want it.
+
+## 5. Other commands
 
 - `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. Add `--pattern` so the hooks catch it next time. A line a person wrote gets an id first.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.

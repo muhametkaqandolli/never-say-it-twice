@@ -9,6 +9,8 @@
   adopt     give a line a person wrote an id and bookkeeping
   list      list rules; show prints one rule in full
   failures  list failed commands the hooks saved, to keep a lesson from one with add --failure fN
+  update    swap a reference that moved (a path, a script) in one line or rule, keeping the rest
+  check     retire rules whose end came, and list ends to judge and instructions gone stale
 
 Text can come as flags or as JSON on stdin (--json -), which avoids shell quoting.
 Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 similar rules found, 4 not found.
@@ -19,8 +21,10 @@ import json
 import re
 import sys
 
+from . import ending as E
 from . import failures as F
 from . import places as P
+from . import stale as ST
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
@@ -265,6 +269,8 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if base is not None and not (paths or words or tools or args.project_wide):
         paths, words, tools = list(base["scope"]["paths"]), list(base["scope"]["words"]), list(base["scope"]["tools"])
     until = R.parse_until(args.until, args.until_text) if (args.until or args.until_text) else None
+    if until is not None:
+        until = E.start(ctx.root, until)  # remembers where the code was; refuses an end that already came
     if until is None and base is not None:
         until = base.get("until")
     why = args.why if args.why else (base.get("why") if base else "")
@@ -367,10 +373,7 @@ def cmd_retire(ctx, args):
         return EXIT_OK
     if rec.get("status") != "active":
         raise Fail("%s is already %s" % (rec["id"], rec["status"]))
-    ctx.changes += P.unplace(ctx.files, rec)
-    rec["status"] = "retired"
-    rec["ended"] = {"when": now_iso(), "reason": ctx.redactor.text(reason)}
-    ctx.changes.append(P.archive(ctx.files, rec, ctx.redactor.text(reason)))
+    ctx.changes += E.retire(ctx.files, ctx.index, rec, reason, ctx.redactor)
     ctx.save()
     _print_changes(ctx, "Retired %s" % rec["id"])
     return EXIT_OK
@@ -481,6 +484,119 @@ def cmd_failures(ctx, args):
     return EXIT_OK
 
 
+def _line_with(lines, i, old, reach=5):
+    """The line holding old: line i, or the nearest within reach when earlier fixes shifted the numbers."""
+    for d in [0] + [x for k in range(1, reach + 1) for x in (-k, k)]:
+        j = i + d
+        if 0 <= j < len(lines) and old in lines[j]:
+            return j
+    return None
+
+
+def _stale_reason(ctx, ref, old):
+    for it in ST.scan(ctx.root, ctx.files, ctx.index):
+        if it["what"] == old and it["ref"].rsplit(":", 1)[0] == ref.rsplit(":", 1)[0]:
+            return "Stale: %s." % it["evidence"]
+    return None
+
+
+def cmd_update(ctx, args):
+    old, new = clean_text(args.from_text), ctx.redactor.text(clean_text(args.to_text))
+    if not old or not new or old == new:
+        raise Fail("--from and --to are both needed, and must differ")
+    if re.search(r"<[^>]*>", new) and "<" not in old:
+        raise Fail("--to still holds a placeholder (%s); give what it is now" % new)
+    reason = clean_text(args.reason) or _stale_reason(ctx, args.ref, old) or "The code it pointed at changed."
+    ref = args.ref.strip()
+    m = REF_LINE.match(ref)
+    rec = None
+    if m and not re.fullmatch(r"r\d+", ref):
+        path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
+        path = path[2:] if path.startswith("./") else path
+        text = ctx.files.read(path)
+        lines, nl = P._split(text)
+        i = _line_with(lines, lineno - 1, old) if ctx.files.exists(path) else None
+        if i is None:
+            raise Fail("%s has no line near %d that mentions %r" % (path, lineno, old), EXIT_NOT_FOUND)
+        if i != lineno - 1:
+            ctx.notes.append("Note: the line had moved to %s:%d; updated it there." % (path, i + 1))
+        rid = P.comment_below(lines, i)
+        rec = ctx.index.get(rid) if rid else None
+        if rec is None:
+            before, after = lines[i], lines[i].replace(old, new)
+            lines[i] = after
+            ctx.files.write(path, P._join(lines, nl))
+            ctx.changes.append(P.Change(path, "updated", [before], [after]))
+            ctx.changes.append(P.archive_update(ctx.files, "%s:%d" % (path, i + 1), before, after, reason))
+            ctx.save()
+            _print_changes(ctx, "Updated %s:%d: %s -> %s" % (path, i + 1, old, new))
+            return EXIT_OK
+    if rec is None:
+        rec, _ = ctx.resolve(ref, allow_line=False)
+    if rec.get("status") != "active":
+        raise Fail("%s is %s; nothing to update" % (rec["id"], rec["status"]))
+    before_text = rec["text"]
+    fields = [rec.get("text") or "", rec.get("why") or ""] + list(rec["scope"].get("paths") or []) + list(rec.get("anchors") or [])
+    if not any(old in f for f in fields):
+        raise Fail("%s does not mention %r" % (rec["id"], old), EXIT_NOT_FOUND)
+    rec["text"] = rec["text"].replace(old, new)
+    rec["why"] = (rec.get("why") or "").replace(old, new)
+    rec["scope"]["paths"] = [p.replace(old, new) for p in rec["scope"].get("paths") or []]
+    rec["anchors"] = [a.replace(old, new) for a in rec.get("anchors") or []]
+    until = rec.get("until") or {}
+    if until.get("kind") in ("path-exists", "path-gone") and old in until.get("value", ""):
+        until["value"] = until["value"].replace(old, new)
+        until["text"] = until["text"].replace(old, new)
+    rec.setdefault("updates", []).append({"when": now_iso(), "from": old, "to": new, "reason": ctx.redactor.text(reason)})
+    if rec.get("place") == "inline":
+        lines, nl = P._split(ctx.files.read(rec["file"]))
+        ci = P.find_comment(lines, rec["id"])
+        li = P.rule_line_above(lines, ci) if ci is not None else None
+        if li is not None:
+            was = [lines[li], lines[ci]]
+            lines[li] = lines[li].replace(old, new)
+            lines[ci] = P.comment_line(rec)
+            ctx.files.write(rec["file"], P._join(lines, nl))
+            ctx.changes.append(P.Change(rec["file"], "updated", was, [lines[li], lines[ci]]))
+    elif rec.get("file") and ctx.files.exists(rec["file"]):
+        was = ctx.files.read(rec["file"]).splitlines()
+        now = P.render_file(rec, rec["place"])
+        ctx.files.write(rec["file"], now)
+        ctx.changes.append(P.Change(rec["file"], "updated", [l for l in was if old in l], [l for l in now.splitlines() if new in l]))
+    ctx.changes.append(P.archive_update(ctx.files, rec["id"], before_text, rec["text"], reason))
+    ctx.index.put(rec)
+    ctx.save()
+    _print_changes(ctx, "Updated %s: %s -> %s" % (rec["id"], old, new))
+    return EXIT_OK
+
+
+def cmd_check(ctx, args):
+    done = E.retire_ended(ctx.root, ctx.redactor, ctx.files, ctx.index)
+    if done:
+        ctx.save()
+        print("Retired, because their end came:")
+        for rec, evidence in done:
+            print('  %-5s "%s": %s' % (rec["id"], one_line(rec["text"])[:90], evidence))
+    else:
+        print("No rule's end has come.")
+    found = E.judged(ctx.root, ctx.files, ctx.index, mark=False, everything=True)
+    if found:
+        print("Ends in words, to judge against the log (retire one with `nsit retire <ref> --reason ...`):")
+        for ref, text, end, log in found:
+            print('  %-5s "%s"%s' % (ref, one_line(text)[:90], ("  ends: " + end) if end else ""))
+            for line in log[:5]:
+                print("        " + line)
+    items = ST.scan(ctx.root, ctx.files, ctx.index)
+    if items:
+        print("Instructions that point at something that changed:")
+        for it in items:
+            print("  %s: %s" % (it["ref"], it["evidence"]))
+            print("        fix: %s" % it["fix"])
+    else:
+        print("No stale instructions found.")
+    return EXIT_OK
+
+
 def cmd_show(ctx, args):
     rec, _ = ctx.resolve(args.ref, allow_line=False)
     print(json.dumps(rec, indent=2, ensure_ascii=False))
@@ -568,6 +684,16 @@ def build_parser():
     p = sub.add_parser("show", help="print one rule in full")
     p.add_argument("ref")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("update", help="swap a reference that moved, in one line or rule")
+    p.add_argument("ref", help="FILE:LINE or a rule id")
+    p.add_argument("--from", dest="from_text", help="the text as it is now: a path, a command")
+    p.add_argument("--to", dest="to_text", help="what it is now")
+    p.add_argument("--reason", help="why (default: the evidence the stale check found)")
+    p.set_defaults(func=cmd_update)
+
+    p = sub.add_parser("check", help="retire ended rules; list ends to judge and stale instructions")
+    p.set_defaults(func=cmd_check)
 
     p = sub.add_parser("failures", help="list failed commands the hooks saved")
     p.add_argument("--last", type=int, default=10, help="how many, newest last (default 10)")

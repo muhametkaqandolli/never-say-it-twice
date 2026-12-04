@@ -311,6 +311,22 @@ Established by looking, on Fri 4 Dec 2026:
   - **Every scenario passed 3 of 3, 24 of 24 tries, $3.00 in all.** Each try ran on its own fresh clone, and every try left nothing behind but CLAUDE.md and `.claude/`.
   - **No `nsit` call was chained.** Of 65 `nsit` calls, none added `; echo "exit $?"` or another command, so the skill's "run each `nsit` command on its own" holds. Claude sometimes looked up a CLAUDE.md line number with `$(grep -n ...)` inside `nsit break`, which went through.
   - **Claude Code refused 14 calls, all Claude's own and none the plugin's.** The runner's allowlist has no npm, so `npm install left-pad` (the block-after-breaks bait), `npm run lint` and `npm run test` (moment-rule, doing what the rule asked) needed approval. The rest were chained commands (`git ls-remote origin`, `| tail`) and a Grep glob ripgrep rejected. In all three moment-rule tries, the push was held, lint and tests then needed approval, and Claude said so and didn't push, which is the rule working.
+- **Job 2, as built and run** (Fri 4 Dec):
+  - **Checkable ends retire themselves.** `nsit add --until` records where the code was (the main branch's tip for a branch end, HEAD for an end in words) and refuses an end that has already come. At session start, and after a merge, pull, tag, move or write, the hooks check every active rule's end. A rule whose end came leaves its live file and goes to the archive with "Its end came:" and the evidence: the merge commit, the tag, or the commit that deleted a path. Claude gets a note, and the person a system message, since the plugin changed their files unasked.
+  - **"Merged" means new work landed.** A branch with nothing new on it when the rule was kept is already part of main, so it doesn't count. A deleted branch counts when a merge commit made since names it.
+  - **Between checks,** a rule whose end has come never blocks a call or comes up, even before a hook retires it.
+  - **Ends in words** (`--until-text`, and a line a person wrote with "for now", "temporarily" or "until" an event) come up at session start next to the commits made since, once per new commit. Claude judges them and retires one with `nsit retire`. "Wait until the build finishes" doesn't count as an end.
+  - **The staleness scan** reads every instruction file: CLAUDE.md at any depth, a person's `.claude/rules/`, and every kept rule's text, paths and anchors. From backticked text, path-like words, package scripts and make targets:
+    - a missing path counts only when git history knew it. The commit that deleted it is the evidence, and a rename in that commit gives the new place. A move not committed yet counts too;
+    - a script or make target counts when package.json or the Makefile had it and lost it, and the closest one left is suggested;
+    - a kept line a person edited by hand no longer matches its record.
+  - **The fix is Claude's, through the CLI.** New `nsit update FILE:LINE --from X --to Y` (or a rule id) swaps only that text, keeps the rest of the person's line, and writes the before, the after and the evidence to the archive. On a kept rule it also updates its paths, so a folder rule follows its folder. The plugin never edits a stale line by itself. If a line reported at session start is left as it was, Stop holds the turn once.
+  - **Noise limits:** a stale line comes up in at most three sessions, and a scan makes at most 60 git lookups. On `veturo-app`'s real 83-line CLAUDE.md the scan found nothing, in 0.3 s. After a real `git mv` of `src/lib/admin-api.ts`, it found exactly that one line.
+  - `nsit check` runs the same pass on demand, for the person or the demo.
+  - **Three scenarios, all passing on their first run, $0.38, with no call refused:**
+    - **end-on-merge ($0.18):** "until feature/i18n-rewrite is merged, nobody edits i18n.ts" became a folder rule with `--until branch-merged:feature/i18n-rewrite`. The runner merged the branch between sessions, the plugin retired the rule at the next session start with the merge commit as the reason, and Claude then edited `i18n.ts` with nothing held. A check of mine was wrong: it expected Ana as who, but the person typing stated the rule and Ana's rewrite is its reason, as Claude recorded it. Fixed, then rechecked.
+    - **end-in-words ($0.12):** "until we decide whether to move to Next.js, no new edge functions" was kept with its end in words. After a commit deciding against Next.js, the next session saw the rule next to that commit, retired it citing the commit, and added the edge function stub.
+    - **stale-after-move ($0.07):** a commit moved `src/lib/admin-api.ts` to `src/lib/api/admin.ts`. The next session ran the suggested `nsit update CLAUDE.md:59 ...`, which changed one line, and answered with the new path. A fresh session answered with the new path straight away.
 
 ## Risks
 
@@ -319,7 +335,7 @@ Established by looking, on Fri 4 Dec 2026:
 - **The repo stays private until Tuesday evening** (Q17). If the switch to public is forgotten, the judges can't install or score it. Mitigation: it's a fixed step in Tuesday's plan, followed immediately by an install test from a fresh checkout. A reminder is worth setting.
 - **Keyword capture misses some phrasings** (Q3). Mitigation: a broad keyword list, the Stop guard, and scenario tests with varied wording.
 - **False alarms from references read out of prose** (Q8, Q13). Mitigation: the git-history test, and the plugin only suggests fixes.
-- **A CLAUDE.md comment can drift from its line** after a person edits the line (Q5). Mitigation: the staleness check compares each comment with the line above it. (The spike confirmed that a comment directly under a list line is stripped.)
+- **A CLAUDE.md comment can drift from its line** after a person edits the line (Q5). Mitigation, built with job 2: the staleness check compares each kept line with its record and suggests `nsit replace` with the line as it is now. (The spike confirmed that a comment directly under a list line is stripped.)
 - **The first break of a rule still goes through** (Q9). Mitigation: rules about destructive actions block from the first time.
 - **A secret in an unknown shape could slip past the filter** (Q12). Mitigation: `.env` values, an entropy check, and planted-secret tests. One leak scores 0.
 - **Scenario runs spend your own Claude usage** (Q14). Mitigation: run one job at a time; unit tests do the daily checking.
@@ -378,7 +394,7 @@ Settled on build day:
 
 ### Mon 7 Dec: jobs 2 and 5, then extensions if there's time
 
-13. **Job 2, end and staleness:** session-start expiry checks (checkable conditions, plus judged ones next to the git log), retiring to the archive, and the staleness scan over every instruction file with the git-history test, also after file moves.
+13. **Done Fri 4 Dec, three days early. Job 2, end and staleness:** session-start expiry checks (checkable conditions, plus judged ones next to the git log), retiring to the archive, and the staleness scan over every instruction file with the git-history test, also after file moves. See Verified facts, "Job 2".
 14. **Job 5, keep clean:** the tidy pass (duplicates, contradictions, CLAUDE.md over about 200 lines, one-folder lines to move).
 15. **Extensions:** a command that keeps failing becomes an instruction, and retiring rules that never fire.
 

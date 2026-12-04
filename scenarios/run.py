@@ -349,6 +349,8 @@ def main(argv=None):
             with lock:
                 print("  %s session %d ..." % (label, i), flush=True)
             w.sessions.append(claude_session(w, prompt, config, model, os.path.join(results, rel)))
+            for step in scenario.get("between", {}).get(i, []):
+                step(w)
         checks = run_checks(scenario, w)
         with lock:
             passed, cost = print_try(scenario["name"], n, checks, w)
