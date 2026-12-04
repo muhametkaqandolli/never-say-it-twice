@@ -42,6 +42,28 @@ def save_last_prompt(root, prompt, session_id, redactor):
                {"prompt": prompt[:1000], "when": now_iso(), "session_id": session_id}, redactor)
 
 
+SEEN = "seen.json"
+MAX_SEEN = 500
+
+
+def note_session(root, session_id, redactor, when=None):
+    """Count a session once (a resume or a compaction is the same session), so the plugin can tell which
+    rules have not come up in many sessions."""
+    from .util import locked
+    with locked(root):
+        path = _path(root, SEEN)
+        items = read_json(path).get("sessions") or []
+        if any(s.get("id") == session_id for s in items[-50:]):
+            return
+        items.append({"id": session_id, "when": when or now_iso()})
+        write_json(root, path, {"sessions": items[-MAX_SEEN:]}, redactor)
+
+
+def seen(root):
+    """The sessions counted so far, oldest first: [{id, when}]."""
+    return read_json(_path(root, SEEN)).get("sessions") or []
+
+
 def session(root, session_id):
     return read_json(_path(root, "sessions", _safe(session_id) + ".json"))
 

@@ -21,18 +21,24 @@ import itertools
 import json
 import os
 import posixpath
+import subprocess
 
 from . import places as P
+from . import rules as R
 from . import similar as S
 from . import stale as ST
+from . import state
 from .ending import main_branch
 from .state import STATE
+from .triggers import _glob, fired
+from .util import one_line
 
 REPORTED = STATE + "/tidy.json"
 MAX_REPORTS = 2        # a finding comes up in at most this many sessions: the plugin flags, the person decides
 LONG = 200
 MAX_LINES = 600        # lines compared pairwise at most: a hook stays well inside its timeout
 PER_KIND = 3           # findings of one kind shown at a time; fixing them brings up the next
+UNUSED_AFTER = 30      # sessions a folder, task or moment rule may go without coming up before it is flagged
 DIRECTIVE = S.DIRECTIVE
 LOCKFILES = {"npm": ["package-lock.json", "npm-shrinkwrap.json"], "pnpm": ["pnpm-lock.yaml"], "yarn": ["yarn.lock"],
              "bun": ["bun.lockb", "bun.lock"], "poetry": ["poetry.lock"], "uv": ["uv.lock"], "pipenv": ["Pipfile.lock"]}
@@ -144,7 +150,8 @@ def scan(root, files, index, everything=True):
     items += [it for it in _one_folder(root, files)
               if everything or any(it["refs"][0].rsplit(":", 1)[0] == big["refs"][0] for big in long)]
     items += long
-    return items  # contradictions, duplicates, one-folder lines, long files: worst first, a few of each
+    items += _unused(root, index)
+    return items  # contradictions, duplicates, one-folder lines, long files, unused rules: worst first, a few of each
 
 
 def _contradiction(root, index, a, b, clash):
@@ -231,6 +238,52 @@ def _long(root, files):
                         "evidence": "%s has %d lines; Claude Code's guidance is under %d, and every line loads in every session" % (f, n, LONG),
                         "fix": "move rules for one folder into `paths:` rules with `nsit move`, and retire lines that are stale or said twice"})
     return out
+
+
+def _unused(root, index):
+    """Extension: rules that never matter. A folder, task or moment rule comes up only when its folder, words
+    or command do, and each time is counted; one that has not come up in UNUSED_AFTER sessions is probably
+    dead weight. Never a project-wide rule (it is always loaded, so there is nothing to count), a rule with
+    an end (it retires itself) or one with a pattern (it guards against a break, which is rare by design)."""
+    sessions = [s.get("when") or "" for s in state.seen(root)]
+    if len(sessions) < UNUSED_AFTER:
+        return []
+    counts = fired(root)
+    tracked = None
+    out = []
+    for rec in index.active():
+        scope = rec.get("scope") or {}
+        if rec.get("place") == "inline" or rec.get("until") or rec.get("until_text") or rec.get("enforce"):
+            continue
+        if not (scope.get("paths") or scope.get("words") or scope.get("tools")):
+            continue
+        last = (counts.get(rec["id"]) or {}).get("last") or ""
+        since = max(rec.get("when") or "", last)
+        n = sum(1 for when in sessions if when >= since)
+        if n < UNUSED_AFTER:
+            continue
+        evidence = "%s (%s, kept %s) has %s in the %d sessions since%s" % (
+            rec["id"], R.scope_label(rec), (rec.get("when") or "?")[:10],
+            "not come up again" if last else "never come up", n, " it last came up on " + last[:10] if last else "")
+        if scope.get("paths"):
+            if tracked is None:
+                tracked = _files(root)
+            if not any(_glob(f, g) for f in tracked for g in scope["paths"]):
+                evidence += "; no file in the repo matches %s" % ", ".join("`%s`" % g for g in scope["paths"])
+        out.append({"kind": "unused", "refs": [rec["id"]], "texts": [rec["text"]], "fix_now": False,
+                    "evidence": evidence + ': "%s"' % one_line(rec["text"])[:100],
+                    "fix": "ask the person whether it still matters (some tasks are rare, like a release); if not, "
+                           "`nsit retire %s --reason 'did not come up in %d sessions'`" % (rec["id"], n)})
+    return out[:PER_KIND]
+
+
+def _files(root):
+    try:
+        out = subprocess.run(["git", "-C", root, "ls-files", "-co", "--exclude-standard"], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, universal_newlines=True, timeout=10).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return out.splitlines()[:20000]
 
 
 # ---------- reporting ----------

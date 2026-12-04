@@ -44,6 +44,8 @@ def session_start(data, root):
     redactor = Redactor(root)
     if data.get("source") == "compact":
         triggers.forget_shown(root, sid, redactor)
+    if P.instruction_files(root) or os.path.isdir(os.path.join(root, ".claude")):
+        state.note_session(root, sid, redactor)  # extension: rules that never come up, counted in sessions
     notes, out = [], {}
     retired = ending.retire_ended_now(root, redactor)
     if retired:
@@ -211,12 +213,14 @@ def post_tool_use_failure(data, root):
     """Job 4: save the failed command and its error, through the secret filter, so its fix can become a rule."""
     if data.get("is_interrupt"):
         return None
-    revision = R.Index(root, P.Files(root)).revision
-    item = failures.record_failure(root, data.get("session_id"), data.get("tool_name") or "",
-                                   data.get("tool_input") or {}, data.get("error") or "", revision, Redactor(root))
+    index = R.Index(root, P.Files(root))
+    redactor = Redactor(root)
+    item = failures.record_failure(root, data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {},
+                                   data.get("error") or "", index.revision, redactor, index=index)
     if not item or item["code"]:
         return None
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": failures.failure_note(item)}}
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure",
+                                   "additionalContext": redactor.text(failures.failure_note(item))}}
 
 
 @handler("Stop")

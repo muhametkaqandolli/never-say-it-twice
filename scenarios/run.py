@@ -297,7 +297,7 @@ def main(argv=None):
 
     if args.list:
         for s in scenarios:
-            print("%-26s job %d  %d sessions, %d checks  %s" % (s["name"], s["job"], len(s["sessions"]),
+            print("%-26s job %-3s %d sessions, %d checks  %s" % (s["name"], s["job"], len(s["sessions"]),
                                                                   len(s["checks"]), s["title"]))
         return 0
 

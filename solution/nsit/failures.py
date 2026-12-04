@@ -7,6 +7,10 @@ it as a rule with the failure as its source, or to say the two calls were differ
 
 A failure that looks like the code being wrong (failing tests, type or lint errors) is still saved,
 but never paired: fixing the code and running the same tests again is not a fact about the project.
+
+Extension: a command that keeps failing. When a command fails the way it failed in another session,
+nothing kept told this session not to run it, so it becomes an instruction even before a fix is found:
+what works instead, or else what not to do here and why.
 """
 
 import os
@@ -20,6 +24,8 @@ MAX_SAVED = 300          # across sessions, newest kept
 MAX_SESSION = 10         # open failures per session
 MAX_LATER = 30           # successful commands remembered after a failure, per session
 RELATED = 0.5            # how alike a later success must be to count as the fix
+REPEATS = 2              # sessions a command must fail in, the same way, before it "keeps failing"
+ALIKE_ERRORS = 0.6       # word overlap of two errors that say the same thing
 
 NSIT_CALL = re.compile(r"^\s*(?:\S*/)?nsit\b")
 CODE_FAILURE = re.compile("|".join([
@@ -110,8 +116,42 @@ def latest(root):
     return items[-1] if items else None
 
 
-def record_failure(root, sid, tool, tool_input, error, revision, redactor):
-    """Save a failed Bash command. Returns the saved item, or None when it is not worth keeping."""
+def _verb(k):
+    return " ".join((k or "").split()[:2])  # `git log`, `npm run`
+
+
+def same_failure(a, b):
+    """Two saved failures of one command failing the same way: the same command, or the same program and
+    subcommand with an error that says the same (`git log origin/master` and `git log origin/master..HEAD`)."""
+    if a.get("code") or b.get("code") or not a.get("key") or not b.get("key"):
+        return False
+    if a["key"] == b["key"]:
+        return True
+    if _verb(a["key"]) != _verb(b["key"]):
+        return False
+    ea, eb = set(words(a.get("error"))) - COMMON, set(words(b.get("error"))) - COMMON
+    return bool(ea and eb) and len(ea & eb) / len(ea | eb) >= ALIKE_ERRORS
+
+
+def _covering(index, ids, item):
+    """A kept rule that already speaks to this failure: kept from one of these failures, or naming the command."""
+    if index is None:
+        return None
+    for rec in index.active():
+        src = rec.get("source") or {}
+        if src.get("failure") in ids:
+            return rec
+        if src.get("kind") == "failure" and item["key"] and item["key"] in (src.get("text") or "").lower():
+            return rec
+    return None
+
+
+def record_failure(root, sid, tool, tool_input, error, revision, redactor, index=None):
+    """Save a failed Bash command. Returns the saved item, or None when it is not worth keeping.
+
+    The item comes back with `earlier`: the same failure in other sessions, when it now keeps failing
+    (REPEATS sessions or more), and `covered_by`: a kept rule that already speaks to it.
+    """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
     if tool != "Bash" or not command.strip() or NSIT_CALL.match(command):
         return None
@@ -122,16 +162,41 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor):
         item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
                 "command": redactor.text(one_line(command)[:300]), "key": key(command),
                 "error": redactor.text(error_text(error)), "code": looks_like_code(error)}
+        before = [f for f in data["items"] if f.get("session") != sid and same_failure(f, item)]
+        if len({f.get("session") for f in before}) + 1 < REPEATS:
+            before = []
+        cover = _covering(index, {fid} | {f["id"] for f in before}, item) if before else None
         data["items"] = (data["items"] + [item])[-MAX_SAVED:]
         write_json(root, os.path.join(root, *FAILURES.split("/")), data, redactor)
         if not item["code"]:
             sess = read_json(_session_path(root, sid))
             sess["seq"] = int(sess.get("seq") or 0) + 1  # orders failures and successes within the session
             open_ = [f for f in sess.get("failures", []) if f.get("id") != fid]
-            open_.append(dict(item, revision=revision, asked=False, seq=sess["seq"]))
+            repeats = [f["id"] for f in before] if not cover else []  # Stop asks about it even with no fix found
+            open_.append(dict(item, revision=revision, asked=False, seq=sess["seq"], repeats=repeats))
             sess["failures"] = open_[-MAX_SESSION:]
             write_json(root, _session_path(root, sid), sess, redactor)
-    return item
+    return dict(item, earlier=before, covered_by=cover)
+
+
+def repeating(root, index=None):
+    """Commands that keep failing, newest first: [(latest failure, all its failures, covering rule or None)]."""
+    groups = []
+    for item in all_failures(root):
+        if item.get("code"):
+            continue
+        for g in groups:
+            if same_failure(g[-1], item):
+                g.append(item)
+                break
+        else:
+            groups.append([item])
+    out = []
+    for g in groups:
+        if len({f.get("session") for f in g}) >= REPEATS:
+            out.append((g[-1], g, _covering(index, {f["id"] for f in g}, g[-1])))
+    out.sort(key=lambda x: x[0].get("when") or "", reverse=True)
+    return out
 
 
 def record_success(root, sid, tool, tool_input):
@@ -170,7 +235,7 @@ def pairs(sess, revision):
         fixes = sorted(((alike(f["command"], l["command"], f.get("error")), l["command"]) for l in later
                         if int(l.get("seq") or 0) > int(f.get("seq") or 0)), reverse=True)
         fixes = [cmd for score, cmd in fixes if score >= RELATED]
-        if fixes:
+        if fixes or f.get("repeats"):  # a command that keeps failing is worth an instruction even with no fix
             found.append((f, fixes[:2]))
     return found
 
@@ -181,22 +246,50 @@ def mark_asked(sess):
     sess.pop("later", None)
 
 
+def _history(earlier):
+    return "; ".join("%s on %s: %s" % (f["id"], (f.get("when") or "")[:10], (f.get("error") or "no error text")[:120])
+                     for f in earlier[-3:])
+
+
 def failure_note(item):
     """Added to Claude's context right after a failure that may teach something about the project."""
+    earlier, cover = item.get("earlier") or [], item.get("covered_by")
+    if earlier and cover:
+        return ("never-say-it-twice: `%s` failed again (%s), and %s was kept from a failure like it: \"%s\". "
+                "Follow it. If it no longer holds, change it: `nsit replace %s --rule '...' --why '...' --failure %s`."
+                % (item["command"][:160], item["id"], cover["id"], cover["text"], cover["id"], item["id"]))
+    if earlier:
+        n = len({f.get("session") for f in earlier}) + 1
+        return ("never-say-it-twice: `%s` keeps failing: this is the %s session it failed in, the same way (%s). "
+                "Nothing kept tells a session how to do this here, so the next one will run it again. Find out why "
+                "before you go on, and keep what you learn as an instruction: what works, with `nsit add --rule "
+                "'Use ..., not ...' --why '<why this fails here>' --failure %s`, or if nothing works, what not to do: "
+                "`nsit add --rule 'Do not run ... here; ...' --why '...' --failure %s`."
+                % (item["command"][:160], _nth(n), _history(earlier), item["id"], item["id"]))
     return ("never-say-it-twice saved this failed command as %s. If a different command or way turns out to "
             "work, that is a fact about this project worth keeping: `nsit add --rule '...' --why '...' --failure %s` "
             "records it with this failure as its source." % (item["id"], item["id"]))
 
 
+def _nth(n):
+    return {2: "second", 3: "third", 4: "fourth", 5: "fifth"}.get(n, "%dth" % n)
+
+
 def stop_reason(found):
     lines = []
     for f, fixes in found:
-        lines.append("`%s` failed earlier in this session (%s: %s), and later `%s` worked."
-                     % (f["command"][:160], f["id"], f["error"][:200] or "no error text", fixes[0][:160]))
+        if fixes:
+            lines.append("`%s` failed earlier in this session (%s: %s), and later `%s` worked."
+                         % (f["command"][:160], f["id"], f["error"][:200] or "no error text", fixes[0][:160]))
+        else:
+            lines.append("`%s` keeps failing: it failed in this session (%s: %s) as it did before (%s), and nothing "
+                         "kept says how to do it here." % (f["command"][:160], f["id"], f["error"][:200] or "no error text",
+                                                           ", ".join(f.get("repeats") or [])))
     return ("never-say-it-twice: %s If that shows how this project really works, keep it so the next session does "
-            "not fail the same way: `nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s` "
+            "not fail the same way: `nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s`, "
+            "or, when nothing works, what not to do: `nsit add --rule 'Do not run ... here; ...' --failure %s` "
             "(or `nsit replace` if a kept rule says otherwise). If they were different tasks or a one-off, end the "
-            "turn with a one-line note saying so." % (" ".join(lines), found[0][0]["id"]))
+            "turn with a one-line note saying so." % (" ".join(lines), found[0][0]["id"], found[0][0]["id"]))
 
 
 def source_of(item):

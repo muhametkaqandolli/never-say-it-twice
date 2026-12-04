@@ -14,6 +14,8 @@ A rule changes how future work is done here ("we use pnpm", "never edit generate
 
 A failed command teaches one too, when a different way works and would work next time: the base branch is `master`, not `main`; the tests run with `npx vitest run`, not `npm test`. Keep it as "Use X, not Y" with what fails as the why. A failing test fixed by changing the code is not one.
 
+When a note says a command **keeps failing** (it failed the same way in an earlier session), keep an instruction even if you find no fix: what works if you find it, or else what not to do here and why ("This repo has no `origin` remote; compare with the local `master`"). Then the next session doesn't run it a third time.
+
 ## 2. Write it
 
 - **rule** (`--rule`): one plain sentence in the project's words. Say what to do; add what not to do when that is the point ("Use pnpm, not npm").
@@ -56,6 +58,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 - **A rule with an end in words, next to the commits since it was kept:** if the commits show it ended, run `nsit retire <id or FILE:LINE> --reason '<what in the log ended it>'`. If it still applies, leave it.
 - **An instruction that points at something that moved:** run each suggested fix on its own, in the order given, before the task. `nsit update CLAUDE.md:59 --from 'src/lib/old.ts' --to 'src/lib/new.ts'` changes only that text, keeps the rest of the line as the person wrote it, and records why in the archive. It works on a rule id too, and updates the rule's paths. For something deleted with no new place, `nsit retire FILE:LINE --reason '...'`. Don't edit these lines by hand.
 
+- **A rule that hasn't come up in many sessions:** a folder, task or moment rule whose folder, words or command never came up. It may be dead weight, or for something rare like a release. Ask the person, or retire it when they asked you to tidy up; never retire one with an end or a pattern, since the plugin doesn't flag those.
 - **Duplicates or contradictions:** run the suggested fix. For a duplicate, retire the weaker copy. For a contradiction, the note says which line the code agrees with (a lockfile, package.json, the branches); retire or replace the other. When nothing shows which one holds, ask the person.
 
 `nsit check` runs the same pass whenever you want it. When the person asks to tidy up or shorten the instructions, run it first, then work through what it lists. For a rule that applies to one folder only, `nsit move CLAUDE.md:71 --paths 'src/components/ui/**'` moves it into a folder rule, keeping the person's words, who and when. Keep descriptions of the project where every session reads them; move only rules. When one line does both ("`src/components/ui/`: shadcn primitives; do not modify these"), add `--leave` with the description part (`--leave '`src/components/ui/`: shadcn primitives'`), so it stays in its place.

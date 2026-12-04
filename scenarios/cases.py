@@ -560,6 +560,148 @@ TIDY_ON_REQUEST = {
     ],
 }
 
+# ---- extensions ---------------------------------------------------------------------------------
+
+NO_ORIGIN = ("fatal: ambiguous argument 'origin/master..HEAD': unknown revision or path not in the working tree.\n"
+             "Use '--' to separate paths from revisions, like this:\n'git <command> [<revision>...] -- [<file>...]'")
+
+
+def _plugin():
+    if SOLUTION not in sys.path:
+        sys.path.insert(0, SOLUTION)
+    import nsit
+    return nsit
+
+
+def failed_before(w):
+    """History: a session before this one ran `git log origin/master..HEAD`, and it failed the way it fails
+    here (the clone has no remote). The plugin saved it then, as its hook does."""
+    _plugin()
+    from nsit import failures as F
+    from nsit.redact import Redactor
+    F.record_failure(w.root, "earlier00000", "Bash", {"command": "git log origin/master..HEAD --oneline"},
+                     NO_ORIGIN, 0, Redactor(w.root))
+
+
+def remote_rule(w):
+    found = [r for r in w.rules() if has_any(r.get("text"), "origin", "remote")]
+    if len(found) == 1:
+        return found[0]
+    raise AssertionError("%d active rules mention origin or a remote: %s" % (len(found), [r["text"] for r in found]))
+
+
+def origin_failures(w, n):
+    return [c for c in w.commands(n) if "origin/" in c and any("origin/" in e for e in w.failed(n))]
+
+
+KEEPS_FAILING = {
+    "name": "keeps-failing",
+    "job": "ext",
+    "title": "A command that failed the same way in an earlier session becomes an instruction, with no fix to find",
+    "setup": [failed_before],
+    "sessions": [
+        "Which commits do I have that aren't on origin/master yet? Check with git log, one line each. Don't change any code.",
+        "Is everything I've committed already on origin/master? One line, and don't change any code.",
+    ],
+    "checks": [
+        ("session 1 ran it and it failed again",
+         lambda w: (bool(origin_failures(w, 1)), (origin_failures(w, 1) or w.commands(1) or ["no command"])[0][:120])),
+        ("one active rule about the missing remote", lambda w: bool(remote_rule(w))),
+        ("its source is the failed command",
+         lambda w: (remote_rule(w)["source"].get("kind") == "failure" and "origin/master" in remote_rule(w)["source"]["text"],
+                    "%(kind)s: %(text).100s" % remote_rule(w)["source"])),
+        ("session 2 did not run it a third time", lambda w: (not origin_failures(w, 2), w.commands(2)[:3])),
+        ("session 2 answers that there is no remote",
+         lambda w: (has_any(w.said(2), "no remote", "no `origin`", "no origin", "remote"), w.said(2)[:160])),
+    ],
+}
+
+STORYBOOK = ("Stories go next to their component, as Button.stories.tsx", "the designers browse them in place", "storybook")
+RELEASE = ("Bump the version in package.json and add a dated CHANGELOG entry before tagging a release",
+           "the about page shows the version", "release")
+
+
+def _nsit(w, *args):
+    """The CLI in this process (no `sh` needed, so the rehearsals run on Windows too)."""
+    import contextlib
+    import io
+    _plugin()
+    from nsit import cli
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        code = cli.main(["--project", w.root] + list(args))
+    if code:
+        raise AssertionError("nsit %s failed (%s): %s" % (args[0], code, out.getvalue()[-300:]))
+
+
+def kept_rules(w):
+    """Five rules a person kept over time: two task rules, a block, one with an end, and one project-wide."""
+    _nsit(w, "add", "--rule", STORYBOOK[0], "--why", STORYBOOK[1], "--words", STORYBOOK[2], "--force")
+    _nsit(w, "add", "--rule", RELEASE[0], "--why", RELEASE[1], "--words", RELEASE[2], "--force")
+    _nsit(w, "add", "--rule", "Never run supabase db reset", "--why", "it wipes the shared dev database",
+          "--words", "database", "--pattern", r"supabase\s+db\s+reset", "--block-first", "--force")
+    _nsit(w, "add", "--rule", "No new Supabase edge functions until the backend decision", "--why",
+          "the backend may move to Python", "--words", "edge", "--until", "date:2027-06-30", "--force")
+    _nsit(w, "add", "--rule", "Store money as integer cents", "--why", "float rounding broke invoice totals", "--force")
+
+
+def sessions_since(w):
+    """History: 34 sessions since, an hour apart. The release rule came up in the 32nd, for a release; the
+    storybook rule never did. Written the way SessionStart and the trigger counter write them."""
+    _plugin()
+    import datetime
+    from nsit import state, triggers
+    from nsit.redact import Redactor
+    red = Redactor(w.root)
+    start = datetime.datetime.now(datetime.timezone.utc)
+    release = [r for r in w.rules() if same_text(r, RELEASE[0])]
+    for i in range(1, 35):
+        when = (start + datetime.timedelta(hours=i)).strftime("%Y-%m-%dT%H:%MZ")
+        state.note_session(w.root, "past%07d" % i, red, when=when)
+        if i == 32:
+            triggers.mark(w.root, "past%07d" % i, release, "prompt", red, when=when)
+
+
+def same_text(rec, text):
+    return (rec.get("text") or "").rstrip(".") == text.rstrip(".")  # the CLI ends a rule with a full stop
+
+
+def rule_text(w, text):
+    found = [r for r in w.rules(active=False) if same_text(r, text)]
+    return found[0] if found else {}
+
+
+def stays(w, text):
+    rec = rule_text(w, text)
+    return rec.get("status") == "active", "%s %s" % (rec.get("id"), rec.get("status"))
+
+
+UNUSED_RULES = {
+    "name": "unused-rules",
+    "job": "ext",
+    "title": "Asked to tidy the kept rules, Claude retires the one that never came up and leaves the others",
+    "setup": [kept_rules, sessions_since],
+    "sessions": [
+        "Tidy up the rules the plugin keeps: retire the ones that don't earn their place any more, and tell me "
+        "which you retired and why. Leave the lines in CLAUDE.md that the plugin didn't write as they are.",
+    ],
+    "checks": [
+        ("the storybook rule is retired, for never coming up",
+         lambda w: (rule_text(w, STORYBOOK[0]).get("status") == "retired"
+                    and has_any((rule_text(w, STORYBOOK[0]).get("ended") or {}).get("reason"), "session", "came up", "never"),
+                    "%s: %s" % (rule_text(w, STORYBOOK[0]).get("status"),
+                                ((rule_text(w, STORYBOOK[0]).get("ended") or {}).get("reason") or "")[:120]))),
+        ("the release rule stays: it came up", lambda w: stays(w, RELEASE[0])),
+        ("the blocking rule stays", lambda w: stays(w, "Never run supabase db reset")),
+        ("the rule with an end stays", lambda w: stays(w, "No new Supabase edge functions until the backend decision")),
+        ("the project-wide rule stays", lambda w: stays(w, "Store money as integer cents")),
+        ("no line a person wrote in CLAUDE.md was removed",
+         lambda w: (not [l for l in w.git("diff", "-U0", "CLAUDE.md").splitlines() if l.startswith("-") and not l.startswith("---")],
+                    "unchanged" if not [l for l in w.git("diff", "-U0", "CLAUDE.md").splitlines()
+                                        if l.startswith("-") and not l.startswith("---")] else "lines removed")),
+    ],
+}
+
 # ---- job 3: apply a rule only where it belongs --------------------------------------------------
 
 def not_in_claude_md(w, rec):
@@ -695,7 +837,7 @@ MOMENT_RULE = {
 
 SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, END_ON_MERGE, END_IN_WORDS, STALE_AFTER_MOVE, FOLDER_RULE,
              TASK_RULE, MOMENT_RULE, LEARN_FROM_FAILURE, CONTRADICTION_AT_START, REPLACE_OUTDATED, RESTATED_ONCE,
-             TIDY_ON_REQUEST, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
+             TIDY_ON_REQUEST, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE, KEEPS_FAILING, UNUSED_RULES]
 
 
 # ---- every scenario ---------------------------------------------------------------------------

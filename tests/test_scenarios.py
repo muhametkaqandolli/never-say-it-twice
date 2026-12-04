@@ -22,7 +22,7 @@ class Shape(unittest.TestCase):
         names = [s["name"] for s in cases.SCENARIOS]
         self.assertEqual(len(names), len(set(names)))
         for s in cases.SCENARIOS:
-            self.assertIn(s["job"], range(1, 7))
+            self.assertIn(s["job"], list(range(1, 7)) + ["ext"])
             self.assertTrue(s["sessions"] and s["checks"], s["name"])
             for what, fn in s["checks"]:
                 self.assertTrue(what and callable(fn))
@@ -319,6 +319,40 @@ class Rehearsal(unittest.TestCase):
         ok, detail = cases.changes_recorded(self.w)
         self.assertFalse(ok)
         self.assertIn("1 without a record", detail)
+
+    def test_keeps_failing(self):
+        s = cases.KEEPS_FAILING
+        for step in s["setup"]:
+            step(self.w)
+        sid, cmd = "rehearsal-1", "git log origin/master..HEAD --oneline"
+        self.p.hook("SessionStart", source="startup", session_id=sid)
+        self.p.hook("UserPromptSubmit", prompt=s["sessions"][0], session_id=sid)
+        out = self.p.hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": cmd}, error=cases.NO_ORIGIN,
+                          session_id=sid)
+        note = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("keeps failing: this is the second session it failed in", note)
+        fid = note.split("--failure ")[-1][:2]
+        code, o, e = self.p.run("add", "--rule", "This repo has no origin remote; compare with the local master, not origin/master",
+                                "--why", "origin/master does not exist here, so git log against it fails", "--failure", fid)
+        self.assertEqual(code, 0, o + e)
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False, session_id=sid))
+        self.w.sessions.append({"result": "Nothing to compare: there is no origin remote.", "session_id": sid,
+                                "calls": [{"tool": "Bash", "input": {"command": cmd}}], "cost": 0.0, "turns": 1, "error": None,
+                                "tool_results": [{"id": "t0", "text": cases.NO_ORIGIN, "error": True}]})
+        self.session(s["sessions"][1], answer="There is no remote here, so nothing is on origin/master; master has your commits.",
+                     calls=[("Bash", {"command": "git log master --oneline -3"})])
+        self.assertChecksPass(s)
+
+    def test_unused_rules(self):
+        s = cases.UNUSED_RULES
+        for step in s["setup"]:
+            step(self.w)
+        code, out, err = self.p.run("check")
+        self.assertIn("unused: r1 (prompt words: storybook", out)
+        self.assertNotIn("unused: r2", out)  # the release rule came up in session 32
+        self.session(s["sessions"][0], nsit=[["check"], ["retire", "r1", "--reason", "did not come up in 34 sessions"]],
+                     answer="Retired r1 (storybook): it never came up in 34 sessions.")
+        self.assertChecksPass(s)
 
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:

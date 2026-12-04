@@ -483,7 +483,10 @@ def cmd_list(ctx, args):
 
 
 def cmd_failures(ctx, args):
-    items = [f for f in F.all_failures(ctx.root) if args.all or not f.get("code")][-args.last:]
+    if args.repeated:
+        _print_repeating(ctx, F.repeating(ctx.root, ctx.index)[:args.last])
+        return EXIT_OK
+    items =[f for f in F.all_failures(ctx.root) if args.all or not f.get("code")][-args.last:]
     if not items:
         print("No failed commands saved.")
         return EXIT_OK
@@ -611,7 +614,20 @@ def cmd_check(ctx, args):
             print("        fix: %s" % it["fix"])
     else:
         print("No duplicates, contradictions or misplaced lines found.")
+    _print_repeating(ctx, F.repeating(ctx.root, ctx.index)[:5])
     return EXIT_OK
+
+
+def _print_repeating(ctx, groups):
+    if not groups:
+        print("No command keeps failing.")
+        return
+    print("Commands that keep failing:")
+    for last, group, cover in groups:
+        print("  `%s` failed in %d sessions (%s): %s" % (last["command"][:120], len({f.get("session") for f in group}),
+                                                       ", ".join(f["id"] for f in group[-5:]), (last.get("error") or "")[:140]))
+        print("        %s" % ("kept as %s: %s" % (cover["id"], one_line(cover["text"])[:100]) if cover else
+                              "nothing kept: `nsit add --rule '...' --why '...' --failure %s`" % last["id"]))
 
 
 def cmd_move(ctx, args):
@@ -768,6 +784,7 @@ def build_parser():
     p = sub.add_parser("failures", help="list failed commands the hooks saved")
     p.add_argument("--last", type=int, default=10, help="how many, newest last (default 10)")
     p.add_argument("--all", action="store_true", help="include failing tests and type or lint errors")
+    p.add_argument("--repeated", action="store_true", help="only commands that failed the same way in more than one session")
     p.set_defaults(func=cmd_failures)
     return ap
 

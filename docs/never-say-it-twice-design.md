@@ -342,6 +342,21 @@ Established by looking, on Fri 4 Dec 2026:
     - **replace-outdated ($0.08):** "we moved from Prettier to Biome" made `nsit add` list the Prettier line. Claude replaced that line in place with the Biome rule and its reason. A fresh session answered with Biome.
     - **restated-once ($0.06):** "never edit the shadcn components in `src/components/ui/`" restated line 71 in other words. Claude moved line 71 into a folder rule with `--leave`, so CLAUDE.md still says what the folder holds. Then it replaced that rule with the new wording and its reason. The rule is said once, and the person's original line stays in the history.
     - **tidy-on-request ($0.20):** asked to tidy up, Claude ran `nsit check` and moved the one-folder line with `--leave`. Who and when came from `git blame`. It also found three facts in CLAUDE.md the code had outgrown: the dev port (8080), `refreshProfile`, and a dashboard that is bilingual now. It fixed each with `nsit update`, so each is in the archive. All three were right. My check expected only one changed line, so it failed. It now checks that every changed line has a record in the archive, and a rehearsal shows that a line edited by hand fails it.
+- **Extensions, as built and run** (Fri 4 Dec):
+  - **A command that keeps failing becomes an instruction.**
+    - **What counts:** a Bash command that fails the way it failed in another session. "The same way" means the same command, or the same program and subcommand with an error whose words overlap at least 60% (`git log origin/master` and `git log origin/master..HEAD`). Failing tests and type errors never count, and neither does failing twice in one session.
+    - **The note:** at the second session's failure, Claude learns it "keeps failing", with the earlier failures and their dates. Nothing kept told this session not to run it, so the note asks for an instruction even if no fix turns up: what works, or else what not to do here and why.
+    - **The hold:** Stop holds the turn once if nothing was kept. Job 4 holds only when a later command fixed the failure; this hold needs no fix.
+    - **When a rule already covers it:** if a kept rule came from one of those failures, the note names that rule ("follow it, or `nsit replace` it") and nothing is held.
+    - **Listing:** `nsit check` and `nsit failures --repeated` list commands that keep failing, and whether a rule covers each.
+  - **Rules that never come up are flagged for retiring.**
+    - **Counting:** SessionStart counts each session once in `.state/seen.json` (a resume or a compaction is the same session).
+    - **What gets flagged:** a folder, task or moment rule that hasn't come up in 30 sessions, since it was kept or since it last came up. It becomes an "unused" tidy finding: a suggestion, never a hold. It says "ask the person whether it still matters (some tasks are rare, like a release)". A folder rule whose paths match no file in the repo says that too.
+    - **Never flagged:** project-wide rules (always loaded, so there is nothing to count), rules with an end (they retire themselves), and rules with a pattern (a guard against a break, which is rare by design).
+  - **Two scenarios, both passing, $0.29 in all:**
+    - **keeps-failing ($0.09):** the clone has no remote, and an earlier session's `git log origin/master..HEAD` failure was saved by the plugin's own function. Session 1 ran it, it failed the same way, and Claude kept "Do not run `git log origin/master..HEAD` here while `git remote -v` prints nothing; check the remote first", with the failure as its source. Session 2 checked the remote instead and didn't run it.
+      - **The first run failed ($0.11),** and the plugin wasn't at fault. Its note and its hold both reached Claude. My prompt said "No changes", which Claude took to cover keeping a rule too, and it offered the `nsit add` command for approval instead. That respects the person. The prompts now say "don't change any code", like the other scenarios.
+    - **unused-rules ($0.09):** five kept rules and 34 recorded sessions, written the way the hooks write them. The release rule came up in session 32, and the storybook rule never did. Asked to retire rules that don't earn their place, Claude retired only the storybook rule ("did not come up in 35 sessions; the repo has no Storybook dependency, config or stories files"). It left the release rule, the block, the rule with an end and the project-wide rule.
 
 ## Risks
 
@@ -411,7 +426,7 @@ Settled on build day:
 
 13. **Done Fri 4 Dec, three days early. Job 2, end and staleness:** session-start expiry checks (checkable conditions, plus judged ones next to the git log), retiring to the archive, and the staleness scan over every instruction file with the git-history test, also after file moves. See Verified facts, "Job 2".
 14. **Done Fri 4 Dec, three days early. Job 5, keep clean:** the tidy pass (duplicates, contradictions, CLAUDE.md over about 200 lines, one-folder lines to move). See Verified facts, "Job 5".
-15. **Extensions:** a command that keeps failing becomes an instruction, and retiring rules that never fire.
+15. **Done Fri 4 Dec, three days early. Extensions:** a command that keeps failing becomes an instruction, and retiring rules that never fire. See Verified facts, "Extensions".
 
 ### Tue 8 Dec: finish and publish
 

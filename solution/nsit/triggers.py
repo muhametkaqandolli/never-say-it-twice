@@ -172,7 +172,7 @@ def for_folder(root, files, sid, tool, tool_input):
     return notes, holds
 
 
-def mark(root, sid, recs, how, redactor):
+def mark(root, sid, recs, how, redactor, when=None):
     """Count that these rules came up, and do not bring them up again this session."""
     if not recs:
         return
@@ -186,7 +186,7 @@ def mark(root, sid, recs, how, redactor):
         for rec in recs:
             entry = fired.get(rec["id"]) or {"count": 0, "sessions": []}
             sessions = [s for s in entry.get("sessions", []) if s != sid] + [sid]
-            entry.update(count=int(entry.get("count") or 0) + 1, last=now_iso(), how=how, sessions=sessions[-20:])
+            entry.update(count=int(entry.get("count") or 0) + 1, last=when or now_iso(), how=how, sessions=sessions[-20:])
             fired[rec["id"]] = entry
         write_json(root, path, fired, redactor)
 
