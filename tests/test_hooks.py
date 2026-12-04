@@ -1,0 +1,104 @@
+import io
+import json
+import os
+import shutil
+import subprocess
+import unittest
+
+from tests.helpers import ROOT, Project
+
+from nsit import hooks
+
+PLUGIN = os.path.join(ROOT, "solution")
+EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
+
+
+class HooksConfig(unittest.TestCase):
+    def test_hooks_json_shape(self):
+        with open(os.path.join(PLUGIN, "hooks", "hooks.json"), encoding="utf-8") as f:
+            config = json.load(f)
+        self.assertIn("hooks", config)
+        self.assertEqual(sorted(config["hooks"]), sorted(EVENTS))
+        for event, groups in config["hooks"].items():
+            for group in groups:
+                for h in group["hooks"]:
+                    self.assertEqual(h["type"], "command")
+                    self.assertEqual(h["command"], "sh")  # exec form: no shell quoting of the plugin path
+                    self.assertEqual(h["args"], ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", event])
+                    self.assertLessEqual(h["timeout"], 15)
+        self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "bin", "nsit-hook")))
+
+    def test_scripts_have_lf_endings(self):
+        for name in ("nsit", "nsit-hook"):
+            with open(os.path.join(PLUGIN, "bin", name), "rb") as f:
+                self.assertNotIn(b"\r\n", f.read(), name)
+
+
+class HookEntry(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md="# Demo\n")
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def run_hook(self, event, payload):
+        out = io.StringIO()
+        code = hooks.main([event], stdin=io.StringIO(payload), stdout=out)
+        return code, out.getvalue()
+
+    def test_every_event_exits_zero_with_json_or_nothing(self):
+        for event in EVENTS + ["SomethingNew"]:
+            for payload in ("", "not json", json.dumps({"cwd": self.p.root, "hook_event_name": event})):
+                with self.subTest(event=event, payload=payload[:10]):
+                    code, out = self.run_hook(event, payload)
+                    self.assertEqual(code, 0)
+                    if out.strip():
+                        json.loads(out)
+
+    def test_a_crashing_handler_never_breaks_the_session(self):
+        original = hooks.HANDLERS["Stop"]
+        hooks.HANDLERS["Stop"] = lambda data, root: 1 / 0
+        try:
+            code, out = self.run_hook("Stop", "{}")
+        finally:
+            hooks.HANDLERS["Stop"] = original
+        self.assertEqual((code, out), (0, ""))
+
+
+@unittest.skipUnless(shutil.which("sh") and shutil.which("python3") and os.name == "posix", "needs sh and python3")
+class Wrappers(unittest.TestCase):
+    def test_cli_wrapper_runs_from_anywhere(self):
+        p = Project(claude_md="# Demo\n")
+        try:
+            out = subprocess.run(["sh", os.path.join(PLUGIN, "bin", "nsit"), "--project", p.root, "list"],
+                                 cwd="/", stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertIn("No rules kept yet.", out.stdout)
+        finally:
+            p.cleanup()
+
+    def test_hook_wrapper(self):
+        out = subprocess.run(["sh", os.path.join(PLUGIN, "bin", "nsit-hook"), "Stop"], input="{}",
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+
+    def test_hook_wrapper_without_python3_warns_once_and_never_blocks(self):
+        import tempfile
+        bindir = tempfile.mkdtemp(prefix="nsit-nopython-")
+        for tool in ("dirname", "cat"):  # a PATH with the basics but no python3
+            os.symlink(shutil.which(tool), os.path.join(bindir, tool))
+        env = {"PATH": bindir}
+        sh = shutil.which("sh")
+        self.addCleanup(shutil.rmtree, bindir, True)
+        for event, expect in (("SessionStart", "python3 is not installed"), ("PreToolUse", "")):
+            out = subprocess.run([sh, os.path.join(PLUGIN, "bin", "nsit-hook"), event], input="{}", env=env,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            if expect:
+                self.assertIn(expect, json.loads(out.stdout)["systemMessage"])
+            else:
+                self.assertEqual(out.stdout, "")
+
+
+if __name__ == "__main__":
+    unittest.main()

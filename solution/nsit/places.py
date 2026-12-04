@@ -1,0 +1,423 @@
+"""Where rules live, and the code that writes them there.
+
+- inline: a list line in CLAUDE.md (or another instruction file), with a block HTML comment under it
+  holding who, when and source. Claude Code strips block comments before Claude reads the file.
+- rules:  one file in .claude/rules/never-say-it-twice/ with a `paths:` field, so Claude Code loads
+  it only when Claude works with a matching file.
+- store:  one file in .claude/never-say-it-twice/store/. Claude Code never loads it; the plugin's
+  hooks inject it when its prompt words or tool pattern match.
+
+All writes go through Files, which buffers them so a command writes everything or nothing,
+and --dry-run can show the change without making it.
+"""
+
+import json
+import os
+import re
+
+from . import rules as R
+from .util import RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, person, read_text, remove_file, slugify
+
+STORE_DIR = STATE_DIR + "/store"
+ARCHIVE = STATE_DIR + "/archive.md"
+
+SECTION = "## Agreed rules"
+SECTION_NOTE = (
+    "<!-- Kept by the never-say-it-twice plugin. Each rule gives its reason; the comment under it says who "
+    "said it, when, and where it came from. Change these through the plugin so the record stays true. -->"
+)
+COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:(r\d+)\b.*-->\s*$")
+HEADING_RE = re.compile(r"^#{1,2}\s")
+LIST_MARK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+PRUNE = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
+
+
+class Files:
+    """Buffered file access relative to the project root."""
+
+    def __init__(self, root):
+        self.root = root
+        self.pending = {}
+
+    def _abs(self, relpath):
+        return os.path.join(self.root, *relpath.split("/"))
+
+    def read(self, relpath):
+        if relpath in self.pending:
+            return self.pending[relpath] or ""
+        return read_text(self._abs(relpath))
+
+    def exists(self, relpath):
+        if relpath in self.pending:
+            return self.pending[relpath] is not None
+        return os.path.exists(self._abs(relpath))
+
+    def write(self, relpath, text):
+        self.pending[relpath] = text
+
+    def delete(self, relpath):
+        self.pending[relpath] = None
+
+    def commit(self):
+        for relpath, text in self.pending.items():
+            if text is None:
+                remove_file(self._abs(relpath))
+            else:
+                atomic_write(self._abs(relpath), text)
+        self.pending = {}
+
+
+class Change:
+    def __init__(self, path, action, before=(), after=()):
+        self.path = path
+        self.action = action
+        self.before = list(before)
+        self.after = list(after)
+
+
+def _split(text):
+    nl = "\r\n" if "\r\n" in text else "\n"
+    return text.splitlines(), nl
+
+
+def _join(lines, nl):
+    return nl.join(lines).rstrip("\r\n") + nl if lines else ""
+
+
+# ---------- rendering ----------
+
+def source_text(src):
+    if not src:
+        return "not recorded"
+    kind = src.get("kind") or "prompt"
+    text = one_line(src.get("text"))
+    if len(text) > 240:
+        text = text[:237] + "..."
+    if kind in ("prompt", "correction"):
+        return '%s "%s"' % (kind, text)
+    if kind == "failure":
+        return "learned from a failed command: %s" % text
+    return "%s: %s" % (kind, text)
+
+
+def meta_items(rec):
+    """The bookkeeping shown next to a rule, as (key, value) pairs."""
+    items = [("who", rec["who"]), ("when", rec["when"]), ("source", source_text(rec.get("source")))]
+    if rec.get("until"):
+        items.append(("until", rec["until"]["text"]))
+    if rec.get("anchors"):
+        items.append(("anchors", ", ".join(rec["anchors"])))
+    if rec.get("enforce"):
+        items.append(("enforced", R.enforce_label(rec)))
+    elif rec.get("breaks"):
+        items.append(("breaks", str(len(rec["breaks"]))))
+    sup = rec.get("supersedes")
+    if sup:
+        items.append(("replaces", sup.get("id") or sup.get("ref") or ""))
+    return items
+
+
+def comment_line(rec):
+    body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in meta_items(rec)])
+    return "<!-- %s -->" % one_line(body).replace("-->", "->")
+
+
+def rule_line(rec):
+    line = "- " + rec["text"]
+    if rec.get("why"):
+        line += " Why: " + rec["why"]
+    return line
+
+
+def _jd(value):
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render_file(rec, kind):
+    lines = ["---"]
+    if kind == "rules":
+        lines.append("paths:")
+        lines += ["  - " + _jd(p) for p in rec["scope"]["paths"]]
+    lines.append("nsit-id: " + _jd(rec["id"]))
+    for key, value in meta_items(rec):
+        lines.append("%s: %s" % (key, _jd(value)))
+    lines.append("status: " + _jd(rec["status"]))
+    if kind == "store":
+        lines.append("triggers:")
+        lines.append("  words: " + _jd(rec["scope"]["words"]))
+        lines.append("  tools: " + _jd(["%s: %s" % (t["tool"], t["pattern"]) for t in rec["scope"]["tools"]]))
+    lines += ["---", "", rec["text"]]
+    if rec.get("why"):
+        lines += ["", "Why: " + rec["why"]]
+    return "\n".join(lines) + "\n"
+
+
+def store_body(rec):
+    """What a hook injects for a store rule."""
+    out = rec["text"]
+    if rec.get("why"):
+        out += " Why: " + rec["why"]
+    return out
+
+
+# ---------- finding things ----------
+
+def claude_md_target(files):
+    for cand in ("CLAUDE.md", ".claude/CLAUDE.md"):
+        if files.exists(cand):
+            return cand
+    return "CLAUDE.md"
+
+
+def find_comment(lines, rid):
+    for i, line in enumerate(lines):
+        m = COMMENT_RE.match(line)
+        if m and m.group(1) == rid:
+            return i
+    return None
+
+
+def rule_line_above(lines, ci):
+    """The rule line a comment belongs to: the nearest non-blank, non-comment line above it."""
+    i = ci - 1
+    while i >= 0 and (not lines[i].strip() or COMMENT_RE.match(lines[i])):
+        if COMMENT_RE.match(lines[i]):
+            return None
+        i -= 1
+    return i if i >= 0 else None
+
+
+def comment_below(lines, i):
+    """The nsit id in the comment right under line i, if there is one."""
+    if i + 1 < len(lines):
+        m = COMMENT_RE.match(lines[i + 1])
+        if m:
+            return m.group(1)
+    return None
+
+
+def strip_mark(line):
+    return LIST_MARK_RE.sub("", line.strip(), count=1).strip()
+
+
+def instruction_files(root):
+    """Every instruction file a person might have written: CLAUDE.md at any depth and .claude/rules/."""
+    found = []
+    for cand in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"):
+        if os.path.isfile(os.path.join(root, cand)):
+            found.append(cand)
+    base = root.rstrip(os.sep).count(os.sep)
+    for dirpath, dirnames, filenames in os.walk(root):
+        depth = dirpath.rstrip(os.sep).count(os.sep) - base
+        dirnames[:] = [] if depth >= 5 else sorted(d for d in dirnames if d not in PRUNE and d != ".claude")
+        if dirpath == root:
+            continue
+        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+            if name in filenames:
+                found.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    rules_root = os.path.join(root, ".claude", "rules")
+    ours = os.path.join(root, *RULES_DIR.split("/"))
+    for dirpath, dirnames, filenames in os.walk(rules_root):
+        if os.path.abspath(dirpath).startswith(os.path.abspath(ours)):
+            dirnames[:] = []
+            continue
+        for name in sorted(filenames):
+            if name.endswith(".md"):
+                found.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return found
+
+
+def human_lines(root, files):
+    """(ref, text, file) for each instruction-like line a person wrote, i.e. one without an nsit comment."""
+    out = []
+    for f in instruction_files(root):
+        lines, _ = _split(files.read(f))
+        in_fence = False
+        start = 0
+        if lines and lines[0].strip() == "---":
+            for j in range(1, len(lines)):
+                if lines[j].strip() == "---":
+                    start = j + 1
+                    break
+        for i in range(start, len(lines)):
+            s = lines[i].strip()
+            if s.startswith("```") or s.startswith("~~~"):
+                in_fence = not in_fence
+                continue
+            if in_fence or not s or s.startswith(("#", "<!--", "|", ">")) or COMMENT_RE.match(s):
+                continue
+            if comment_below(lines, i):
+                continue
+            text = strip_mark(s)
+            if len(text) >= 12:
+                out.append(("%s:%d" % (f, i + 1), text, f))
+    return out
+
+
+def blame(root, relpath, lineno):
+    """(author, date) of one line from git blame, or None when it is not committed."""
+    out = git(["blame", "-L", "%d,%d" % (lineno, lineno), "--porcelain", "--", relpath], root)
+    if not out:
+        return None
+    author, when = None, None
+    for line in out.splitlines():
+        if line.startswith("author "):
+            author = line[len("author "):]
+        elif line.startswith("author-time "):
+            import datetime
+            ts = int(line.split()[1])
+            when = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc).strftime("%Y-%m-%d")
+    if not author or author == "Not Committed Yet":
+        return None
+    return author, when
+
+
+# ---------- writing ----------
+
+def place(files, rec, target=None):
+    """Write a new rule where its scope says. Sets rec place and file. Returns the changes."""
+    scope = rec["scope"]
+    if scope["paths"] or scope["words"] or scope["tools"]:
+        kind = "rules" if scope["paths"] and not (scope["words"] or scope["tools"]) else "store"
+        folder = RULES_DIR if kind == "rules" else STORE_DIR
+        path = "%s/%s-%s.md" % (folder, rec["id"], slugify(rec["text"]))
+        rec["place"], rec["file"] = kind, path
+        text = render_file(rec, kind)
+        files.write(path, text)
+        return [Change(path, "created", [], text.splitlines())]
+    path = target or claude_md_target(files)
+    rec["place"], rec["file"] = "inline", path
+    return [_insert_inline(files, path, [rule_line(rec), comment_line(rec)])]
+
+
+def _insert_inline(files, path, new_lines):
+    text = files.read(path)
+    lines, nl = _split(text)
+    head = next((i for i, l in enumerate(lines) if l.strip() == SECTION), None)
+    if head is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        if lines:
+            lines.append("")
+        lines += [SECTION, "", SECTION_NOTE, ""]
+        pos = len(lines)
+        lines += new_lines
+    else:
+        end = next((i for i in range(head + 1, len(lines)) if HEADING_RE.match(lines[i])), len(lines))
+        pos = end
+        while pos > head + 1 and not lines[pos - 1].strip():
+            pos -= 1
+        if lines[pos - 1].strip() in (SECTION, SECTION_NOTE):
+            lines.insert(pos, "")
+            pos += 1
+        lines[pos:pos] = new_lines
+        after = pos + len(new_lines)
+        if after < len(lines) and lines[after].strip():
+            lines.insert(after, "")
+    files.write(path, _join(lines, nl))
+    return Change(path, "added" if text else "created", [], new_lines)
+
+
+def unplace(files, rec):
+    """Take a rule out of its live file. Returns the changes (empty if it was already gone)."""
+    path = rec.get("file")
+    if not path:
+        return []
+    if rec.get("place") in ("rules", "store"):
+        if not files.exists(path):
+            return []
+        before = files.read(path).splitlines()
+        files.delete(path)
+        return [Change(path, "deleted", before, [])]
+    lines, nl = _split(files.read(path))
+    ci = find_comment(lines, rec["id"])
+    if ci is None:
+        return []
+    li = rule_line_above(lines, ci)
+    lo = li if li is not None else ci
+    removed = lines[lo:ci + 1]
+    del lines[lo:ci + 1]
+    files.write(path, _join(lines, nl))
+    return [Change(path, "removed", removed, [])]
+
+
+def refresh(files, rec):
+    """Rewrite a rule's bookkeeping in its file after the record changed (breaks, enforcement)."""
+    path = rec.get("file")
+    if not path or not files.exists(path):
+        return []
+    if rec.get("place") in ("rules", "store"):
+        before = files.read(path)
+        after = render_file(rec, rec["place"])
+        if before == after:
+            return []
+        files.write(path, after)
+        return [Change(path, "updated", [], [l for l in after.splitlines() if l.startswith(("enforced:", "breaks:"))])]
+    lines, nl = _split(files.read(path))
+    ci = find_comment(lines, rec["id"])
+    if ci is None:
+        return []
+    old = lines[ci]
+    lines[ci] = comment_line(rec)
+    if old == lines[ci]:
+        return []
+    files.write(path, _join(lines, nl))
+    return [Change(path, "updated", [old], [lines[ci]])]
+
+
+def replace_inline(files, path, line_index, rec, old_comment_index=None):
+    """Put a new rule in place of an existing line (and its comment, if it had one)."""
+    lines, nl = _split(files.read(path))
+    end = old_comment_index if old_comment_index is not None else line_index
+    before = lines[line_index:end + 1]
+    new = [rule_line(rec), comment_line(rec)]
+    lines[line_index:end + 1] = new
+    rec["place"], rec["file"] = "inline", path
+    files.write(path, _join(lines, nl))
+    return Change(path, "replaced", before, new)
+
+
+def remove_line(files, path, line_index):
+    lines, nl = _split(files.read(path))
+    removed = [lines[line_index]]
+    del lines[line_index]
+    files.write(path, _join(lines, nl))
+    return Change(path, "removed", removed, [])
+
+
+def adopt(root, files, index, path, line_index):
+    """Give a line a person wrote an id and bookkeeping, so it can be counted and enforced."""
+    lines, nl = _split(files.read(path))
+    text = strip_mark(lines[line_index])
+    b = blame(root, path, line_index + 1)
+    who, when = (b if b else (person(root), now_iso()))
+    rec = R.new_record(
+        index.new_id(), text, "", who, when,
+        {"kind": "file", "text": "%s:%d, written %s" % (path, line_index + 1, "by " + b[0] if b else "before the plugin")},
+        origin="person",
+    )
+    rec["text"] = text  # keep the person's words exactly
+    rec["place"], rec["file"] = "inline", path
+    lines.insert(line_index + 1, comment_line(rec))
+    files.write(path, _join(lines, nl))
+    index.put(rec)
+    return rec, Change(path, "adopted", [], [lines[line_index + 1]])
+
+
+def archive(files, rec, reason, by=None, old_text=None):
+    """Append an ended rule (or a replaced line a person wrote) to the archive."""
+    text = files.read(ARCHIVE)
+    if not text:
+        text = "# Retired rules\n\nRules that ended, with when and why. Kept by the never-say-it-twice plugin.\n"
+    title = old_text or (rec or {}).get("text", "")
+    entry = ["", "## %s%s" % (("%s: " % rec["id"]) if rec else "", one_line(title)), ""]
+    entry.append("- Ended: %s. %s" % (now_iso(), one_line(reason)))
+    if rec:
+        entry.append("- Why it was kept: %s" % (rec.get("why") or "not given"))
+        entry.append("- Who and when: %s, %s" % (rec.get("who"), rec.get("when")))
+        entry.append("- Source: %s" % source_text(rec.get("source")))
+        entry.append("- Where it lived: %s (%s)" % (rec.get("file"), R.scope_label(rec)))
+    if by:
+        entry.append("- Replaced by: %s" % by)
+    files.write(ARCHIVE, text.rstrip("\n") + "\n" + "\n".join(entry) + "\n")
+    return Change(ARCHIVE, "archived", [], [entry[1]])

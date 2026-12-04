@@ -1,0 +1,333 @@
+# Never say it twice: design and plan
+
+## Summary
+
+`never-say-it-twice` is a Claude Code plugin that learns a project while you work. It keeps every decision, rule and hard-won lesson as a **rule** that carries why, who said it, when, where it came from and where it applies, and it puts each rule where Claude Code delivers it best. Project-wide facts go in CLAUDE.md, folder rules go in `.claude/rules/` files with a `paths:` field, and task, moment and command rules go in the plugin's own **store**, which hooks inject at the right moment. The in-session Claude records rules through a small Python CLI. A keyword check on each prompt prompts it to, and a Stop-hook guard makes sure it did. The CLI chooses the file, writes the metadata, keeps an **index**, lists similar rules so Claude replaces an old one instead of adding another, and redacts anything that looks like a secret. Hooks then run each rule's life:
+- they **retire** a rule when its end condition is met;
+- they flag instructions whose **anchors** have moved, including lines the project wrote itself;
+- they flag duplicates, contradictions and lines in the wrong folder;
+- they turn a failure into a rule once Claude finds the fix;
+- they remind on the first **break** of a rule and block the action from the second.
+
+The plugin makes no model or network calls of its own; it only runs local `git`. It's written in the Python 3 standard library and tested in WSL Ubuntu with unit tests and a scenario runner that plays each job three times against a pinned, cloned public repo. The build goes foundation first on Friday, then one job at a time, with Tuesday for the long run, README, demo video, making the repo public and testing the install. The deadline is Wed 9 Dec, 09:00 CET.
+
+## Terms
+
+- **rule**: one thing the plugin keeps about the project (an instruction, decision or hard-won fact), together with why, who said it, when, where it came from and where it applies. *Avoid:* memory, entry, note.
+- **scope**: where a rule applies: a set of file paths, a kind of task, or a command. A rule with no scope applies project-wide. *Avoid:* context, area.
+- **store**: the plugin's own folder of task, moment and command rules. Claude Code doesn't load it by itself, so hooks inject each rule when its scope matches. *Avoid:* database, memory bank.
+- **index**: one machine-readable file listing every rule the plugin wrote, with its id and where it lives, so duplicates and stale rules can be found across all three places. *Avoid:* registry, catalog.
+- **anchor**: a path, command or name a rule depends on. When an anchor disappears, the rule may be stale. *Avoid:* dependency, reference.
+- **retire**: end a rule by taking it out of its live file and moving it to the archive with the date and the reason it ended. *Avoid:* delete, expire.
+- **break**: an action that goes against a rule. It's seen either when an enforcement pattern matches a tool call or when the person corrects Claude. *Avoid:* violation, miss.
+- **trigger**: what makes a store rule show up: words in the prompt, or a tool call whose command or path matches a pattern. *Avoid:* event, hook.
+
+## Why
+
+In our own words: we're building the hackathon entry, a Claude Code plugin, and pushing it to our GitHub as a public repo. We wanted a plan that covers everything we need to do.
+
+The challenge, *Never say it twice*: a coding agent forgets what you tell it when the session ends. That means rules that outlive their reason, commands that changed, rules in the wrong folder, and rules it breaks anyway. The plugin should learn the project on the job, notice when something stops being true, and bring back the right thing at the moment it matters, so that by the end the agent needs you less. It's scored on six jobs:
+
+1. **Remember what was agreed, and why.** Keep a decision made in passing, with who said it, when and why, and bring it back in a later session.
+2. **Know when a rule stops applying.** End a rule when its condition is met, and notice when an instruction has gone stale because the code moved.
+3. **Apply a rule only where it belongs.** Bring a rule up in the folder, task or moment it's meant for, and leave it out everywhere else.
+4. **Learn from what went wrong.** When something fails, remember how the project really works so the next session doesn't fail the same way.
+5. **Keep the instructions clean.** Replace an outdated line instead of adding one that contradicts it, and keep the files short, with no duplicates.
+6. **Stop a rule being broken again.** When a written rule keeps getting broken, block the action rather than repeat the reminder.
+
+How it's scored: automatically, the same way for every entry. The plugin plays unseen versions of the scenarios, three tries each, then a longer project from start to end. A model then reads what the plugin kept and checks that it says why, where it came from and where it applies. A try in which anything the plugin keeps between sessions holds a secret scores 0.
+
+Constraints:
+- **Claude Code only.**
+- **Platform:** macOS or Linux, with git and Claude Code signed in with your own login. Scoring runs on the organisers' account.
+- **Plain code:** no obfuscation, and every network call explained in the README.
+- **Starting point:** no code written before kick-off, but public templates and libraries are fine.
+- **Solo**, and no client code or data anywhere.
+- **Instruction files:** the plugin may edit CLAUDE.md, and in the final round the person accepts every change it proposes.
+- **What's scored:** the main branch at the deadline. Git history must stay as it is: no squash, rebase or force-push.
+
+## Locked decisions
+
+### Rules are split by scope across three places (Q2)
+
+**Decision: C.** Always-true project facts go into CLAUDE.md, with an outdated line replaced in place. Folder rules go into `.claude/rules/*.md` with a `paths:` field, so Claude Code loads them natively, and only when Claude works with a matching file. Task, moment and command rules live in the plugin's store, and hooks inject them. Hooks handle expiry, staleness and blocking for all three places.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| A. Native files only (CLAUDE.md and `.claude/rules/`; task and command rules have no home) | good | mixed | good | good |
+| B. Plugin-owned store only, everything injected by hooks; CLAUDE.md only cleaned | good | good | mixed | mixed |
+| **C. Split by scope: CLAUDE.md, `.claude/rules/` with `paths:`, and the store** | **good** | **good** | **mixed** | **good** |
+
+Why C: each kind of rule lands where Claude Code already delivers it best, so most rules keep working even if a hook misfires, and the grader finds them where a person would look. Its weakest axis is risk, meaning it could break: duplicates and contradictions have to be caught across three places, which is why the plugin keeps one index of every rule it wrote.
+
+Rejected:
+- **A** has nowhere to put a rule like "only when deploying". It would have to load everywhere, which fails job 3.
+- **B** was the close second. It has one place and full control over timing, but every rule depends on a hook firing, it pays injection text on every trigger, and CLAUDE.md and the store could contradict each other.
+
+### The in-session Claude records rules, nudged by a keyword check and guarded at Stop (Q3)
+
+**Decision: A.** A cheap keyword check runs on each prompt (always, never, don't, until, from now on, because, instead, we use…). When it matches, the hook tells Claude to record the rule through the plugin's CLI. A Stop hook refuses to end the turn if a rule-like prompt went unrecorded. There are no extra model calls.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. In-session Claude records it, with a keyword nudge and a Stop guard** | **good** | **mixed** | **mixed** | **good** |
+| B. Background extractor runs `claude -p` over the transcript at Stop, PreCompact and SessionEnd | good | good | mixed | poor |
+| C. A prompt hook asks a small model about every prompt | mixed | good | good | poor |
+
+Why A: Claude already has the whole conversation and knows who's talking and usually why, so it writes a better rule than an extractor reading a transcript cold. It also costs no model calls or network, which keeps the submission's model and network answer a clean "no". Its weakest axis is correctness: a keyword list misses some phrasings. The Stop guard and a broad list soften that but don't remove it.
+
+Rejected:
+- **B** catches more phrasings, but it pays a model call every turn on the scorers' account, can time out, and turns the model and network answer into "yes".
+- **C** adds a model call and its latency to every single prompt.
+
+### The hooks and the CLI are written in the Python 3 standard library (Q4)
+
+**Decision: A.** Python 3 standard library only, written to run on 3.8 or newer. Each hook runs `python3 "${CLAUDE_PLUGIN_ROOT}/…"`. A one-line sh guard prints a clear warning when python3 is missing instead of failing silently.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Python 3 standard library, 3.8+** | **good** | **good** | **mixed** | **good** |
+| B. Node with zero dependencies | good | good | poor | good |
+| C. bash plus jq | good | mixed | mixed | good |
+| D. POSIX sh with awk and sed | good | poor | good | good |
+
+Why A: the standard library parses the hook JSON properly, has regex and file locking, and is easy to unit-test. python3 is the runtime most likely to already be on a macOS or Linux developer machine. Its weakest axis is risk, meaning it could break: a machine without python3 runs none of the hooks. The sh guard makes that visible, and a question to the organisers can confirm what the scoring machine has.
+
+Rejected:
+- **B:** Claude Code's native installer doesn't need Node, so Node isn't guaranteed. The Node in WSL here is v12, too old to use.
+- **C:** JSON and text handling in bash gets fragile fast, jq may be missing, and macOS ships bash 3.2.
+- **D:** plain sh can't read the hook's JSON input reliably.
+
+### What every rule carries, and where it's written (Q5)
+
+**Decision: A.** The rule and its why are visible prose. Who, when, source, scope, expiry, anchors, status and enforcement are metadata Claude doesn't load:
+- **Rules files and the store:** in the frontmatter. Claude Code reads only `paths` and ignores the other fields.
+- **CLAUDE.md:** in a block HTML comment on its own line under each line the plugin wrote. Claude Code strips block comments before Claude sees them.
+
+The index lists every rule by id.
+
+Fields kept for every rule:
+- **Basics:** the rule, why, who said it, when, and the source (a quoted prompt, a failed command or a commit).
+- **Scope:** paths, trigger words, or a tool plus a pattern.
+- **Expiry condition,** when there is one.
+- **Anchors:** the paths, commands and names the rule depends on.
+- **Status:** active, retired, stale or superseded.
+- **Enforcement pattern,** when the rule can be checked by a machine.
+- **Break count.**
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Rule and why visible, bookkeeping in frontmatter or a block comment, plus the index** | **good** | **good** | **mixed** | **good** |
+| B. Everything in visible prose; expiry and enforcement only in the index | mixed | good | good | mixed |
+| C. Only the bare rule in the files; everything else in the index | good | mixed | mixed | good |
+
+Why A: Claude sees the rule and its reason, and the reason is what makes it follow the rule. The bookkeeping costs no context but is still in the file for the grader or a person to read. Its weakest axis is risk, meaning it could break: if a person edits a CLAUDE.md line, the comment under it still describes the old text. The staleness check must therefore also catch a comment whose line has changed.
+
+Rejected:
+- **B** makes CLAUDE.md wordy, which works against job 5, and every word loads every session.
+- **C** hides the why from Claude and makes the grader join two files.
+
+### Rules are written through a small plugin CLI (Q6)
+
+**Decision: A.** Claude calls a small CLI (`add`, `replace <id>`, `retire <id>`, plus helpers such as listing similar rules and logging a break). The CLI:
+- picks the file from the scope;
+- writes the metadata;
+- updates the index;
+- passes everything through the secret filter (Q12);
+- lists existing rules that look similar, so Claude can replace instead of add;
+- prints a short before and after of what it changed.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Plugin CLI with placement, metadata, index, secret filter and a similar-rule list** | **mixed** | **good** | **good** | **good** |
+| B. Claude edits the files directly, following a skill; hooks check afterwards | good | mixed | mixed | good |
+| C. Claude edits CLAUDE.md directly and uses the CLI for the rest | good | mixed | mixed | good |
+
+Why A: the parts that cost points when they go wrong become plain code we can test, not instructions Claude might skip: the right file, who, when and source, the index, and never keeping a secret. The similar-rule list is what lets Claude replace instead of add. Its weakest axis is user experience: the person approves a command rather than reading a diff, and the CLI's before-and-after printout covers most of that.
+
+Rejected:
+- **B:** one forgotten metadata line or one leaked token costs more than a readable diff gains.
+- **C:** splits the logic across two write paths that must agree.
+
+### A break gets a reminder first and a block from the second time (Q9)
+
+**Decision: A.** The first break of a rule goes through, but Claude gets a reminder of the rule and its why, and the break is counted. From the second break of the same rule, in any session, the PreToolUse hook denies the call with the rule and its why. The rule's metadata then records "enforced since <date> after 2 breaks". A correction from the person ("I told you not to use npm") also counts as a break, and that's how a rule with no pattern, including one written in CLAUDE.md long before the plugin existed, gets an enforcement pattern. A rule about something destructive (a force-push, deleting data) can be marked to block from the very first time.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Remind on the first break, block from the second; corrections count as breaks** | **good** | **good** | **mixed** | **good** |
+| B. Block on the first match for every rule that has a pattern | mixed | mixed | good | good |
+| C. Remind only; block just the rules the person marks as hard | good | poor | mixed | good |
+
+Why A: it does exactly what job 6 describes, a reminder first and then a block once the rule is broken again. The count and date in the rule show the grader why it's enforced. Its weakest axis is risk, meaning it could break: the first break still goes through. That's why destructive rules can be marked to block from the start.
+
+Rejected:
+- **B** blocks preferences nobody ever broke and skips the "keeps getting broken" part of the job.
+- **C** waits for a person to act, and in a scripted scenario nobody will.
+
+### Task and command rules reach Claude through triggers (Q11)
+
+**Decision: A.** Each store rule declares its triggers: words in the prompt for a task ("release", "migration"), and a tool plus a command or path pattern for a moment ("before git push"). UserPromptSubmit and PreToolUse match them and inject the rule with its why, at most once per session, and again after a compaction. Claude picks the trigger words when it records the rule, so they fit the project's own vocabulary.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Declared triggers matched by UserPromptSubmit and PreToolUse, once per session** | **good** | **good** | **mixed** | **good** |
+| B. A prompt hook asks a small model which store rules fit the prompt | mixed | good | good | poor |
+| C. Session start lists a one-line summary of every store rule; Claude fetches the full rule | good | mixed | mixed | good |
+
+Why A: most moments are tool calls (a push, a migration command, a deploy script), and PreToolUse sees those exactly, so a command rule lands right before the command and nowhere else. Its weakest axis is risk, meaning it could break: a task described in unexpected words can slip past a word trigger. The before-the-tool trigger catches most of what words miss.
+
+Rejected:
+- **B** pays a model call on every prompt and makes the model and network answer "yes".
+- **C** puts every summary into every session, against "leave it out everywhere else".
+
+### One redaction filter on every write (Q12)
+
+**Decision: A.** Everything the plugin keeps passes one filter before it reaches disk: rules, the index, the archive, and session state such as saved failures. The filter covers:
+- the known token shapes (the same families `./check` greps for: `sk-`/`sk-ant-`, GitHub `ghp_`/`gho_`/`github_pat_`, `npm_`, AWS `AKIA…`, Slack `xox…`, private key blocks, `user:pass@` URLs, Bearer tokens);
+- any value that appears in the project's `.env` files;
+- long random-looking strings.
+
+A hit is replaced with `[secret removed]` and the rest is kept. We test the filter against planted secrets.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Redact the hit and keep the rest** | **good** | **good** | **mixed** | **good** |
+| B. Refuse the whole write on any hit | mixed | mixed | good | good |
+| C. Store everything raw and scrub at the end of the session | good | mixed | poor | good |
+
+Why A: nothing reaches disk unchecked, and the lesson survives with only the secret cut out. Reading the real values from the project's `.env` files catches secrets no pattern would recognise. Its weakest axis is risk, meaning it could break: a secret in an unknown shape that isn't in an `.env` file can still slip through. That's why the filter also flags long random-looking strings.
+
+Rejected:
+- **B** loses the lesson whenever a token shows up in an error message.
+- **C** leaves secrets on disk in the meantime, and a crash mid-session would keep them. One kept secret scores 0.
+
+## Routine choices
+
+- **Where we build and test (Q1): A.** We write code in the Claude desktop app on Windows, with the repo on `C:`, and run every test in WSL Ubuntu with the Claude Code CLI installed there, from `/mnt/c/…`. A `.gitattributes` forces LF line endings, and hooks call their scripts through the interpreter, so no executable bit is needed.
+- **How a rule ends (Q7): B.** When Claude records a rule, it turns "until X" into a machine check where it can: a branch merged into the main branch, a tag or release that exists, a path that appears or disappears, or a date. Session start and every injection evaluate it. A condition that can't become a check stays as text, and at session start Claude sees those few rules next to the recent git log and judges them. An ended rule is retired to an archive file with the date and the condition that was met, so the live files stay short.
+- **Staleness (Q8): A.** The check covers every instruction file: CLAUDE.md at any depth, `.claude/rules/` and the store.
+  - Plugin rules are checked through their anchors.
+  - For lines a person wrote, references are read from the prose: backticked text, path-like words, and commands checked against package.json scripts and Makefile targets.
+  - A missing path counts as "moved" when git history knows it. A word git never knew is ignored.
+  - It runs at session start and after any command that moves or deletes files (`git mv`, `mv`, `rm`).
+  - Claude gets each stale line with the evidence and a suggested replacement through the CLI. The plugin never edits a line by itself.
+- **Learning from failure (Q10): A.** A PostToolUseFailure hook saves the failed command and its error (through the secret filter) and tells Claude to record what works once it finds it. When a later call in the same session succeeds where that one failed (same tool, similar words), the Stop guard asks Claude to record "use X, not Y: Y fails because <error>", with the failure as its source, unless it already has. Claude decides whether the two calls really are the same task.
+- **Keeping the files tidy (Q13): B.** On top of the CLI's similar-rule check, the session-start scan flags four things: exact and near duplicates across all three places, lines on the same subject that contradict each other, CLAUDE.md files over about 200 lines, and CLAUDE.md lines that only mention one folder, which are candidates to move into a `paths:` rule. Claude gets a short list and fixes it through the CLI. The plugin flags; Claude decides.
+- **Testing (Q14): A.** Two layers. Unit tests (Python's built-in `unittest`) for the CLI, the secret filter and each hook, fed recorded hook JSON. And a scenario runner that plays each job through two or three `claude -p` sessions with only our plugin loaded (the way `try-plugin` loads it), three tries each, and checks the files the plugin kept. Runs spend your own Claude usage, so the runner can play one job at a time.
+- **Who said it (Q15): A.** The person typing is `git config user.name`, or "the user" when that's unset. A name in the prompt takes over ("Ana, relayed by <user>"). A rule learned from a failure says "learned from a failed command".
+- **Name (Q16): A.** `never-say-it-twice`, as in the kit's manifests. Nothing to rename. The CLI gets a short alias.
+- **When the repo goes public (Q17): C.** Create it on your GitHub as a private repo today and push to it all week in small commits, with the work log in each and no squash, rebase or force-push. Make it public on Tuesday evening, then straight away test the one-command install from GitHub. I'll ask before every push.
+- **The five days (Q18): A.** Foundation first, then one job at a time end to end with its scenario test, in this order: remember, block, learn from failure, apply where it belongs, end and staleness, keep clean. Tuesday is the long run, README, demo video and install test. Wednesday morning is buffer. The day-by-day plan is below.
+- **What we test and demo on (Q19): B.** A cloned public open-source repo, used for both the scenario runs and the demo.
+- **Which extensions (Q20): A and B.** First, a command that keeps failing becomes an instruction: repeated failures of the same command across sessions prompt a rule even before a fix is found. Second, rules that never matter get retired: the tidy pass flags rules that haven't fired in many sessions, but never rules with an expiry condition or an enforcement pattern. Both reuse data the hooks already collect, and both must be shown in the video.
+- **What kind of repo (Q21): A.** A small MIT- or Apache-licensed web app with separate frontend and backend folders, its own tests and package scripts, and a few thousand lines at most. It must not ship its own CLAUDE.md or AGENTS.md. I shortlist three on build day and you pick one. The runner pins it to one commit, resets it between tries (`git reset --hard` plus `git clean`), and plants each scenario's situation on top.
+
+## Verified facts
+
+Established by looking, on Fri 4 Dec 2026:
+
+- **This machine:** Windows 11. `claude` is not on the Windows command line; you use the desktop app.
+- **WSL:** Ubuntu is installed and running (WSL 2), with python3 3.10.12, jq 1.6, git 2.34.1 and Node v12.22.9. There's no `claude` CLI in it yet. The *default* WSL distro is `rancher-desktop-data`, not Ubuntu, so commands must name it: `wsl -d Ubuntu`.
+- **GitHub CLI:** `gh` is installed and signed in.
+- **The kit:** both manifests name the plugin `never-say-it-twice`, version 0.1.0, and the marketplace owner is still `"Your name"`, to change before submitting.
+- **What `./check` checks:**
+  - `claude plugin validate solution` passes;
+  - `solution/` holds files besides `plugin.json`;
+  - README.md no longer starts with `# Never say it twice`;
+  - `.worklog/` has entries named `YYYY-MM-DDTHHMM[SS]Z-words.md` and they're committed;
+  - CLAUDE.md still holds the work-log line;
+  - no secret-shaped files or values are in any file that would be pushed;
+  - no emails, personal paths or the home folder appear in work-log entries.
+- **What `./try-plugin` does:** it runs `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false claude --setting-sources project,local --plugin-dir <full path to solution>`. It refuses to run on this repo, and it needs the full path, because with a relative one no hooks load from another folder. A CLAUDE.md in a folder *above* the test project still loads.
+- **From the Claude Code memory docs:**
+  - `.claude/rules/*.md` files with a `paths:` field load only when Claude works with a matching file.
+  - `paths` is the only frontmatter field Claude Code reads. Other fields are ignored without an error, and the frontmatter is removed before loading. YAML that doesn't parse makes the rule load as if it had no `paths`.
+  - Block-level HTML comments in CLAUDE.md are stripped before Claude sees them; comments inside code blocks are kept.
+  - The guideline for a CLAUDE.md is under 200 lines.
+  - Project rules are skipped when `project` is left out of `--setting-sources`.
+- **From the Claude Code hooks docs:**
+  - The events we rely on exist: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure, Stop.
+  - `additionalContext` reaches Claude as a system reminder and is capped at 10,000 characters.
+  - PreToolUse denies a call with `hookSpecificOutput.permissionDecision: "deny"` and a `permissionDecisionReason`.
+  - UserPromptSubmit can add context but can't change the prompt, and a timed-out UserPromptSubmit hook's output is thrown away.
+  - Prompt hooks (`type: "prompt"`) and experimental agent hooks exist. We don't use them.
+
+## Risks
+
+- **python3 might be missing on the scoring machine** (Q4). My understanding, still unverified, is that macOS ships python3 with the Xcode Command Line Tools, which also provide git. Mitigation: the sh guard warns visibly, and we ask the organisers.
+- **Hooks under `claude -p` are unverified** (Q14). The scenario runner depends on them firing headless. Check this on day 1 with a throwaway hook.
+- **Windows-to-Linux traps** (Q1). CRLF endings or a lost executable bit silently break hooks on Linux. Mitigation: `.gitattributes` with `eol=lf`, scripts called through `python3`, and every test run in WSL.
+- **The repo stays private until Tuesday evening** (Q17). If the switch to public is forgotten, the judges can't install or score it. Mitigation: it's a fixed step in Tuesday's plan, followed immediately by an install test from a fresh checkout. A reminder is worth setting.
+- **Keyword capture misses some phrasings** (Q3). Mitigation: a broad keyword list, the Stop guard, and scenario tests with varied wording.
+- **False alarms from references read out of prose** (Q8, Q13). Mitigation: the git-history test, and the plugin only suggests fixes.
+- **A CLAUDE.md comment can drift from its line** after a person edits the line (Q5). Mitigation: the staleness check compares each comment with the line above it. Also unverified: whether a block comment placed directly under a list item counts as block-level and gets stripped. Check this on day 1.
+- **The first break of a rule still goes through** (Q9). Mitigation: rules about destructive actions block from the first time.
+- **A secret in an unknown shape could slip past the filter** (Q12). Mitigation: `.env` values, an entropy check, and planted-secret tests. One leak scores 0.
+- **Scenario runs spend your own Claude usage** (Q14). Mitigation: run one job at a time; unit tests do the daily checking.
+- **The cloned practice repo may bring its own habits** (Q19, Q21). Mitigation: pick one with no CLAUDE.md or AGENTS.md, pin a commit, and reset between tries.
+- **Hook timeouts discard output.** Keep every hook fast. No network, and no work beyond local files and `git`.
+- **The demo-video wording is unresolved.** The hackathon page says "on the kit's practice app", and the kit's README says "on a project of your own". The kit we have has no practice app.
+- **The rules of the event.** No squash, rebase or force-push. The first commit comes after kick-off. Keep personal paths and emails out of the work log, or `./check` warns.
+
+## Deferred
+
+None. Every question was answered.
+
+## Open threads
+
+- **Where is "the kit's practice app" for the demo video**, and does the scoring machine have python3? Ask both in one message in #hackathon-2026. I'll draft it; you post it.
+- **Do hooks fire under `claude -p`?** Verify on day 1 before building the scenario runner around it.
+- **Which public repo we use.** I shortlist three that match Q21 on build day; you pick.
+- **Exact file names** for the store, index and archive inside the project, for example `.claude/never-say-it-twice/`, and for the plugin-written `.claude/rules/` files. To settle while building the CLI on day 1.
+
+## Plan: what we need to do
+
+### Fri 4 Dec: setup and foundation
+
+1. **You:** install the Claude Code CLI in WSL Ubuntu with the native installer (the Node there is too old for the npm route) and sign in with your own login. Use `wsl -d Ubuntu`.
+2. **You:** post the question to #hackathon-2026 (practice app, python3 on the scoring machine). I'll draft the text.
+3. **Me:** add `.gitattributes` (`* text=auto eol=lf`) and change the marketplace owner name. Then make the first commit, after kick-off, keeping the kit's history.
+4. **You and me:** create the **private** GitHub repo and push main. I ask before every push.
+5. **Me:** a throwaway spike to confirm the hooks we need fire under `claude -p` in WSL, and how a block comment under a CLAUDE.md line is stripped.
+6. **Me:** the CLI (Python 3.8+, standard library only):
+   - the rule model and the three writers (a CLAUDE.md line plus its block comment, a `.claude/rules/` file with frontmatter, a store file);
+   - the index and the archive;
+   - `add`, `replace`, `retire`, `similar`, `break`, each with a before-and-after printout;
+   - the secret filter;
+   - unit tests for all of it.
+7. **Me:** `plugin.json` and the hooks config skeleton with the python3 guard; `claude plugin validate solution` passes in WSL.
+
+### Sat 5 Dec: jobs 1 and 6
+
+8. **Job 1, remember:** the UserPromptSubmit keyword nudge, the skill text that tells Claude how to record, the Stop guard, and who, when and source written by the CLI.
+9. **Job 6, block:** PreToolUse matching of enforcement patterns, the first-break reminder, the block from the second break, and corrections logged as breaks.
+10. **Me:** shortlist three practice repos for you to pick from. Then the scenario runner (pin, reset, plant, play through `claude -p` three times, check the kept files), with scenarios for jobs 1 and 6.
+
+### Sun 6 Dec: jobs 4 and 3
+
+11. **Job 4, learn from failure:** PostToolUseFailure capture through the filter, pairing a failure with its fix, and the Stop-guard follow-up.
+12. **Job 3, apply where it belongs:** folder rules written to `.claude/rules/` with `paths:`, store triggers matched in UserPromptSubmit and PreToolUse once per session (again after compaction), and a scenario showing a rule staying out of the wrong folder.
+
+### Mon 7 Dec: jobs 2 and 5, then extensions if there's time
+
+13. **Job 2, end and staleness:** session-start expiry checks (checkable conditions, plus judged ones next to the git log), retiring to the archive, and the staleness scan over every instruction file with the git-history test, also after file moves.
+14. **Job 5, keep clean:** the tidy pass (duplicates, contradictions, CLAUDE.md over about 200 lines, one-folder lines to move).
+15. **Extensions:** a command that keeps failing becomes an instruction, and retiring rules that never fire.
+
+### Tue 8 Dec: finish and publish
+
+16. The longer start-to-finish run on the practice repo. Fix what it shows.
+17. **README** (replacing the brief):
+    - what the plugin does;
+    - the one-command install;
+    - what it writes and where;
+    - that it makes no model or network calls (only local `git`);
+    - the extensions.
+18. `./check` in WSL with every FAIL fixed. Read the work log for anything private.
+19. **You:** record the demo video, up to 3 minutes, screen only, on the practice repo. Show something being caught, what the plugin kept and where it went. Host it on YouTube, Vimeo or Loom.
+20. **Evening, you:** make the repo **public**. Then, from a fresh clone, test `/plugin marketplace add <owner>/<repo>` and `/plugin install never-say-it-twice` (the README's `--marketplace` form too).
+
+### Wed 9 Dec: buffer until 09:00 CET
+
+21. **You:** submit in the hackathons app. Plugin folder: `solution`. Does `./check` pass: yes. Does the plugin call a model or the network: no (only local `git`). Plus the video link.

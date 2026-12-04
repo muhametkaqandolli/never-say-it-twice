@@ -1,0 +1,23 @@
+{
+  "description": "never-say-it-twice: brings rules back at the right moment, retires ended ones, and blocks a rule that keeps getting broken. Local files and local git only.",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "SessionStart"], "timeout": 15 } ] }
+    ],
+    "UserPromptSubmit": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "UserPromptSubmit"], "timeout": 10 } ] }
+    ],
+    "PreToolUse": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "PreToolUse"], "timeout": 10 } ] }
+    ],
+    "PostToolUse": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "PostToolUse"], "timeout": 10 } ] }
+    ],
+    "PostToolUseFailure": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "PostToolUseFailure"], "timeout": 10 } ] }
+    ],
+    "Stop": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/bin/nsit-hook", "Stop"], "timeout": 10 } ] }
+    ]
+  }
+}

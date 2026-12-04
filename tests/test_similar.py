@@ -1,0 +1,35 @@
+import unittest
+
+import tests.helpers  # noqa: F401  (puts solution/ on the path)
+
+from nsit.similar import compare, find
+
+
+class Similar(unittest.TestCase):
+    def test_near_duplicates(self):
+        score, reason = compare("Never push directly to main.", "Don't push to the main branch; open a PR.")
+        self.assertEqual(reason, "says nearly the same")
+        self.assertGreaterEqual(score, 0.5)
+
+    def test_same_subject_different_tool(self):
+        _, reason = compare("Use pnpm, not npm.", "Always install packages with yarn.")
+        self.assertIn("package manager", reason)
+        _, reason = compare("Write tests with vitest.", "Tests run on jest.")
+        self.assertIn("test runner", reason)
+
+    def test_unrelated(self):
+        self.assertIsNone(compare("Run the linter before committing.", "Run tests before committing.")[1])
+        self.assertIsNone(compare("Use pnpm, not npm.", "Dates are stored in UTC.")[1])
+
+    def test_find_ranks_and_limits(self):
+        candidates = [
+            ("r1", "Dates are stored in UTC.", "CLAUDE.md"),
+            ("r2", "Install packages with yarn.", "CLAUDE.md"),
+            ("CLAUDE.md:4", "Never push straight to main; open a PR.", "CLAUDE.md"),
+        ]
+        hits = find("Never push directly to main.", candidates)
+        self.assertEqual([h[0] for h in hits], ["CLAUDE.md:4"])
+
+
+if __name__ == "__main__":
+    unittest.main()

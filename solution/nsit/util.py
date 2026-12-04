@@ -1,0 +1,145 @@
+"""Small helpers: where the project is, local git, time, and safe file writes."""
+
+import contextlib
+import datetime
+import os
+import re
+import subprocess
+import tempfile
+
+# Everything the plugin keeps inside a project lives under these two folders.
+STATE_DIR = ".claude/never-say-it-twice"          # index, store, archive, local session state
+RULES_DIR = ".claude/rules/never-say-it-twice"    # folder rules, loaded by Claude Code through `paths:`
+
+
+def now_iso():
+    """The current time in UTC, to the minute: 2026-12-04T10:12Z."""
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+
+
+def today():
+    return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+
+
+def git(args, cwd, timeout=5):
+    """Run a local git command and return its stripped output, or None when it fails."""
+    try:
+        out = subprocess.run(
+            ["git"] + list(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            timeout=timeout, universal_newlines=True,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.strip()
+
+
+def project_root(explicit=None):
+    """The project folder: --project, then $CLAUDE_PROJECT_DIR, then the git top level, then cwd."""
+    if explicit:
+        return os.path.abspath(explicit)
+    env = os.environ.get("CLAUDE_PROJECT_DIR")
+    if env and os.path.isdir(env):
+        return os.path.abspath(env)
+    top = git(["rev-parse", "--show-toplevel"], os.getcwd())
+    if top and os.path.isdir(top):
+        return os.path.abspath(top)
+    return os.getcwd()
+
+
+def person(root):
+    """Who is typing: git user.name, or "the user" when it is unset."""
+    return git(["config", "user.name"], root) or "the user"
+
+
+def rel(root, path):
+    """A project-relative path with forward slashes."""
+    return os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
+
+
+def read_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def atomic_write(path, text):
+    """Write a file in one swap, keeping its permissions, so a crash never leaves half a file."""
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    try:
+        mode = os.stat(path).st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o644
+    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-tmp-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def remove_file(path):
+    with contextlib.suppress(FileNotFoundError):
+        os.unlink(path)
+
+
+@contextlib.contextmanager
+def locked(root):
+    """Hold an exclusive lock on the plugin's state while reading and writing it."""
+    state = os.path.join(root, STATE_DIR, ".state")
+    os.makedirs(state, exist_ok=True)
+    ensure_gitignore(root)
+    f = open(os.path.join(state, "lock"), "a+")
+    try:
+        try:
+            import fcntl  # macOS and Linux
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        except ImportError:  # Windows, used only while developing
+            pass
+        yield
+    finally:
+        f.close()
+
+
+def ensure_gitignore(root):
+    """Keep local session state out of git: it is per machine and per session."""
+    path = os.path.join(root, STATE_DIR, ".gitignore")
+    if not os.path.exists(path):
+        atomic_write(path, "# Local session state of never-say-it-twice: per machine, never committed.\n.state/\n")
+
+
+def newline_of(text):
+    return "\r\n" if "\r\n" in text else "\n"
+
+
+def slugify(text, words=6, limit=48):
+    parts = re.findall(r"[a-z0-9]+", text.lower())
+    slug = "-".join(parts[:words])[:limit].strip("-")
+    return slug or "rule"
+
+
+def one_line(text):
+    """Collapse whitespace so a value fits on one line."""
+    return re.sub(r"\s+", " ", str(text or "")).strip()
+
+
+def clean_text(text):
+    """Drop control characters (they break YAML and markdown) and trim."""
+    text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", str(text or ""))
+    return text.strip()
+
+
+def sentence(text):
+    """End a rule or reason with a full stop when it has no closing punctuation."""
+    text = one_line(text)
+    if text and text[-1] not in ".!?:)`\"'":
+        text += "."
+    return text
