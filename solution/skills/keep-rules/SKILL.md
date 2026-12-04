@@ -14,31 +14,34 @@ A rule changes how future work is done here ("we use pnpm", "never edit generate
 
 ## 2. Write it
 
-- **rule:** one plain sentence in the project's words. Say what to do; add what not to do when that is the point ("Use pnpm, not npm").
-- **why:** the reason as the person gave it. Never invent one. If they gave none and the context doesn't show it, leave `why` out.
-- **who:** leave it out when the person typing said it. If they relay someone else ("Ana says..."), pass `"who": "Ana"`.
-- **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failure use `"source_kind": "failure"` and quote the error.
+- **rule** (`--rule`): one plain sentence in the project's words. Say what to do; add what not to do when that is the point ("Use pnpm, not npm").
+- **why** (`--why`): the reason as the person gave it. Never invent one. If they gave none and the context doesn't show it, leave it out.
+- **who** (`--who`): leave it out when the person typing said it. If they relay someone else ("Ana says..."), pass `--who 'Ana'`.
+- **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failure add `--source-kind failure --source '<the error>'`.
 - **where it applies**, one of:
   - project-wide: give no scope; the rule goes into CLAUDE.md;
-  - files or folders: `"paths": ["supabase/migrations/**"]` (a `.claude/rules/` file Claude Code loads only for matching files);
-  - a kind of task: `"words": ["release", "deploy"]`, the words the person uses for it;
-  - a moment before a command or edit: `"on": ["Bash:git push"]` or `"on": ["Edit:migrations/"]` (a regex).
-- **until**, when the rule has an end: `"until": "branch-merged:feature/x"`, `"tag:v2.0"`, `"path-exists:src/new-api"`, `"path-gone:legacy/"`, `"date:2026-12-31"`, or in words with `"until_text"`.
-- **pattern**, when a break would show in a command or a path: a regex in `"pattern"`, with `"tool": "Bash"` (the default) or `"Edit"` for file paths. The first break is reminded; from the second, the call is blocked. Use `"block_first": true` for destructive actions: force-pushing, deleting data, dropping tables.
+  - files or folders: `--paths 'supabase/migrations/**'` (a `.claude/rules/` file Claude Code loads only for matching files);
+  - a kind of task: `--words release,deploy`, the words the person uses for it;
+  - a moment before a command or edit: `--on 'Bash:git push'` or `--on 'Edit:migrations/'` (a regex).
+- **until**, when the rule has an end: `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:src/new-api`, `path-gone:legacy/`, `date:2026-12-31`, or in words with `--until-text`.
+- **pattern** (`--pattern`), when a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables.
 
-Pass the fields as JSON on stdin, which avoids shell quoting:
+One command, each value in single quotes:
 
 ```sh
-nsit add --json - <<'EOF'
-{"rule": "Use pnpm, not npm", "why": "the lockfile is pnpm-lock.yaml and npm installs drift", "pattern": "\\bnpm (install|i|ci|add)\\b"}
-EOF
+nsit add --rule 'Use pnpm, not npm' --why 'the lockfile is pnpm-lock.yaml and npm installs drift' \
+  --pattern '\bnpm (install|i|ci|add)\b'
 ```
+
+Claude Code's Bash check refuses commands where braces sit next to quotes, so JSON through a heredoc fails, and a temp file is left behind in the person's project. Use the flags. Write patterns without `{n}` counts where you can (`\d\d\d\d`, not `\d{4}`).
+
+Run each `nsit` command on its own. It prints what it did, including when it stopped on similar rules, so there is no need for `echo $?` or a chained `git status`; a chained part needs the person's approval.
 
 ## 3. Replace instead of adding
 
 `nsit add` first lists rules that look related, and stops with exit code 3. Then do one of these:
 
-- if one says the same thing or is now wrong, replace it in place: `nsit replace r3 --json - ...` for a kept rule, or `nsit replace CLAUDE.md:12 --json - ...` for a line a person wrote;
+- if one says the same thing or is now wrong, replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote;
 - if the new rule is truly different, run the same add with `--force`.
 
 ## 4. Other commands

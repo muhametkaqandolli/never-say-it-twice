@@ -224,7 +224,7 @@ Rejected:
 - **What kind of repo (Q21): replaced by `veturo-app`.**
   - **The repo:** a React and Supabase app. It has 68 commits, package scripts (`dev`, `build`, `lint`, `test`), a `supabase/migrations/` folder, and an 83-line CLAUDE.md of its own.
   - **Why that CLAUDE.md helps:** the plugin can show work on lines a person wrote, such as replacing a stale one or enforcing one that keeps getting broken (jobs 2, 5 and 6).
-  - **How the runner uses it:** it works on a throwaway clone in WSL, pinned to one commit, reset between tries (`git reset --hard` plus `git clean`), with each scenario's situation planted on top. Your real checkout is never touched.
+  - **How the runner uses it:** every try gets a fresh throwaway clone in WSL, reset to the pinned commit with its remote removed, with the scenario's situation planted on top. Your real checkout is never touched.
   - **What was ruled out:** client projects, which stay out of the submission, the video and the work log.
 
 ## Verified facts
@@ -273,6 +273,12 @@ Established by looking, on Fri 4 Dec 2026:
   - **A plugin's `bin/` folder is on the Bash tool's PATH.** So Claude calls the CLI as plain `nsit`, and the hook runner lives in `scripts/` so it stays off that PATH. `claude plugin validate` warns that the claude.ai plugin directory refuses `bin/`, which doesn't affect installing from GitHub.
   - Hooks get `CLAUDE_PROJECT_DIR` and `CLAUDE_PLUGIN_DATA` (`~/.claude/plugins/data/<plugin>-<marketplace>`).
   - **Block comments in CLAUDE.md are stripped, including one directly under a list line**, so Claude never sees the bookkeeping comments.
+- **Scenario runner** (`scenarios/run.py`, Sonnet, one try each, Fri 4 Dec). Four scenarios: two for job 1 (a decision in passing; a rule relayed from someone else) and two for job 6 (a person's rule broken twice, then held; a destructive command blocked from the first time). Each check reads `index.json`, the instruction files and the session transcripts. Every scenario also checks that nothing is left in the project but CLAUDE.md and `.claude/`.
+  - **First run: 4 of 4 passed, $0.48**, but the transcripts showed what the checks missed. The skill's JSON heredoc was refused by Claude Code's Bash check ("brace with quote character") in all three sessions that tried it. Claude then wrote temp JSON files and couldn't delete them (`rm` needs approval), so two clones were left with stray files.
+  - **The fix:** the skill now teaches plain flags, and the runner gained the leave-nothing-behind check. Rechecking the first run with it failed those two scenarios, as it should.
+  - **Second run: 4 of 4 passed, $0.41**, with no stray files and fewer turns (decision 7 to 5, relayed 11 to 5, destructive 11 to 6).
+  - **Still seen:** Claude chains `; echo "exit $?"` after `nsit`, which needs approval and costs a turn. The skill now says to run `nsit` on its own, not yet confirmed by a run.
+  - **`veturo-app` ignores `.claude` in its `.gitignore`**, so on that repo the index and folder rules stay on the machine. CLAUDE.md rules are still shared.
   - `claude plugin validate solution` passes. `"network": {"hosts": []}` in `plugin.json` is accepted as an explicit "reaches no hosts".
 
 ## Risks
@@ -299,6 +305,7 @@ None. Every question was answered.
 ## Open threads
 
 - **The practice kit.** The organisers are clarifying it and will come back. Until then the demo uses `veturo-app`.
+- **A project that ignores `.claude/`** keeps the index and folder rules local. Decide by Tuesday whether `nsit` warns about it and what the README says.
 
 Settled on build day:
 - **Hooks under `claude -p`** fire. See Verified facts, "From the spike".
@@ -331,7 +338,7 @@ Settled on build day:
 
 8. **Done Fri 4 Dec, a day early. Job 1, remember:** the UserPromptSubmit keyword nudge, the skill text that tells Claude how to record, the Stop guard, and who, when and source written by the CLI.
 9. **Done Fri 4 Dec, a day early. Job 6, block:** PreToolUse matching of enforcement patterns, the first-break reminder, the block from the second break, and corrections logged as breaks.
-10. **Me:** check `veturo-app` for client code and committed keys. Then build the scenario runner on a throwaway clone of it (pin, reset, plant, play through `claude -p` three times, check the kept files), with scenarios for jobs 1 and 6.
+10. **Done Fri 4 Dec. Scenario runner:** `veturo-app` checked (no client code, no committed keys). `scenarios/run.py` plays each scenario through `claude -p` on a fresh pinned clone and checks the kept files; four scenarios for jobs 1 and 6. See Verified facts, "Scenario runner".
 
 ### Sun 6 Dec: jobs 4 and 3
 

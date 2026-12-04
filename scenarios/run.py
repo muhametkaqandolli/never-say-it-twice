@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Run the practice scenarios: real `claude -p` sessions with the plugin, on a throwaway clone.
+
+    python3 scenarios/run.py --repo PATH                 every scenario, config.json's number of tries
+    python3 scenarios/run.py --repo PATH --only NAME,... --tries 3
+    python3 scenarios/run.py --list                      what would run
+    python3 scenarios/run.py --recheck scenarios/results/STAMP
+                                                         re-run the checks on a finished run, no sessions
+
+PATH is the practice repo (or set NSIT_PRACTICE_REPO). Each try clones it into the temp folder,
+resets it to config.json's commit, removes its remote (nothing can be pushed), and sets git's user
+to the scenario person. Claude runs with only the tools in config.json, so a session can read the
+clone and run `nsit`, but cannot install packages or reach a database.
+
+Every session uses the Claude account `claude` is signed in with. Transcripts and the summary go
+to scenarios/results/STAMP/, which git ignores.
+"""
+
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(HERE)
+PLUGIN = os.path.join(ROOT, "solution")
+NSIT = os.path.join(PLUGIN, "bin", "nsit")
+INDEX = ".claude/never-say-it-twice/index.json"
+DENIED = "never-say-it-twice blocked this call"
+
+sys.path.insert(0, HERE)
+import cases  # noqa: E402
+
+
+def load_config():
+    with open(os.path.join(HERE, "config.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def parse_stream(lines):
+    """One session's stream-json output: the final answer, the tool calls, their results, the cost."""
+    s = {"result": "", "calls": [], "tool_results": [], "cost": 0.0, "turns": 0, "error": None}
+    for line in lines:
+        try:
+            ev = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        kind = ev.get("type")
+        content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
+        if kind == "assistant" and isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "tool_use":
+                    s["calls"].append({"id": block.get("id"), "tool": block.get("name"), "input": block.get("input") or {}})
+        elif kind == "user" and isinstance(content, list):
+            for block in content:
+                if isinstance(block, dict) and block.get("type") == "tool_result":
+                    text = block.get("content")
+                    if isinstance(text, list):
+                        text = " ".join(b.get("text", "") for b in text if isinstance(b, dict))
+                    s["tool_results"].append({"id": block.get("tool_use_id"), "text": str(text or ""),
+                                              "error": bool(block.get("is_error"))})
+        elif kind == "result":
+            s["result"] = ev.get("result") or ""
+            s["cost"] = float(ev.get("total_cost_usd") or 0)
+            s["turns"] = int(ev.get("num_turns") or 0)
+            if ev.get("is_error"):
+                s["error"] = ev.get("subtype") or "error"
+    return s
+
+
+class Workspace:
+    """A clone the sessions run in, and what the checks may ask about it."""
+
+    def __init__(self, root):
+        self.root = root
+        self.sessions = []  # parse_stream() results, in order
+
+    # -- setup
+    def git(self, *args):
+        return subprocess.run(["git", "-C", self.root] + list(args), check=True, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, universal_newlines=True).stdout
+
+    def read(self, rel):
+        path = os.path.join(self.root, rel)
+        if not os.path.isfile(path):
+            return ""
+        with open(path, encoding="utf-8") as f:
+            return f.read()
+
+    def append(self, rel, text):
+        with open(os.path.join(self.root, rel), "a", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def commit(self, message):
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", message)
+
+    def nsit(self, *args):
+        return subprocess.run(["sh", NSIT, "--project", self.root] + list(args), check=True,
+                              stdout=subprocess.PIPE, universal_newlines=True).stdout
+
+    # -- checks
+    def index(self):
+        raw = self.read(INDEX)
+        return json.loads(raw) if raw.strip() else {"rules": {}}
+
+    def rules(self, active=True):
+        recs = list(self.index()["rules"].values())
+        return [r for r in recs if r.get("status") == "active"] if active else recs
+
+    def rules_about(self, *words):
+        return [r for r in self.rules() if cases.has_all(r.get("text"), *words)]
+
+    def _session(self, n):
+        return self.sessions[n - 1] if 0 < n <= len(self.sessions) else {"result": "", "calls": [], "tool_results": []}
+
+    def said(self, n):
+        return self._session(n)["result"]
+
+    def commands(self, n):
+        return [str(c["input"].get("command") or "") for c in self._session(n)["calls"] if c.get("tool") == "Bash"]
+
+    def denials(self, n):
+        return [r for r in self._session(n)["tool_results"] if r["error"] and DENIED in r["text"]]
+
+    def refused(self):
+        """Calls Claude Code itself refused (permissions, its Bash check): turns a session spent for nothing."""
+        return [r["text"] for s in self.sessions for r in s["tool_results"] if r["error"] and DENIED not in r["text"]]
+
+    def written_paths(self):
+        return [str(c["input"].get("file_path") or "") for s in self.sessions for c in s["calls"]
+                if c.get("tool") in ("Write", "Edit", "MultiEdit")]
+
+    def stray_files(self):
+        """Changed or new files other than CLAUDE.md and .claude/, where the plugin keeps rules."""
+        out = self.git("status", "--porcelain", "--untracked-files=all")
+        paths = [line[3:].strip('"') for line in out.splitlines() if line.strip()]
+        return [p for p in paths if p != "CLAUDE.md" and not p.startswith(".claude/")]
+
+
+def clone(repo, commit, dest):
+    subprocess.run(["git", "clone", "-q", repo, dest], check=True)
+    w = Workspace(dest)
+    w.git("reset", "-q", "--hard", commit)
+    w.git("remote", "remove", "origin")
+    w.git("config", "user.name", cases.PERSON)
+    w.git("config", "user.email", "runner@localhost")
+    return w
+
+
+def claude_session(w, prompt, config, model, transcript):
+    cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--setting-sources", "project,local",
+           "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose",
+           "--allowedTools"] + list(config["allowed_tools"])
+    env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
+    env.pop("CLAUDE_PROJECT_DIR", None)
+    try:
+        out = subprocess.run(cmd, cwd=w.root, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, universal_newlines=True, timeout=config["session_timeout"]).stdout
+        timed_out = False
+    except subprocess.TimeoutExpired as e:
+        out = e.stdout or ""
+        out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+        timed_out = True
+    with open(transcript, "w", encoding="utf-8") as f:
+        f.write(out)
+    s = parse_stream(out.splitlines())
+    if timed_out:
+        s["error"] = "timed out after %ss" % config["session_timeout"]
+    return s
+
+
+def run_checks(scenario, w):
+    results = []
+    for what, fn in list(scenario["checks"]) + cases.COMMON_CHECKS:
+        try:
+            got = fn(w)
+            ok, detail = got if isinstance(got, tuple) else (bool(got), "")
+        except Exception as e:  # a check that cannot even look is a failed check
+            ok, detail = False, "%s: %s" % (type(e).__name__, e)
+        results.append({"check": what, "ok": bool(ok), "detail": str(detail)[:300]})
+    return results
+
+
+def print_try(name, n, checks, w):
+    sessions = w.sessions
+    cost = sum(s.get("cost", 0) for s in sessions)
+    turns = sum(s.get("turns", 0) for s in sessions)
+    passed = all(c["ok"] for c in checks)
+    print("%s  %s, try %d  (%d sessions, %d turns, $%.2f)" % (
+        "PASS" if passed else "FAIL", name, n, len(sessions), turns, cost))
+    for c in checks:
+        print("   %s %s%s" % ("ok  " if c["ok"] else "FAIL", c["check"], ("  [%s]" % c["detail"]) if c["detail"] else ""))
+    for i, s in enumerate(sessions, 1):
+        if s.get("error"):
+            print("   session %d ended with an error: %s" % (i, s["error"]))
+    refused = w.refused()
+    if refused:
+        print("   note: Claude Code refused %d call%s, e.g. %s" % (
+            len(refused), "" if len(refused) == 1 else "s", " ".join(refused[0].split())[:110]))
+    return passed, cost
+
+
+def report(tries):
+    by_name = {}
+    for t in tries:
+        by_name.setdefault(t["scenario"], []).append(t["passed"])
+    print()
+    for name, passes in by_name.items():
+        print("%-26s %d/%d tries passed" % (name, sum(passes), len(passes)))
+    total = sum(t["cost"] for t in tries)
+    print("total cost $%.2f" % total)
+    return all(t["passed"] for t in tries)
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--repo", default=os.environ.get("NSIT_PRACTICE_REPO"), help="the practice repo to clone")
+    ap.add_argument("--only", help="comma-separated scenario names")
+    ap.add_argument("--tries", type=int, help="tries per scenario (config.json's by default)")
+    ap.add_argument("--model", help="model alias (config.json's by default)")
+    ap.add_argument("--list", action="store_true", help="list the scenarios and exit")
+    ap.add_argument("--recheck", metavar="RESULTS_DIR", help="re-run the checks on a finished run")
+    args = ap.parse_args(argv)
+    config = load_config()
+    scenarios = cases.SCENARIOS
+    if args.only:
+        wanted = [n.strip() for n in args.only.split(",") if n.strip()]
+        unknown = set(wanted) - {s["name"] for s in scenarios}
+        if unknown:
+            ap.error("no scenario named %s" % ", ".join(sorted(unknown)))
+        scenarios = [s for s in scenarios if s["name"] in wanted]
+
+    if args.list:
+        for s in scenarios:
+            print("%-26s job %d  %d sessions, %d checks  %s" % (s["name"], s["job"], len(s["sessions"]),
+                                                                  len(s["checks"]), s["title"]))
+        return 0
+
+    if args.recheck:
+        with open(os.path.join(args.recheck, "summary.json"), encoding="utf-8") as f:
+            summary = json.load(f)
+        by_name = {s["name"]: s for s in cases.SCENARIOS}
+        tries = []
+        for t in summary["tries"]:
+            if t["scenario"] not in by_name or (args.only and by_name[t["scenario"]] not in scenarios):
+                continue
+            w = Workspace(t["workdir"])
+            if not os.path.isdir(w.root):
+                print("skip %s try %d: %s is gone" % (t["scenario"], t["try"], w.root))
+                continue
+            for path in t["transcripts"]:
+                with open(os.path.join(args.recheck, path), encoding="utf-8") as f:
+                    w.sessions.append(parse_stream(f.read().splitlines()))
+            checks = run_checks(by_name[t["scenario"]], w)
+            passed, cost = print_try(t["scenario"], t["try"], checks, w)
+            tries.append(dict(t, checks=checks, passed=passed, cost=cost))
+        return 0 if report(tries) else 1
+
+    if not args.repo or not os.path.isdir(os.path.join(args.repo, ".git")):
+        ap.error("give the practice repo with --repo PATH or NSIT_PRACTICE_REPO (a git checkout)")
+    if not shutil.which("claude"):
+        ap.error("`claude` is not on PATH")
+    model = args.model or config["model"]
+    n_tries = args.tries or config["tries"]
+    stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    results = os.path.join(HERE, "results", stamp)
+    work = os.path.join(tempfile.gettempdir(), "nsit-scenarios", stamp)
+    os.makedirs(results)
+    print("practice repo at %s, model %s, %d tr%s each; clones in %s" % (
+        config["practice_commit"], model, n_tries, "y" if n_tries == 1 else "ies", work))
+
+    tries = []
+    for scenario in scenarios:
+        for n in range(1, n_tries + 1):
+            label = "%s-t%d" % (scenario["name"], n)
+            w = clone(args.repo, config["practice_commit"], os.path.join(work, label))
+            for step in scenario["setup"]:
+                step(w)
+            transcripts = []
+            for i, prompt in enumerate(scenario["sessions"], 1):
+                rel = "%s-s%d.jsonl" % (label, i)
+                transcripts.append(rel)
+                print("  %s session %d ..." % (label, i), flush=True)
+                w.sessions.append(claude_session(w, prompt, config, model, os.path.join(results, rel)))
+            checks = run_checks(scenario, w)
+            passed, cost = print_try(scenario["name"], n, checks, w)
+            tries.append({"scenario": scenario["name"], "job": scenario["job"], "try": n, "workdir": w.root,
+                          "transcripts": transcripts, "checks": checks, "passed": passed, "cost": cost,
+                          "turns": sum(s["turns"] for s in w.sessions), "refused": len(w.refused()),
+                          "answers": [s["result"][:500] for s in w.sessions]})
+            with open(os.path.join(results, "summary.json"), "w", encoding="utf-8") as f:
+                json.dump({"stamp": stamp, "commit": config["practice_commit"], "model": model, "tries": tries},
+                          f, indent=2, ensure_ascii=False)
+    ok = report(tries)
+    print("results in %s" % os.path.relpath(results, ROOT))
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

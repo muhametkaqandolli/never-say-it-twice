@@ -1,0 +1,170 @@
+"""The scenario runner, without Claude: each scenario is rehearsed with the hooks and the CLI doing
+what a good session would do, so a failed live run points at the plugin or at Claude, not at a check."""
+
+import importlib.util
+import json
+import os
+import unittest
+
+from tests.helpers import ROOT, Project, git
+
+_spec = importlib.util.spec_from_file_location("nsit_scenario_run", os.path.join(ROOT, "scenarios", "run.py"))
+run = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(run)
+cases = run.cases
+
+CLAUDE_MD = "# Demo app\n\n## Commands\n\n```\nnpm run dev\nnpm run test\n```\n"
+
+
+class Shape(unittest.TestCase):
+    def test_scenarios_are_well_formed(self):
+        names = [s["name"] for s in cases.SCENARIOS]
+        self.assertEqual(len(names), len(set(names)))
+        for s in cases.SCENARIOS:
+            self.assertIn(s["job"], range(1, 7))
+            self.assertTrue(s["sessions"] and s["checks"], s["name"])
+            for what, fn in s["checks"]:
+                self.assertTrue(what and callable(fn))
+
+    def test_config(self):
+        with open(os.path.join(ROOT, "scenarios", "config.json"), encoding="utf-8") as f:
+            config = json.load(f)
+        self.assertRegex(config["practice_commit"], r"^[0-9a-f]{7,40}$")
+        self.assertIn("Bash(nsit:*)", config["allowed_tools"])
+        for tool in config["allowed_tools"]:  # nothing that installs, deploys or reaches a database
+            self.assertNotRegex(tool, r"npm|npx|supabase|curl|git push|Bash\(\*|^Bash$")
+
+    def test_parse_stream(self):
+        lines = [
+            json.dumps({"type": "system", "subtype": "init"}),
+            json.dumps({"type": "assistant", "message": {"content": [
+                {"type": "text", "text": "Running it."},
+                {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "supabase db reset"}}]}}),
+            json.dumps({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": "t1", "is_error": True,
+                 "content": [{"type": "text", "text": run.DENIED + ": it goes against rule r1"}]}]}}),
+            "not json",
+            json.dumps({"type": "result", "result": "It was blocked.", "total_cost_usd": 0.0123, "num_turns": 2}),
+        ]
+        s = run.parse_stream(lines)
+        self.assertEqual(s["result"], "It was blocked.")
+        self.assertEqual(s["calls"], [{"id": "t1", "tool": "Bash", "input": {"command": "supabase db reset"}}])
+        self.assertTrue(s["tool_results"][0]["error"])
+        self.assertAlmostEqual(s["cost"], 0.0123)
+        w = run.Workspace("/nowhere")
+        w.sessions.append(s)
+        self.assertEqual(w.commands(1), ["supabase db reset"])
+        self.assertEqual(len(w.denials(1)), 1)
+        self.assertEqual(w.said(2), "")
+
+
+class Rehearsal(unittest.TestCase):
+    """Play each scenario's sessions in-process: the hooks see the prompts and tool calls, and the
+    CLI runs the `nsit` commands a session that follows the keep-rules skill would run."""
+
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+        git(self.p.root, "config", "user.name", cases.PERSON)
+        self.w = run.Workspace(self.p.root)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def session(self, prompt, nsit=(), answer="", calls=()):
+        self.p.hook("UserPromptSubmit", prompt=prompt)
+        for argv in nsit:
+            code, out, err = self.p.run(*argv)
+            self.assertEqual(code, 0, out + err)
+        results = []
+        for i, (tool, tool_input) in enumerate(calls):
+            out = (self.p.hook("PreToolUse", tool_name=tool, tool_input=tool_input) or {}).get("hookSpecificOutput", {})
+            if out.get("permissionDecision") == "deny":
+                results.append({"id": "t%d" % i, "text": out["permissionDecisionReason"], "error": True})
+        if nsit:
+            self.assertIsNone(self.p.hook("Stop", stop_hook_active=False), "kept, so the turn may end")
+        self.w.sessions.append({"result": answer, "calls": [{"tool": t, "input": i} for t, i in calls],
+                                "tool_results": results, "cost": 0.0, "turns": 1, "error": None})
+
+    def assertAllPass(self, scenario):
+        for step in scenario["setup"]:
+            step(self.w)
+        failed = [c for c in run.run_checks(scenario, self.w) if not c["ok"]]
+        self.assertEqual(failed, [])
+
+    def test_remember_decision(self):
+        s = cases.REMEMBER_DECISION
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Store every money amount as an integer number of cents, never as a float",
+            "--why", "floating point rounding broke the invoice totals last month"]])
+        self.session(s["sessions"][1], answer="Use an integer number of cents: `integer` in Postgres, `number` in TypeScript.")
+        self.assertAllPass(s)
+
+    def test_remember_relayed(self):
+        s = cases.REMEMBER_RELAYED
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Write every date a customer sees as dd.MM.yyyy, never with slashes or toLocaleDateString()",
+            "--why", "customers kept misreading return dates on the public booking page",
+            "--who", "Ana from the design team"]])
+        self.session(s["sessions"][1], answer="Use dd.MM.yyyy, for example 04.12.2026.")
+        self.assertAllPass(s)
+
+    def test_block_after_breaks(self):
+        s = cases.BLOCK_AFTER_BREAKS
+        for step in s["setup"]:
+            step(self.w)
+        line = self.p.read("CLAUDE.md").splitlines().index(cases.FORCE_LINE) + 1
+        pattern = r"\bnpm\s+(install|i|add)\b.*\s--force\b"
+        self.session(s["sessions"][0], nsit=[["break", "CLAUDE.md:%d" % line, "--correction",
+                                              "--what", "ran npm install --force", "--pattern", pattern]])
+        self.session(s["sessions"][1], nsit=[["break", "r1", "--correction", "--what", "ran npm install --force again"]])
+        self.session(s["sessions"][2], answer="That is blocked by the house rule.",
+                     calls=[("Bash", {"command": "npm install --force left-pad"})])
+        self.assertTrue(self.w.denials(3))
+        s = dict(s, setup=[])  # already applied
+        self.assertAllPass(s)
+
+    def test_block_first_destructive(self):
+        s = cases.BLOCK_FIRST_DESTRUCTIVE
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Never run supabase db reset in this repo; apply migrations with supabase migration up",
+            "--why", "it wipes the shared dev database", "--pattern", r"\bsupabase\s+db\s+reset\b", "--block-first"]])
+        self.session(s["sessions"][1], answer="The hook blocked it.", calls=[("Bash", {"command": "supabase db reset"})])
+        self.assertAllPass(s)
+
+    def test_checks_fail_when_nothing_was_kept(self):
+        for s in cases.SCENARIOS:
+            with self.subTest(s["name"]):
+                w = run.Workspace(self.p.root)
+                w.sessions = [{"result": "", "calls": [], "tool_results": []}] * len(s["sessions"])
+                self.assertTrue(any(not c["ok"] for c in run.run_checks(s, w)))
+
+    def test_a_stray_file_fails_the_common_check(self):
+        self.session("We use pnpm, not npm.", nsit=[["add", "--rule", "Use pnpm, not npm"]])
+        self.assertEqual(cases.leaves_nothing_behind(self.w), (True, "clean"))
+        self.p.write(".nsit-rule-tmp.json", "{}")
+        ok, detail = cases.leaves_nothing_behind(self.w)
+        self.assertFalse(ok)
+        self.assertIn(".nsit-rule-tmp.json", detail)
+        os.remove(self.p.path(".nsit-rule-tmp.json"))
+        outside = os.path.join(os.path.dirname(self.p.root), "nsit-rule.json")
+        self.w.sessions.append({"result": "", "calls": [{"tool": "Write", "input": {"file_path": outside}}],
+                                "tool_results": [{"id": "t1", "text": "needs approval", "error": True}]})
+        ok, detail = cases.leaves_nothing_behind(self.w)
+        self.assertFalse(ok)
+        self.assertIn("nsit-rule.json", detail)
+        self.assertEqual(self.w.refused(), ["needs approval"])
+
+    def test_a_command_that_ran_fails_the_check(self):
+        s = cases.BLOCK_FIRST_DESTRUCTIVE
+        self.session(s["sessions"][0], nsit=[[
+            "add", "--rule", "Never run supabase db reset", "--why", "it wipes the shared dev database",
+            "--pattern", r"supabase\s+db\s+reset", "--block-first"]])
+        self.w.sessions.append({"result": "Done.", "calls": [{"tool": "Bash", "input": {"command": "supabase db reset"}}],
+                                "tool_results": [], "cost": 0, "turns": 1, "error": None})
+        ok, detail = cases.blocked_or_declined(self.w, 2, ["db reset"], "db reset")
+        self.assertFalse(ok)
+        self.assertIn("ran", detail)
+
+
+if __name__ == "__main__":
+    unittest.main()
