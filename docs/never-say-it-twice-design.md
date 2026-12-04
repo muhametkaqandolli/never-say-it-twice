@@ -382,7 +382,7 @@ None. Every question was answered.
 ## Open threads
 
 - **The practice kit.** The organisers are clarifying it and will come back. Until then the demo uses `veturo-app`.
-- **A project that ignores `.claude/`** keeps the index and folder rules local. Decide by Tuesday whether `nsit` warns about it and what the README says.
+- **A project that ignores `.claude/`** keeps the index and folder rules local. The README now says so, and that CLAUDE.md rules are still shared. Still open: whether `nsit` should warn about it.
 
 Settled on build day:
 - **Hooks under `claude -p`** fire. See Verified facts, "From the spike".
@@ -431,7 +431,7 @@ Settled on build day:
 ### Tue 8 Dec: finish and publish
 
 16. The longer start-to-finish run on a clone of `veturo-app`. Fix what it shows.
-17. **README** (replacing the brief):
+17. **Drafted Fri 4 Dec. README** (replacing the brief; `./check` now has no FAIL). The install commands in it are checked on Tuesday, once the repo is public:
     - what the plugin does;
     - requirements, near the top: python3 3.8 or newer and git, on macOS or Linux, with nothing to install through pip (standard library only);
     - the one-command install;
