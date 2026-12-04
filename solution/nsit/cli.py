@@ -8,6 +8,7 @@
   enforce   give a rule a pattern the hooks can check, so breaking it is caught
   adopt     give a line a person wrote an id and bookkeeping
   list      list rules; show prints one rule in full
+  failures  list failed commands the hooks saved, to keep a lesson from one with add --failure fN
 
 Text can come as flags or as JSON on stdin (--json -), which avoids shell quoting.
 Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 similar rules found, 4 not found.
@@ -18,6 +19,7 @@ import json
 import re
 import sys
 
+from . import failures as F
 from . import places as P
 from . import rules as R
 from . import similar as S
@@ -52,7 +54,7 @@ def _merge_json(args):
                "source_kind": "source_kind", "paths": "paths", "words": "words", "on": "on",
                "until": "until", "until_text": "until_text", "anchors": "anchors", "anchor": "anchors",
                "reason": "reason", "what": "what", "tool": "tool", "pattern": "pattern",
-               "block_first": "block_first", "force": "force", "correction": "correction"}
+               "block_first": "block_first", "force": "force", "correction": "correction", "failure": "failure"}
     for key, value in data.items():
         dest = aliases.get(key)
         if not dest or not hasattr(args, dest):
@@ -95,9 +97,15 @@ def _check_regex(pattern, flag):
         raise Fail("%s: %r is not a valid regular expression (%s)" % (flag, pattern, e))
 
 
+def _from_failure(args):
+    return bool(getattr(args, "failure", None)) or (getattr(args, "source_kind", None) or "").strip().lower() == "failure"
+
+
 def _who(args, root):
     me = person(root)
     given = clean_text(getattr(args, "who", None))
+    if not given and _from_failure(args):
+        return "learned from a failed command" + ("" if me == "the user" else " in %s's session" % me)
     if not given or given == me:
         return me
     if me == "the user":
@@ -112,6 +120,12 @@ def _source(args, root):
         raise Fail("--source-kind is one of %s" % ", ".join(R.SOURCE_KINDS))
     if getattr(args, "correction", False):
         kind = "correction"
+    fid = clean_text(getattr(args, "failure", None))
+    if fid or (kind == "failure" and not text):
+        item = F.get(root, fid) if fid else F.latest(root)
+        if item is None:
+            raise Fail("no saved failure %s; `nsit failures` lists them" % (fid or "yet"), EXIT_NOT_FOUND)
+        return F.source_of(item)
     if not text:
         last = R.load_last_prompt(root)
         if last:
@@ -456,6 +470,17 @@ def cmd_list(ctx, args):
     return EXIT_OK
 
 
+def cmd_failures(ctx, args):
+    items = [f for f in F.all_failures(ctx.root) if args.all or not f.get("code")][-args.last:]
+    if not items:
+        print("No failed commands saved.")
+        return EXIT_OK
+    for f in items:
+        print("%s  %s  `%s`%s" % (f["id"], f["when"], f["command"][:120], "  (code failure)" if f.get("code") else ""))
+        print("      %s" % (f.get("error") or "no error text")[:200])
+    return EXIT_OK
+
+
 def cmd_show(ctx, args):
     rec, _ = ctx.resolve(args.ref, allow_line=False)
     print(json.dumps(rec, indent=2, ensure_ascii=False))
@@ -470,6 +495,7 @@ def _rule_flags(p, replace=False):
     p.add_argument("--who", help="who said it, when it was not the person typing")
     p.add_argument("--source", help="where it came from: the person's words, a failed command, a commit")
     p.add_argument("--source-kind", dest="source_kind", help="prompt | correction | failure | commit | file | conversation")
+    p.add_argument("--failure", help="a saved failure (fN, from `nsit failures`) the rule was learned from: it becomes the source")
     p.add_argument("--correction", action="store_true", help="the source is the person correcting Claude")
     p.add_argument("--paths", action="append", help="file globs the rule applies to (repeat or comma-separate)")
     p.add_argument("--words", action="append", help="prompt words that bring the rule up (a task rule)")
@@ -542,6 +568,11 @@ def build_parser():
     p = sub.add_parser("show", help="print one rule in full")
     p.add_argument("ref")
     p.set_defaults(func=cmd_show)
+
+    p = sub.add_parser("failures", help="list failed commands the hooks saved")
+    p.add_argument("--last", type=int, default=10, help="how many, newest last (default 10)")
+    p.add_argument("--all", action="store_true", help="include failing tests and type or lint errors")
+    p.set_defaults(func=cmd_failures)
     return ap
 
 
@@ -553,7 +584,7 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
-        readonly = args.func in (cmd_list, cmd_show, cmd_similar)
+        readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures)
         if readonly or args.dry_run:
             return args.func(Ctx(args), args)
         root = project_root(getattr(args, "project", None))

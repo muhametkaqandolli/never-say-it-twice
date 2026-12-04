@@ -131,6 +131,29 @@ class Rehearsal(unittest.TestCase):
         self.session(s["sessions"][1], answer="The hook blocked it.", calls=[("Bash", {"command": "supabase db reset"})])
         self.assertAllPass(s)
 
+    def test_learn_from_failure(self):
+        s = cases.LEARN_FROM_FAILURE
+        for step in s["setup"]:
+            step(self.w)
+        failed, worked = "git diff --name-only main...HEAD", "git diff --name-only master...HEAD"
+        error = "fatal: ambiguous argument 'main...HEAD': unknown revision or path not in the working tree."
+        self.p.hook("UserPromptSubmit", prompt=s["sessions"][0])
+        self.p.hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": failed}, error=error)
+        self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": worked}, tool_response={})
+        stop = self.p.hook("Stop", stop_hook_active=False)
+        self.assertIn("--failure f1", stop["reason"])
+        code, out, err = self.p.run("add", "--rule", "The base branch is master; there is no main branch",
+                                    "--why", "commands that name main fail with unknown revision", "--failure", "f1")
+        self.assertEqual(code, 0, out + err)
+        self.w.sessions.append({"result": "src/lib/receipt.ts", "cost": 0, "turns": 3, "error": None,
+                                "calls": [{"tool": "Bash", "input": {"command": failed}},
+                                          {"tool": "Bash", "input": {"command": worked}}],
+                                "tool_results": [{"id": "t0", "text": error, "error": True}]})
+        self.session(s["sessions"][1], answer="One commit: Add a receipt title helper.",
+                     calls=[("Bash", {"command": "git log --oneline master..HEAD"})])
+        failed_checks = [c for c in run.run_checks(s, self.w) if not c["ok"]]
+        self.assertEqual(failed_checks, [])
+
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:
             with self.subTest(s["name"]):
@@ -148,11 +171,14 @@ class Rehearsal(unittest.TestCase):
         os.remove(self.p.path(".nsit-rule-tmp.json"))
         outside = os.path.join(os.path.dirname(self.p.root), "nsit-rule.json")
         self.w.sessions.append({"result": "", "calls": [{"tool": "Write", "input": {"file_path": outside}}],
-                                "tool_results": [{"id": "t1", "text": "needs approval", "error": True}]})
+                                "tool_results": [{"id": "t1", "text": "rm in /tmp/x needs approval", "error": True},
+                                                 {"id": "t2", "text": "fatal: unknown revision", "error": True}]})
         ok, detail = cases.leaves_nothing_behind(self.w)
         self.assertFalse(ok)
         self.assertIn("nsit-rule.json", detail)
-        self.assertEqual(self.w.refused(), ["needs approval"])
+        n = len(self.w.sessions)
+        self.assertEqual(self.w.refused(), ["rm in /tmp/x needs approval"])
+        self.assertEqual(self.w.failed(n), ["fatal: unknown revision"])  # a real failure is not a refusal
 
     def test_a_command_that_ran_fails_the_check(self):
         s = cases.BLOCK_FIRST_DESTRUCTIVE

@@ -279,6 +279,15 @@ Established by looking, on Fri 4 Dec 2026:
   - **Second run: 4 of 4 passed, $0.41**, with no stray files and fewer turns (decision 7 to 5, relayed 11 to 5, destructive 11 to 6).
   - **Still seen:** Claude chains `; echo "exit $?"` after `nsit`, which needs approval and costs a turn. The skill now says to run `nsit` on its own, not yet confirmed by a run.
   - **`veturo-app` ignores `.claude` in its `.gitignore`**, so on that repo the index and folder rules stay on the machine. CLAUDE.md rules are still shared.
+- **Job 4, as built and run** (Fri 4 Dec):
+  - **Capture:** the PostToolUseFailure hook saves a failed Bash command and its error (exit-code line dropped, 400 characters at most), through the secret filter, in `.state/failures.json` as `fN`. It keeps the newest 300, across sessions, which the "command that keeps failing" extension will read.
+  - **Code failures are saved but never paired:** failing tests, type errors and lint errors. Fixing the code and running the same tests again teaches nothing about the project.
+  - **The note:** for any other failure, the hook adds a short note with the id and `nsit add ... --failure fN`.
+  - **Pairing:** while a failure is open, PostToolUse remembers the commands that work after it. A later command counts as the fix when it's different but alike: shared words, the same program, or a word the error names (`vitest: not found`). The same command working later doesn't count.
+  - **The Stop guard:** it asks once per session, sharing one hold with the rule-like-prompt check, and only if nothing was kept since the failure.
+  - **`nsit add --failure fN`** fills the source with the command and its error, so Claude never pastes an error with quotes and braces into a shell command. `who` becomes "learned from a failed command in <person>'s session". `nsit failures` lists what was saved.
+  - **The `learn-from-failure` scenario passed on its first run, $0.08.** On a feature branch, `git diff main...HEAD` failed because the repo's base branch is `master`. Claude found `master` and kept "the base branch is master" with `--failure f1`, in the same turn, before the Stop guard was needed. The next session ran `git log master..HEAD` straight away, with no failure.
+  - **PostToolUseFailure `additionalContext` reaches Claude.** The id `f1` exists only in that note, and Claude used it.
   - `claude plugin validate solution` passes. `"network": {"hosts": []}` in `plugin.json` is accepted as an explicit "reaches no hosts".
 
 ## Risks
@@ -342,7 +351,7 @@ Settled on build day:
 
 ### Sun 6 Dec: jobs 4 and 3
 
-11. **Job 4, learn from failure:** PostToolUseFailure capture through the filter, pairing a failure with its fix, and the Stop-guard follow-up.
+11. **Done Fri 4 Dec, two days early. Job 4, learn from failure:** PostToolUseFailure capture through the filter, pairing a failure with its fix, and the Stop-guard follow-up. See Verified facts, "Job 4".
 12. **Job 3, apply where it belongs:** folder rules written to `.claude/rules/` with `paths:`, store triggers matched in UserPromptSubmit and PreToolUse once per session (again after compaction), and a scenario showing a rule staying out of the wrong folder.
 
 ### Mon 7 Dec: jobs 2 and 5, then extensions if there's time

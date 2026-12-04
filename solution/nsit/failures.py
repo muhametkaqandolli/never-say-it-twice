@@ -1,0 +1,206 @@
+"""Job 4: learn from what went wrong.
+
+A failed Bash command is saved with its error, through the secret filter, in the plugin's local
+state. When a different but similar command works later in the same session, the pair is the
+lesson: "use X, not Y: Y fails because <error>". The Stop guard then asks Claude, once, to keep
+it as a rule with the failure as its source, or to say the two calls were different tasks.
+
+A failure that looks like the code being wrong (failing tests, type or lint errors) is still saved,
+but never paired: fixing the code and running the same tests again is not a fact about the project.
+"""
+
+import os
+import re
+
+from .state import STATE, read_json, write_json
+from .util import locked, now_iso, one_line
+
+FAILURES = STATE + "/failures.json"
+MAX_SAVED = 300          # across sessions, newest kept
+MAX_SESSION = 10         # open failures per session
+MAX_LATER = 30           # successful commands remembered after a failure, per session
+RELATED = 0.5            # how alike a later success must be to count as the fix
+
+NSIT_CALL = re.compile(r"^\s*(?:\S*/)?nsit\b")
+CODE_FAILURE = re.compile("|".join([
+    r"\b\d+ (?:failed|failing)\b", r"^\s*FAIL\b", r"\bTests?:\s.*\bfailed\b", r"AssertionError", r"\bassert(?:ion)?\b.*\bfailed\b",
+    r"\berror TS\d{4}\b", r"\b\d+ problems? \(\d+ errors?", r"\bSyntaxError\b", r"\bTypeError\b", r"\bReferenceError\b",
+    r"\bexpected\b.+\b(?:to (?:be|equal|have|contain)|but (?:got|received))\b",
+]), re.I | re.M)
+COMMON = {"the", "and", "for", "with", "from", "run", "exec", "sudo", "true", "false", "null", "head", "echo"}
+
+
+def words(command):
+    return [w for w in re.split(r"[^a-z0-9_]+", (command or "").lower()) if len(w) > 1]
+
+
+def program(command):
+    """The command's first word, past `cd dir &&`, env assignments and sudo."""
+    for part in re.split(r"&&|\|\||;", command or ""):
+        tokens = [t for t in part.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) and t != "sudo"]
+        if tokens and tokens[0] != "cd":
+            return os.path.basename(tokens[0]).lower()
+    return ""
+
+
+def key(command):
+    """A short signature, so the same command failing in two sessions can be told apart from a new one."""
+    for part in re.split(r"&&|\|\||;|\|", command or ""):
+        tokens = [t for t in part.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) and t != "sudo"]
+        if tokens and tokens[0] != "cd":
+            plain = [os.path.basename(tokens[0])] + [t for t in tokens[1:] if not t.startswith("-")]
+            return " ".join(plain[:3]).lower()
+    return ""
+
+
+def error_text(error):
+    """The part of an error worth keeping: no exit-code line, one line, at most 400 characters."""
+    lines = [l.strip() for l in str(error or "").splitlines()]
+    lines = [l for l in lines if l and not re.match(r"^(?:Exit code|exit status) -?\d+$", l, re.I)]
+    return one_line(" ".join(lines))[:400]
+
+
+def looks_like_code(error):
+    return bool(CODE_FAILURE.search(str(error or "")))
+
+
+def alike(failed, worked, error=""):
+    """How much a later successful command looks like the fix for a failed one, 0 to about 1.5."""
+    if not failed or not worked or failed.strip() == worked.strip():
+        return 0.0  # the same command working later means the code was fixed, not that the project works differently
+    a, b = set(words(failed)) - COMMON, set(words(worked)) - COMMON
+    if not a or not b:
+        return 0.0
+    score = len(a & b) / len(a | b)
+    if program(failed) and program(failed) == program(worked):
+        score += 0.3
+    err = set(words(error))
+    if any(len(w) >= 4 and w in err and w not in a for w in b):
+        score += 0.3  # the error names what worked ("use pnpm", "vitest: not found")
+    if any(len(x) >= 4 and len(y) >= 4 and x != y and (x in y or y in x) for x in a - b for y in b - a):
+        score += 0.2  # python / python3, test / vitest
+    return round(score, 2)
+
+
+def _session_path(root, sid):
+    from .state import _path, _safe
+    return _path(root, "sessions", _safe(sid) + ".json")
+
+
+def _load(root):
+    data = read_json(os.path.join(root, *FAILURES.split("/")))
+    data.setdefault("next_id", 1)
+    data.setdefault("items", [])
+    return data
+
+
+def all_failures(root):
+    return _load(root)["items"]
+
+
+def get(root, fid):
+    for item in all_failures(root):
+        if item.get("id") == fid:
+            return item
+    return None
+
+
+def latest(root):
+    items = all_failures(root)
+    return items[-1] if items else None
+
+
+def record_failure(root, sid, tool, tool_input, error, revision, redactor):
+    """Save a failed Bash command. Returns the saved item, or None when it is not worth keeping."""
+    command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
+    if tool != "Bash" or not command.strip() or NSIT_CALL.match(command):
+        return None
+    with locked(root):
+        data = _load(root)
+        fid = "f%d" % data["next_id"]
+        data["next_id"] += 1
+        item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
+                "command": redactor.text(one_line(command)[:300]), "key": key(command),
+                "error": redactor.text(error_text(error)), "code": looks_like_code(error)}
+        data["items"] = (data["items"] + [item])[-MAX_SAVED:]
+        write_json(root, os.path.join(root, *FAILURES.split("/")), data, redactor)
+        if not item["code"]:
+            sess = read_json(_session_path(root, sid))
+            sess["seq"] = int(sess.get("seq") or 0) + 1  # orders failures and successes within the session
+            open_ = [f for f in sess.get("failures", []) if f.get("id") != fid]
+            open_.append(dict(item, revision=revision, asked=False, seq=sess["seq"]))
+            sess["failures"] = open_[-MAX_SESSION:]
+            write_json(root, _session_path(root, sid), sess, redactor)
+    return item
+
+
+def record_success(root, sid, tool, tool_input):
+    """Remember a command that worked, but only while this session has an open failure it might fix.
+
+    This runs after every tool call, so it returns before doing any work when there is nothing open.
+    """
+    command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
+    if tool != "Bash" or not command.strip() or NSIT_CALL.match(command):
+        return
+    sess = read_json(_session_path(root, sid))
+    if not any(not f.get("asked") for f in sess.get("failures", [])):
+        return
+    from .redact import Redactor
+    redactor = Redactor(root)
+    with locked(root):
+        sess = read_json(_session_path(root, sid))
+        sess["seq"] = int(sess.get("seq") or 0) + 1
+        later = sess.get("later", [])
+        later.append({"seq": sess["seq"], "command": redactor.text(one_line(command)[:300])})
+        sess["later"] = later[-MAX_LATER:]
+        write_json(root, _session_path(root, sid), sess, redactor)
+
+
+def pairs(sess, revision):
+    """Open failures of this session with the later commands that look like their fix.
+
+    A failure counts only if nothing was kept since it (the index revision is unchanged), so a session
+    that already kept the lesson is never asked again.
+    """
+    found = []
+    later = sess.get("later", [])
+    for f in sess.get("failures", []):
+        if f.get("asked") or f.get("revision") != revision:
+            continue
+        fixes = sorted(((alike(f["command"], l["command"], f.get("error")), l["command"]) for l in later
+                        if int(l.get("seq") or 0) > int(f.get("seq") or 0)), reverse=True)
+        fixes = [cmd for score, cmd in fixes if score >= RELATED]
+        if fixes:
+            found.append((f, fixes[:2]))
+    return found
+
+
+def mark_asked(sess):
+    for f in sess.get("failures", []):
+        f["asked"] = True
+    sess.pop("later", None)
+
+
+def failure_note(item):
+    """Added to Claude's context right after a failure that may teach something about the project."""
+    return ("never-say-it-twice saved this failed command as %s. If a different command or way turns out to "
+            "work, that is a fact about this project worth keeping: `nsit add --rule '...' --why '...' --failure %s` "
+            "records it with this failure as its source." % (item["id"], item["id"]))
+
+
+def stop_reason(found):
+    lines = []
+    for f, fixes in found:
+        lines.append("`%s` failed earlier in this session (%s: %s), and later `%s` worked."
+                     % (f["command"][:160], f["id"], f["error"][:200] or "no error text", fixes[0][:160]))
+    return ("never-say-it-twice: %s If that shows how this project really works, keep it so the next session does "
+            "not fail the same way: `nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s` "
+            "(or `nsit replace` if a kept rule says otherwise). If they were different tasks or a one-off, end the "
+            "turn with a one-line note saying so." % (" ".join(lines), found[0][0]["id"]))
+
+
+def source_of(item):
+    """A rule's source for a failure: the command and its error, as the CLI writes it."""
+    return {"kind": "failure", "text": "`%s` failed: %s" % (item["command"], item["error"] or "no error text"),
+            "failure": item["id"]}
+

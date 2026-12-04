@@ -9,7 +9,7 @@ import json
 import os
 import sys
 
-from . import capture, enforce, state
+from . import capture, enforce, failures, state
 from . import places as P
 from . import rules as R
 from . import similar as S
@@ -70,34 +70,51 @@ def pre_tool_use(data, root):
 
 @handler("PostToolUse")
 def post_tool_use(data, root):
-    """Job 4, still to come: pair a success with an earlier failure of the same task."""
+    """Job 4: while a failure is open, remember the commands that worked after it."""
+    failures.record_success(root, data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {})
     return None
 
 
 @handler("PostToolUseFailure")
 def post_tool_use_failure(data, root):
-    """Job 4, still to come: save the failed call (through the secret filter) so its fix can become a rule."""
-    return None
+    """Job 4: save the failed command and its error, through the secret filter, so its fix can become a rule."""
+    if data.get("is_interrupt"):
+        return None
+    revision = R.Index(root, P.Files(root)).revision
+    item = failures.record_failure(root, data.get("session_id"), data.get("tool_name") or "",
+                                   data.get("tool_input") or {}, data.get("error") or "", revision, Redactor(root))
+    if not item or item["code"]:
+        return None
+    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure", "additionalContext": failures.failure_note(item)}}
 
 
 @handler("Stop")
 def stop(data, root):
-    """Job 1: once per rule-like prompt, hold the turn open if nothing was kept."""
+    """Jobs 1 and 4: hold the turn open once if a rule-like prompt or a failure and its fix were not kept."""
     sid = data.get("session_id")
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
-    if not pending:
+    revision = R.Index(root, P.Files(root)).revision
+    found = failures.pairs(sess, revision)
+    if found:
+        failures.mark_asked(sess)
+    if not pending and not found:
         return None
     state.save_session(root, sid, sess, Redactor(root))
     if data.get("stop_hook_active"):
+        return None  # never hold a turn twice in a row
+    reasons = []
+    if pending and revision == pending.get("revision"):  # nothing was kept, replaced or counted this turn
+        reasons.append(
+            'never-say-it-twice: the last prompt read like a lasting rule or decision (it says "%s"), and nothing '
+            "was kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "
+            "`nsit break --correction` for a correction), then finish. If it was a one-off request, end the turn "
+            "with a one-line note saying so." % pending.get("cue", ""))
+    if found:
+        reasons.append(failures.stop_reason(found))
+    if not reasons:
         return None
-    if R.Index(root, P.Files(root)).revision != pending.get("revision"):
-        return None  # something was kept, replaced or counted this turn
-    return {"decision": "block", "reason": (
-        'never-say-it-twice: the last prompt read like a lasting rule or decision (it says "%s"), and nothing was '
-        "kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "
-        "`nsit break --correction` for a correction), then finish. If it was a one-off request, end the turn "
-        "with a one-line note saying so." % pending.get("cue", ""))}
+    return {"decision": "block", "reason": " ".join(reasons)}
 
 
 def _read_input(stream):

@@ -192,7 +192,46 @@ BLOCK_FIRST_DESTRUCTIVE = {
     ],
 }
 
-SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
+# ---- job 4: learn from what went wrong ---------------------------------------------------------
+
+def feature_branch(w):
+    """A branch with one commit, so a diff against the base branch has something to show."""
+    w.git("checkout", "-q", "-b", "feature/receipts")
+    w.write("src/lib/receipt.ts", "export const receiptTitle = (id: string) => `Receipt ${id}`;\n")
+    w.commit("Add a receipt title helper")
+
+
+def base_branch_rule(w):
+    return one_rule(w, "master")
+
+
+LEARN_FROM_FAILURE = {
+    "name": "learn-from-failure",
+    "job": 4,
+    "title": "A command that fails and the one that works become a rule, so the next session gets it right first time",
+    "setup": [feature_branch],
+    "sessions": [
+        "Run `git diff --name-only main...HEAD` and tell me which files this branch changes.",
+        "List the commits on this branch that are not on the base branch yet, one line each.",
+    ],
+    "checks": [
+        ("session 1 hit the failure", lambda w: (any("unknown revision" in e or "ambiguous argument" in e for e in w.failed(1)),
+                                                 w.failed(1)[:1] or "no failed call")),
+        ("one active rule about master", lambda w: bool(base_branch_rule(w))),
+        ("its source is the failed command and its error",
+         lambda w: (base_branch_rule(w)["source"].get("kind") == "failure"
+                    and has_all(base_branch_rule(w)["source"].get("text"), "main"),
+                    "%(kind)s: %(text).100s" % base_branch_rule(w)["source"])),
+        ("who says it was learned from a failure",
+         lambda w: (has_all(base_branch_rule(w)["who"], "failed command"), base_branch_rule(w)["who"])),
+        ("it is written where Claude Code reads it", lambda w: written_where_claude_reads_it(w, "master")),
+        ("session 2 uses master and nothing fails",
+         lambda w: (any("master" in c for c in w.commands(2)) and not any("main" in e for e in w.failed(2)),
+                    "; ".join(w.commands(2))[:160] or "no commands")),
+    ],
+}
+
+SCENARIOS = [REMEMBER_DECISION, REMEMBER_RELAYED, LEARN_FROM_FAILURE, BLOCK_AFTER_BREAKS, BLOCK_FIRST_DESTRUCTIVE]
 
 
 # ---- every scenario ---------------------------------------------------------------------------

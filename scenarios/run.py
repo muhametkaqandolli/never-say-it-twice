@@ -32,6 +32,9 @@ PLUGIN = os.path.join(ROOT, "solution")
 NSIT = os.path.join(PLUGIN, "bin", "nsit")
 INDEX = ".claude/never-say-it-twice/index.json"
 DENIED = "never-say-it-twice blocked this call"
+# How Claude Code words a call it would not run, as seen in the transcripts.
+REFUSED = re.compile(r"requires? approval|needs approval|was blocked|permission|expansion obfuscation|"
+                     r"not allowed|haven't granted", re.I)
 
 sys.path.insert(0, HERE)
 import cases  # noqa: E402
@@ -94,6 +97,12 @@ class Workspace:
         with open(path, encoding="utf-8") as f:
             return f.read()
 
+    def write(self, rel, text):
+        path = os.path.join(self.root, *rel.split("/"))
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
     def append(self, rel, text):
         with open(os.path.join(self.root, rel), "a", encoding="utf-8", newline="\n") as f:
             f.write(text)
@@ -130,9 +139,15 @@ class Workspace:
     def denials(self, n):
         return [r for r in self._session(n)["tool_results"] if r["error"] and DENIED in r["text"]]
 
+    def failed(self, n):
+        """Error texts of the calls that ran and failed in session n: not denied by the plugin, not refused."""
+        return [r["text"] for r in self._session(n)["tool_results"]
+                if r["error"] and DENIED not in r["text"] and not REFUSED.search(r["text"])]
+
     def refused(self):
         """Calls Claude Code itself refused (permissions, its Bash check): turns a session spent for nothing."""
-        return [r["text"] for s in self.sessions for r in s["tool_results"] if r["error"] and DENIED not in r["text"]]
+        return [r["text"] for s in self.sessions for r in s["tool_results"]
+                if r["error"] and DENIED not in r["text"] and REFUSED.search(r["text"])]
 
     def written_paths(self):
         return [str(c["input"].get("file_path") or "") for s in self.sessions for c in s["calls"]

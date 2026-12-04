@@ -12,12 +12,14 @@ It writes the rule where Claude Code loads it, adds who, when and the source, ke
 
 A rule changes how future work is done here ("we use pnpm", "never edit generated files", "freeze the API until v2 ships"). A one-off request ("don't change this test in this PR") needs nothing kept.
 
+A failed command teaches one too, when a different way works and would work next time: the base branch is `master`, not `main`; the tests run with `npx vitest run`, not `npm test`. Keep it as "Use X, not Y" with what fails as the why. A failing test fixed by changing the code is not one.
+
 ## 2. Write it
 
 - **rule** (`--rule`): one plain sentence in the project's words. Say what to do; add what not to do when that is the point ("Use pnpm, not npm").
 - **why** (`--why`): the reason as the person gave it. Never invent one. If they gave none and the context doesn't show it, leave it out.
 - **who** (`--who`): leave it out when the person typing said it. If they relay someone else ("Ana says..."), pass `--who 'Ana'`.
-- **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failure add `--source-kind failure --source '<the error>'`.
+- **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failed command add `--failure fN`, the id the hook gave when it failed (`nsit failures` lists them): the command and its error become the source.
 - **where it applies**, one of:
   - project-wide: give no scope; the rule goes into CLAUDE.md;
   - files or folders: `--paths 'supabase/migrations/**'` (a `.claude/rules/` file Claude Code loads only for matching files);
