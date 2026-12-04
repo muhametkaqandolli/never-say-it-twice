@@ -2,7 +2,7 @@
 """Run the practice scenarios: real `claude -p` sessions with the plugin, on a throwaway clone.
 
     python3 scenarios/run.py --repo PATH                 every scenario, config.json's number of tries
-    python3 scenarios/run.py --repo PATH --only NAME,... --tries 3
+    python3 scenarios/run.py --repo PATH --only NAME,... --tries 3 --parallel 3
     python3 scenarios/run.py --list                      what would run
     python3 scenarios/run.py --recheck scenarios/results/STAMP
                                                          re-run the checks on a finished run, no sessions
@@ -17,6 +17,7 @@ to scenarios/results/STAMP/, which git ignores.
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -25,6 +26,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -280,6 +282,7 @@ def main(argv=None):
     ap.add_argument("--only", help="comma-separated scenario names")
     ap.add_argument("--tries", type=int, help="tries per scenario (config.json's by default)")
     ap.add_argument("--model", help="model alias (config.json's by default)")
+    ap.add_argument("--parallel", type=int, default=1, help="tries to run at the same time, each in its own clone")
     ap.add_argument("--list", action="store_true", help="list the scenarios and exit")
     ap.add_argument("--recheck", metavar="RESULTS_DIR", help="re-run the checks on a finished run")
     args = ap.parse_args(argv)
@@ -332,28 +335,41 @@ def main(argv=None):
         config["practice_commit"], model, n_tries, "y" if n_tries == 1 else "ies", work))
 
     tries = []
-    for scenario in scenarios:
-        for n in range(1, n_tries + 1):
-            label = "%s-t%d" % (scenario["name"], n)
-            w = clone(args.repo, config["practice_commit"], os.path.join(work, label))
-            for step in scenario["setup"]:
-                step(w)
-            transcripts = []
-            for i, prompt in enumerate(scenario["sessions"], 1):
-                rel = "%s-s%d.jsonl" % (label, i)
-                transcripts.append(rel)
+    lock = threading.Lock()  # tries may run side by side: one printer and one summary writer at a time
+
+    def one_try(scenario, n):
+        label = "%s-t%d" % (scenario["name"], n)
+        w = clone(args.repo, config["practice_commit"], os.path.join(work, label))
+        for step in scenario["setup"]:
+            step(w)
+        transcripts = []
+        for i, prompt in enumerate(scenario["sessions"], 1):
+            rel = "%s-s%d.jsonl" % (label, i)
+            transcripts.append(rel)
+            with lock:
                 print("  %s session %d ..." % (label, i), flush=True)
-                w.sessions.append(claude_session(w, prompt, config, model, os.path.join(results, rel)))
-            checks = run_checks(scenario, w)
+            w.sessions.append(claude_session(w, prompt, config, model, os.path.join(results, rel)))
+        checks = run_checks(scenario, w)
+        with lock:
             passed, cost = print_try(scenario["name"], n, checks, w)
+            sys.stdout.flush()
             tries.append({"scenario": scenario["name"], "job": scenario["job"], "try": n, "workdir": w.root,
                           "transcripts": transcripts, "checks": checks, "passed": passed, "cost": cost,
                           "turns": sum(s["turns"] for s in w.sessions), "refused": len(w.refused()),
                           "answers": [s["result"][:500] for s in w.sessions]})
+            tries.sort(key=lambda t: ([s["name"] for s in scenarios].index(t["scenario"]), t["try"]))
             with open(os.path.join(results, "summary.json"), "w", encoding="utf-8") as f:
                 json.dump({"stamp": stamp, "commit": config["practice_commit"], "model": model, "tries": tries},
                           f, indent=2, ensure_ascii=False)
-    ok = report(tries)
+
+    jobs = [(s, n) for n in range(1, n_tries + 1) for s in scenarios]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.parallel)) as pool:
+        for future in concurrent.futures.as_completed([pool.submit(one_try, s, n) for s, n in jobs]):
+            error = future.exception()
+            if error:  # a try that could not even run (a clone failed): say so, keep the others going
+                with lock:
+                    print("ERROR a try could not run: %s: %s" % (type(error).__name__, error), flush=True)
+    ok = report(tries) and len(tries) == len(jobs)
     print("results in %s" % os.path.relpath(results, ROOT))
     return 0 if ok else 1
 

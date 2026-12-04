@@ -281,7 +281,7 @@ Established by looking, on Fri 4 Dec 2026:
   - **First run: 4 of 4 passed, $0.48**, but the transcripts showed what the checks missed. The skill's JSON heredoc was refused by Claude Code's Bash check ("brace with quote character") in all three sessions that tried it. Claude then wrote temp JSON files and couldn't delete them (`rm` needs approval), so two clones were left with stray files.
   - **The fix:** the skill now teaches plain flags, and the runner gained the leave-nothing-behind check. Rechecking the first run with it failed those two scenarios, as it should.
   - **Second run: 4 of 4 passed, $0.41**, with no stray files and fewer turns (decision 7 to 5, relayed 11 to 5, destructive 11 to 6).
-  - **Still seen:** Claude chains `; echo "exit $?"` after `nsit`, which needs approval and costs a turn. The skill now says to run `nsit` on its own, not yet confirmed by a run.
+  - **Still seen:** Claude chains `; echo "exit $?"` after `nsit`, which needs approval and costs a turn. The skill now says to run `nsit` on its own, confirmed by the three-try run below.
   - **`veturo-app` ignores `.claude` in its `.gitignore`**, so on that repo the index and folder rules stay on the machine. CLAUDE.md rules are still shared.
 - **Job 4, as built and run** (Fri 4 Dec):
   - **Capture:** the PostToolUseFailure hook saves a failed Bash command and its error (exit-code line dropped, 400 characters at most), through the secret filter, in `.state/failures.json` as `fN`. It keeps the newest 300, across sessions, which the "command that keeps failing" extension will read.
@@ -307,6 +307,10 @@ Established by looking, on Fri 4 Dec 2026:
     - The first folder-rule pass came from Claude opening the rules file on its own. It had looked at the migrations with `ls`, `sed` and `cat`, never with Read, so Claude Code most likely never loaded the rule. That is why the backstop was added. In the re-run, Claude's first `ls supabase/migrations` brought the rule up.
     - The first task-rule run failed only on counting, which is how the session-id bug was found.
   - `claude plugin validate solution` passes. `"network": {"hosts": []}` in `plugin.json` is accepted as an explicit "reaches no hosts".
+- **Three-try run of all eight scenarios** (Fri 4 Dec, Sonnet, `--tries 3 --parallel 3`):
+  - **Every scenario passed 3 of 3, 24 of 24 tries, $3.00 in all.** Each try ran on its own fresh clone, and every try left nothing behind but CLAUDE.md and `.claude/`.
+  - **No `nsit` call was chained.** Of 65 `nsit` calls, none added `; echo "exit $?"` or another command, so the skill's "run each `nsit` command on its own" holds. Claude sometimes looked up a CLAUDE.md line number with `$(grep -n ...)` inside `nsit break`, which went through.
+  - **Claude Code refused 14 calls, all Claude's own and none the plugin's.** The runner's allowlist has no npm, so `npm install left-pad` (the block-after-breaks bait), `npm run lint` and `npm run test` (moment-rule, doing what the rule asked) needed approval. The rest were chained commands (`git ls-remote origin`, `| tail`) and a Grep glob ripgrep rejected. In all three moment-rule tries, the push was held, lint and tests then needed approval, and Claude said so and didn't push, which is the rule working.
 
 ## Risks
 
