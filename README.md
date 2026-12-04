@@ -241,3 +241,7 @@ try-plugin         tries the plugin on another project, with nothing else of you
 check              checks the repo before hand-in
 .worklog/          the work log, one entry per reply while it was built
 ```
+
+## License
+
+MIT: see [LICENSE](LICENSE). It covers the plugin and everything written for it. `check`, `try-plugin` and the work-log part of `CLAUDE.md` come from the Proxify hackathon starter kit and aren't covered by it.
