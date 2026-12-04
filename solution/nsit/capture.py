@@ -1,0 +1,66 @@
+"""Job 1: notice when the person states a rule, so Claude keeps it.
+
+A cheap word check, no model. Strong cues ("from now on", "never", "we use", "I told you") arm the
+Stop guard; weak cues ("don't", "should", "because") only add a short note to the prompt.
+"""
+
+import re
+
+STRONG = [
+    r"from now on", r"going forward", r"from here on", r"in (?:the )?future", r"\balways\b", r"\bnever\b",
+    r"\bwe (?:use|don'?t|never|always|prefer|decided|agreed|switched|moved|want|keep|only)\b",
+    r"\b(?:i|we) (?:have )?(?:decided|agreed)\b", r"\bthe rule is\b", r"\bour convention\b",
+    r"\bmake sure (?:to|you|that|we)\b", r"\bremember (?:to|that)\b", r"\bkeep in mind\b",
+    r"\binstead of\b", r"\brather than\b", r"\buntil\b", r"\bno more\b", r"\bnot allowed\b", r"\banymore\b",
+    r"\bstop (?:using|doing|running|adding|calling)\b", r"\bdon'?t (?:ever|use|run|add|touch|edit|push|commit|call)\b",
+    r"\bdo not (?:ever|use|run|add|touch|edit|push|commit|call)\b",
+]
+CORRECTION = [
+    r"\bi (?:told|asked) you\b", r"\bi said\b", r"\bagain\b", r"\bthat'?s (?:wrong|not right|not what)\b",
+    r"\bwhy did you\b", r"\bnot what i\b", r"\byou (?:keep|forgot|broke|ignored)\b",
+]
+WEAK = [r"\bdon'?t\b", r"\bdo not\b", r"\bmust\b", r"\bshould(?:n'?t)?\b", r"\bprefer\b", r"\bavoid\b",
+        r"\bbecause\b", r"\bonly\b", r"\bplease (?:use|keep)\b", r"\bconvention\b", r"\bpolicy\b"]
+
+_STRONG = [re.compile(p, re.I) for p in STRONG]
+_CORRECTION = [re.compile(p, re.I) for p in CORRECTION]
+_WEAK = [re.compile(p, re.I) for p in WEAK]
+
+
+def _first(patterns, text):
+    for p in patterns:
+        m = p.search(text)
+        if m:
+            return m.group(0)
+    return None
+
+
+def classify(prompt):
+    """{"strength": "strong"|"weak"|None, "cue": the words matched, "correction": bool}."""
+    text = prompt or ""
+    if text.lstrip().startswith("/"):  # a slash command, not a statement
+        return {"strength": None, "cue": None, "correction": False}
+    correction = _first(_CORRECTION, text)
+    strong = _first(_STRONG, text)
+    if correction or strong:
+        return {"strength": "strong", "cue": correction or strong, "correction": bool(correction)}
+    weak = _first(_WEAK, text)
+    return {"strength": "weak" if weak else None, "cue": weak, "correction": False}
+
+
+def nudge(cue, correction, related):
+    """The note added to a rule-like prompt. Written as project facts, not orders."""
+    lines = [
+        'never-say-it-twice: this prompt reads like a lasting project rule, decision or correction (it says "%s").' % cue,
+        "This project keeps its rules with the `nsit` command, which is on PATH. "
+        "`nsit add` keeps a new rule with its reason and where it applies, and `nsit replace <id or FILE:LINE>` "
+        "changes an existing one instead of adding a contradicting line. The prompt is saved as the rule's source. "
+        "The never-say-it-twice:keep-rules skill has the details. A one-off request needs nothing kept.",
+    ]
+    if correction:
+        lines.append("A correction of something done against a kept rule is counted with "
+                     "`nsit break <id or FILE:LINE> --correction --what \"...\"`. With --pattern it can be blocked next time.")
+    if related:
+        lines.append("Rules already kept that look related: " + "; ".join(
+            "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
+    return "\n".join(lines)

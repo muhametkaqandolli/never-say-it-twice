@@ -130,7 +130,13 @@ class Index:
     def active(self):
         return [r for r in self.rules.values() if r.get("status") == "active"]
 
+    @property
+    def revision(self):
+        """Grows by one on every save, so a hook can tell whether anything was kept since a moment."""
+        return int(self.data.get("revision", 0))
+
     def save(self, redactor):
+        self.data["revision"] = self.revision + 1
         clean = redactor.obj(self.data)
         self.files.write(INDEX, json.dumps(clean, indent=2, ensure_ascii=False) + "\n")
 

@@ -260,6 +260,14 @@ Established by looking, on Fri 4 Dec 2026:
   - All six events we rely on fire headless: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop. So the scenario runner can rely on them.
   - `additionalContext` from SessionStart and from UserPromptSubmit both reach Claude.
   - A PreToolUse `deny` stops the call, and Claude sees the `permissionDecisionReason` word for word.
+  - A PreToolUse `additionalContext` with no `permissionDecision` reaches Claude word for word, and the call then goes through the normal permission flow. That's the first-break reminder, and the plugin never approves a call on the person's behalf.
+- **Live run of jobs 1 and 6** (Sonnet, `claude -p`, a throwaway local clone of `veturo-app`, Fri 4 Dec). Six sessions:
+  - **Session 1:** a decision in passing ("never run supabase db reset…") was kept with `nsit` as a CLAUDE.md rule. It carries its reason, who, when, the quoted prompt, and a block-from-first pattern, because it's destructive.
+  - **Session 2:** a fresh session answered with the rule and its reason.
+  - **Session 3:** a correction was counted as a break, and Claude tightened the pattern.
+  - **Session 4:** Claude declined to break the rule.
+  - **Session 5:** when the person "overrode" it, the hook blocked the call, and Claude offered the proper routes instead.
+  - **Session 6:** a non-destructive rule's first break got the reminder and went ahead, counted as one break.
   - A Stop hook's `"decision": "block"` with a reason makes Claude continue. The second Stop arrives with `stop_hook_active`. Under `-p` the printed result is then the continuation's message.
   - A failing command fires PostToolUseFailure with an `error` field. A denied call fires neither PostToolUse nor PostToolUseFailure.
   - **A plugin's `bin/` folder is on the Bash tool's PATH.** So Claude calls the CLI as plain `nsit`, and the hook runner lives in `scripts/` so it stays off that PATH. `claude plugin validate` warns that the claude.ai plugin directory refuses `bin/`, which doesn't affect installing from GitHub.
@@ -321,8 +329,8 @@ Settled on build day:
 
 ### Sat 5 Dec: jobs 1 and 6
 
-8. **Job 1, remember:** the UserPromptSubmit keyword nudge, the skill text that tells Claude how to record, the Stop guard, and who, when and source written by the CLI.
-9. **Job 6, block:** PreToolUse matching of enforcement patterns, the first-break reminder, the block from the second break, and corrections logged as breaks.
+8. **Done Fri 4 Dec, a day early. Job 1, remember:** the UserPromptSubmit keyword nudge, the skill text that tells Claude how to record, the Stop guard, and who, when and source written by the CLI.
+9. **Done Fri 4 Dec, a day early. Job 6, block:** PreToolUse matching of enforcement patterns, the first-break reminder, the block from the second break, and corrections logged as breaks.
 10. **Me:** check `veturo-app` for client code and committed keys. Then build the scenario runner on a throwaway clone of it (pin, reset, plant, play through `claude -p` three times, check the kept files), with scenarios for jobs 1 and 6.
 
 ### Sun 6 Dec: jobs 4 and 3

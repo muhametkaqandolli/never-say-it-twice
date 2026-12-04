@@ -6,6 +6,7 @@ Planted secrets are assembled at runtime, so no file in this repo holds a secret
 
 import contextlib
 import io
+import json
 import os
 import random
 import shutil
@@ -82,6 +83,29 @@ class Project:
         finally:
             sys.stdin = old_stdin
         return code, out.getvalue(), err.getvalue()
+
+    def hook(self, event, **payload):
+        """Run one hook in-process against this project. Returns the parsed output, or None."""
+        from nsit import hooks
+        payload.setdefault("session_id", "s1")
+        payload.setdefault("cwd", self.root)
+        payload["hook_event_name"] = event
+        out = io.StringIO()
+        old = os.environ.get("CLAUDE_PROJECT_DIR")
+        os.environ["CLAUDE_PROJECT_DIR"] = self.root  # never let a test write into the repo that runs it
+        try:
+            code = hooks.main([event], stdin=io.StringIO(json.dumps(payload)), stdout=out)
+        finally:
+            if old is None:
+                os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            else:
+                os.environ["CLAUDE_PROJECT_DIR"] = old
+        assert code == 0
+        text = out.getvalue().strip()
+        return json.loads(text) if text else None
+
+    def index(self):
+        return json.loads(self.read(".claude/never-say-it-twice/index.json"))
 
     def cleanup(self):
         shutil.rmtree(self.root, ignore_errors=True)

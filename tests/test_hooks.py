@@ -45,10 +45,27 @@ class HookEntry(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
-    def run_hook(self, event, payload):
+    def run_hook(self, event, payload, env_project=True):
+        """Run a hook from inside the temp project, so a fallback to the current folder lands there, not in this repo."""
         out = io.StringIO()
-        code = hooks.main([event], stdin=io.StringIO(payload), stdout=out)
+        old_env, old_cwd = os.environ.pop("CLAUDE_PROJECT_DIR", None), os.getcwd()
+        if env_project:
+            os.environ["CLAUDE_PROJECT_DIR"] = self.p.root
+        os.chdir(self.p.root)
+        try:
+            code = hooks.main([event], stdin=io.StringIO(payload), stdout=out)
+        finally:
+            os.chdir(old_cwd)
+            os.environ.pop("CLAUDE_PROJECT_DIR", None)
+            if old_env is not None:
+                os.environ["CLAUDE_PROJECT_DIR"] = old_env
         return code, out.getvalue()
+
+    def test_an_empty_payload_writes_nothing(self):
+        for event in EVENTS:
+            for payload in ("", "not json", "{}"):
+                self.assertEqual(self.run_hook(event, payload, env_project=False), (0, ""))
+        self.assertFalse(self.p.exists(".claude"))
 
     def test_every_event_exits_zero_with_json_or_nothing(self):
         for event in EVENTS + ["SomethingNew"]:
@@ -63,7 +80,7 @@ class HookEntry(unittest.TestCase):
         original = hooks.HANDLERS["Stop"]
         hooks.HANDLERS["Stop"] = lambda data, root: 1 / 0
         try:
-            code, out = self.run_hook("Stop", "{}")
+            code, out = self.run_hook("Stop", json.dumps({"hook_event_name": "Stop", "cwd": self.p.root}))
         finally:
             hooks.HANDLERS["Stop"] = original
         self.assertEqual((code, out), (0, ""))

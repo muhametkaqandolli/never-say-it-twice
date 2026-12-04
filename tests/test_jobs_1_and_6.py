@@ -1,0 +1,135 @@
+"""Job 1 (remember what was agreed) and job 6 (stop a rule being broken again), through the hooks."""
+
+import json
+import unittest
+
+from tests.helpers import Project, planted
+
+from nsit.capture import classify
+
+CLAUDE_MD = "# Demo\n\n- Always use npm for installs.\n- Dates are stored in UTC.\n"
+
+
+class Classify(unittest.TestCase):
+    def test_strong_cues(self):
+        for prompt in ("From now on use pnpm.", "We use tabs here.", "Never push to main directly",
+                       "Freeze the API until v2 ships", "Use vitest instead of jest"):
+            with self.subTest(prompt):
+                self.assertEqual(classify(prompt)["strength"], "strong")
+
+    def test_corrections(self):
+        c = classify("I told you not to use npm in this repo")
+        self.assertEqual((c["strength"], c["correction"]), ("strong", True))
+
+    def test_weak_and_none(self):
+        self.assertEqual(classify("Please don't rename it, because tests import it")["strength"], "weak")
+        self.assertIsNone(classify("Fix the login bug on the booking page")["strength"])
+        self.assertIsNone(classify("/help always")["strength"])
+
+
+class RememberJob1(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_rule_like_prompt_gets_a_note_with_related_rules(self):
+        out = self.p.hook("UserPromptSubmit", prompt="From now on we use pnpm, never npm, because of the lockfile.")
+        note = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("nsit add", note)
+        self.assertIn("CLAUDE.md:3", note)  # the person's npm line, so Claude can replace it
+        saved = json.loads(self.p.read(".claude/never-say-it-twice/.state/last-prompt.json"))
+        self.assertTrue(saved["prompt"].startswith("From now on we use pnpm"))
+
+    def test_plain_prompt_gets_nothing(self):
+        self.assertIsNone(self.p.hook("UserPromptSubmit", prompt="Fix the login bug on the booking page"))
+        self.assertIsNone(self.p.hook("Stop"))
+
+    def test_saved_prompt_becomes_the_rules_source(self):
+        self.p.hook("UserPromptSubmit", prompt="From now on dates are shown in the user's time zone.")
+        code, _, err = self.p.run("replace", "CLAUDE.md:4", "--rule", "Show dates in the user's time zone",
+                                  "--why", "support tickets about wrong times")
+        self.assertEqual(code, 0, err)
+        rec = self.p.index()["rules"]["r1"]
+        self.assertEqual(rec["source"], {"kind": "prompt", "text": "From now on dates are shown in the user's time zone."})
+
+    def test_stop_guard_holds_the_turn_once_when_nothing_was_kept(self):
+        self.p.hook("UserPromptSubmit", prompt="We always run the linter before committing.")
+        out = self.p.hook("Stop", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("nsit add", out["reason"])
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=True))
+        self.assertIsNone(self.p.hook("Stop"))  # only once
+
+    def test_stop_guard_lets_the_turn_end_once_a_rule_is_kept(self):
+        self.p.hook("UserPromptSubmit", prompt="We always run the linter before committing.")
+        self.p.run("add", "--rule", "Run the linter before committing", "--why", "CI fails on lint errors", "--force")
+        self.assertIsNone(self.p.hook("Stop"))
+
+    def test_stop_guard_never_blocks_a_second_stop(self):
+        self.p.hook("UserPromptSubmit", prompt="Never commit straight to main.")
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=True))
+
+    def test_secrets_in_prompts_are_not_kept(self):
+        token = planted()["github"]
+        self.p.hook("UserPromptSubmit", prompt="From now on deploy with %s please" % token)
+        self.assertNotIn(token, self.p.kept_text())
+
+
+class BlockJob6(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+        self.p.run("replace", "CLAUDE.md:3", "--rule", "Use pnpm, not npm", "--why", "the lockfile is pnpm-lock.yaml",
+                   "--source", "we use pnpm", "--pattern", r"\bnpm (install|i|ci|add)\b")
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def bash(self, command):
+        return self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": command})
+
+    def test_first_break_reminds_second_blocks_then_stays_blocked(self):
+        out = self.bash("npm install lodash")
+        ctx = out["hookSpecificOutput"]
+        self.assertNotIn("permissionDecision", ctx)  # never approves on the person's behalf
+        self.assertIn("goes ahead this once", ctx["additionalContext"])
+        self.assertEqual(len(self.p.index()["rules"]["r1"]["breaks"]), 1)
+
+        out = self.bash("npm i -D vitest")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        reason = out["hookSpecificOutput"]["permissionDecisionReason"]
+        self.assertIn("Use pnpm, not npm.", reason)
+        self.assertIn("Why: the lockfile is pnpm-lock.yaml.", reason)
+        self.assertIn("broken 2 times", reason)
+        rec = self.p.index()["rules"]["r1"]
+        self.assertIsNotNone(rec["enforce"]["since"])
+        self.assertRegex(self.p.read("CLAUDE.md"), r"nsit:r1 .*blocked since .* after 2 breaks")
+
+        out = self.bash("npm ci")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertEqual(self.p.index()["rules"]["r1"]["blocked"], 1)
+
+    def test_other_commands_and_nsit_itself_pass(self):
+        self.assertIsNone(self.bash("pnpm install lodash"))
+        self.assertIsNone(self.bash('nsit break r1 --what "ran npm install"'))
+        self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "package.json"}))
+        self.assertEqual(self.p.index()["rules"]["r1"]["breaks"], [])
+
+    def test_a_correction_counts_toward_the_block(self):
+        self.p.run("break", "r1", "--what", "used npm", "--correction")
+        out = self.bash("npm install")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_path_rule_and_block_first(self):
+        self.p.run("add", "--force", "--rule", "Never edit generated types", "--why", "they are regenerated",
+                   "--tool", "Edit", "--pattern", r"^src/types/generated/", "--block-first")
+        path = self.p.path("src/types/generated/db.ts")
+        out = self.p.hook("PreToolUse", tool_name="Write", tool_input={"file_path": path, "content": "x"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("block from the first time", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIsNone(self.p.hook("PreToolUse", tool_name="Edit", tool_input={"file_path": self.p.path("src/app.ts")}))
+
+
+if __name__ == "__main__":
+    unittest.main()
