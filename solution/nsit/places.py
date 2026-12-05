@@ -16,7 +16,8 @@ import os
 import re
 
 from . import rules as R
-from .util import RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, person, read_text, remove_file, slugify
+from .util import (RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, person, read_text, remove_file,
+                   slugify, through_link)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -62,8 +63,8 @@ class Files:
         for relpath, text in self.pending.items():
             if text is None:
                 remove_file(self._abs(relpath))
-            else:
-                atomic_write(self._abs(relpath), text)
+            else:  # through a link (CLAUDE.md -> AGENTS.md), not over it
+                atomic_write(self._abs(through_link(self.root, relpath)), text)
         self.pending = {}
 
 
@@ -271,6 +272,7 @@ def human_lines(root, files):
 
 def blame(root, relpath, lineno):
     """(author, date) of one line from git blame, or None when it is not committed."""
+    relpath = through_link(root, relpath)  # git blames a link's own text, not the lines it shows
     out = git(["blame", "-L", "%d,%d" % (lineno, lineno), "--porcelain", "--", relpath], root)
     if not out:
         return None

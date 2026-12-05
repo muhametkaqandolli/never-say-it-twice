@@ -72,9 +72,20 @@ def _stem(word):
 
 
 def tokens(text):
-    text = re.sub(r"['’]", "", (text or "").lower())  # don't -> dont, a stop word
-    words = re.findall(r"[a-z0-9][a-z0-9_.\-/@]*", text)
+    """The words that carry a line's meaning. A command in backticks is one word: two lines that both name
+    `pnpm run format` share one thing, not three."""
     out = set()
+
+    def command(m):
+        inner = " ".join(m.group(1).split())
+        if " " in inner:
+            out.add(inner)
+            return " "
+        return " %s " % inner
+
+    text = re.sub(r"`([^`\n]+)`", command, (text or "").lower())
+    text = re.sub(r"['’]", "", text)  # don't -> dont, a stop word
+    words = re.findall(r"[a-z0-9][a-z0-9_.\-/@]*", text)
     for w in words:
         w = w.strip(".-/")
         if not w or w in STOP or len(w) < 2:
@@ -104,10 +115,22 @@ def overlap(a, b):
     return 0.4 * inter / len(a | b) + 0.6 * inter / min(len(a), len(b))
 
 
+def spans(text):
+    """The code spans of a line, as written: `pnpm run lint` -> {"pnpm run lint"}."""
+    return {" ".join(s.split()) for s in re.findall(r"`([^`\n]+)`", text or "")}
+
+
+def distinct_commands(a_text, b_text):
+    """Two lines that each name commands, and no command in common, are about different commands:
+    "`pnpm run lint` - check style" and "`pnpm run check` - check types" share words, not a meaning."""
+    a, b = spans(a_text), spans(b_text)
+    return bool(a and b) and not a & b
+
+
 def compare(a_text, b_text):
     """(score, reason) for two rule texts; reason is None when they look unrelated."""
     score = overlap(tokens(a_text), tokens(b_text))
-    if score >= DUPLICATE_SCORE:
+    if score >= DUPLICATE_SCORE and not distinct_commands(a_text, b_text):
         return score, "says nearly the same"
     ma, mb = members(a_text), members(b_text)
     for fam in sorted(set(ma) & set(mb)):

@@ -21,6 +21,7 @@ import itertools
 import json
 import os
 import posixpath
+import re
 import subprocess
 
 from . import places as P
@@ -38,6 +39,8 @@ MAX_REPORTS = 2        # a finding comes up in at most this many sessions: the p
 LONG = 200
 MAX_LINES = 600        # lines compared pairwise at most: a hook stays well inside its timeout
 PER_KIND = 3           # findings of one kind shown at a time; fixing them brings up the next
+CLASHES = 30           # contradicting pairs looked at, so each wrong line is named once, with its best match
+STEP = re.compile(r"^\s*\d+[.)]\s")
 UNUSED_AFTER = 30      # sessions a folder, task or moment rule may go without coming up before it is flagged
 DIRECTIVE = S.DIRECTIVE
 LOCKFILES = {"npm": ["package-lock.json", "npm-shrinkwrap.json"], "pnpm": ["pnpm-lock.yaml"], "yarn": ["yarn.lock"],
@@ -86,6 +89,53 @@ def _lines(root, files, index):
     return out
 
 
+def _steps(files, lines):
+    """A person's lines that are steps of a numbered list ("1. `pnpm run format`"): part of a procedure, so
+    a note elsewhere naming the same command does not make the step a duplicate to retire."""
+    raw, out = {}, set()
+    for ref, _, _, kind in lines:
+        path, _, n = ref.rpartition(":")
+        if kind == "person" and n.isdigit():
+            text = raw.setdefault(path, files.read(path).splitlines())
+            if int(n) <= len(text) and STEP.match(text[int(n) - 1]):
+                out.add(ref)
+    return out
+
+
+def _md_folder(path):
+    """The folder a CLAUDE.md speaks for ("" at the top), or None for any other kind of file."""
+    if path.startswith(".claude/") or path.rsplit("/", 1)[-1] not in ("CLAUDE.md", "CLAUDE.local.md"):
+        return None
+    return path.rpartition("/")[0]
+
+
+def _apart(a_file, b_file):
+    """Lines in the CLAUDE.md files of two sibling folders never load together: packages/a and packages/b
+    may each use their own test runner, and each may describe itself in the same words."""
+    da, db = _md_folder(a_file), _md_folder(b_file)
+    if not da or not db:
+        return False
+    return da != db and not da.startswith(db + "/") and not db.startswith(da + "/")
+
+
+def _words(text):
+    """Plain words, commands split up: breaks ties between two lines that each contradict a third."""
+    return {w for w in re.findall(r"[a-z]{3,}", (text or "").lower()) if w not in S.STOP}
+
+
+def _one_per_line(found):
+    """Contradictions, one per line to retire: the pair whose lines have the most in common explains it best."""
+    best, order = {}, []
+    for score, item in found:
+        m = re.match(r"nsit retire (\S+)", item["fix"])
+        key = m.group(1) if m else tuple(item["refs"])
+        if key not in best:
+            order.append(key)
+        if key not in best or score > best[key][0]:
+            best[key] = (score, item)
+    return [best[k][1] for k in order]
+
+
 def _when(root, ref, index):
     rec = index.get(ref)
     if rec:
@@ -124,23 +174,25 @@ def scan(root, files, index, everything=True):
     lines = _lines(root, files, index)[:MAX_LINES]
     toks = [S.tokens(line[1]) for line in lines]          # each line read once, so a long file stays quick
     stances = [_stances(line[1]) for line in lines]
+    steps = _steps(files, lines)
     clashes, dups, dropped = [], [], set()
     for i, j in itertools.combinations(range(len(lines)), 2):
         a, b = lines[i], lines[j]
-        if a[0] == b[0]:
+        if a[0] == b[0] or _apart(a[2], b[2]):
             continue
         clash = _opposed(stances[i], stances[j])
         if clash:
-            if len(clashes) < PER_KIND:
-                clashes.append((a, b, clash))
-        elif len(dups) < PER_KIND and S.overlap(toks[i], toks[j]) >= S.DUPLICATE_SCORE and not _left_on_purpose(index, a, b):
+            if len(clashes) < CLASHES:
+                clashes.append(((S.overlap(toks[i], toks[j]), len(_words(a[1]) & _words(b[1]))), a, b, clash))
+        elif (len(dups) < PER_KIND and not {a[0], b[0]} & steps and S.overlap(toks[i], toks[j]) >= S.DUPLICATE_SCORE
+              and not S.distinct_commands(a[1], b[1]) and not _left_on_purpose(index, a, b)):
             keep, drop = _keep_first(root, index, a, b)
             if not {keep[0], drop[0]} & dropped:  # three copies: retiring one copy at a time, each named once
                 dropped.add(drop[0])
                 dups.append((keep, drop))
-        if len(clashes) >= PER_KIND and len(dups) >= PER_KIND:
+        if len(clashes) >= CLASHES and len(dups) >= PER_KIND:
             break  # enough to fix for now; fixing them brings up the next ones
-    items = [_contradiction(root, index, a, b, clash) for a, b, clash in clashes]
+    items = _one_per_line([(score, _contradiction(root, index, a, b, clash)) for score, a, b, clash in clashes])[:PER_KIND]
     items += [{"kind": "duplicate", "refs": [keep[0], drop[0]], "texts": [keep[1], drop[1]], "fix_now": True,
                "evidence": '%s and %s say nearly the same: "%s" / "%s"' % (keep[0], drop[0], keep[1][:100], drop[1][:100]),
                "fix": "nsit retire %s --reason %s" % (drop[0], _q("duplicate of %s" % keep[0]))} for keep, drop in dups]

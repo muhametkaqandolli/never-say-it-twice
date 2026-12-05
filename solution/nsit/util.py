@@ -64,6 +64,18 @@ def rel(root, path):
     return os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
 
 
+def through_link(root, relpath):
+    """The file a project path really is: CLAUDE.md -> AGENTS.md gives AGENTS.md. Only a link that stays
+    inside the project is followed, so a write never lands in a file another project shares."""
+    path = os.path.join(root, *relpath.split("/"))
+    if not os.path.islink(path):
+        return relpath
+    real, top = os.path.realpath(path), os.path.realpath(root)
+    if real.startswith(top + os.sep) and os.path.isfile(real):
+        return os.path.relpath(real, top).replace(os.sep, "/")
+    return relpath
+
+
 def read_text(path):
     try:
         with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:

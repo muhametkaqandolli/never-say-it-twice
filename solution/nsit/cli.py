@@ -275,11 +275,20 @@ def _keeps_origin(ctx, args, base):
     return not capture.classify(last)["strength"]
 
 
+def _same_rule(rule, base):
+    """A replace that keeps the rule's words changes how it is kept (a reason, a scope, a pattern), not the rule."""
+    if not (base and base.get("text") and base.get("source")):
+        return False
+    norm = lambda t: one_line(t).rstrip(".").lower()
+    return norm(rule) == norm(base["text"])
+
+
 def _new_from_args(ctx, args, rid=None, base=None):
     """Build a record from flags, inheriting what was not given from base (for replace)."""
-    rule = clean_text(args.rule)
+    rule = clean_text(args.rule) or (base.get("text") if base else "")  # replace r3 --why ... keeps the words
     if not rule:
         raise Fail("the rule text is required (--rule or \"rule\" in --json)")
+    same = _same_rule(rule, base)
     paths = _list_arg(args.paths)
     words = [w.lower() for w in _list_arg(args.words)]
     tools = _tool_triggers(args.on)
@@ -291,7 +300,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if until is None and base is not None:
         until = base.get("until")
     why = args.why if args.why else (base.get("why") if base else "")
-    if _keeps_origin(ctx, args, base):  # reworded while tidying: still the same rule, from the same place
+    if same or _keeps_origin(ctx, args, base):  # the same rule, or reworded while tidying: from the same place
         who, when, source = base["who"], base["when"], dict(base["source"])
     else:
         who, when, source = _who(args, ctx.root), now_iso(), _source(args, ctx.root)
@@ -304,6 +313,12 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if base is not None and rec["enforce"] is None and base.get("enforce"):
         rec["enforce"] = dict(base["enforce"])
         rec["breaks"] = list(base.get("breaks") or [])
+    if same:  # its breaks still count, a block stays a block, and a person's line stays theirs
+        rec["origin"] = base.get("origin") or rec["origin"]
+        rec["breaks"] = list(base.get("breaks") or [])
+        since = (base.get("enforce") or {}).get("since")
+        if rec["enforce"] and since and not rec["enforce"].get("since"):
+            rec["enforce"]["since"] = since
     if not rec["why"]:
         ctx.notes.append("Note: no reason given. A rule with its why is followed better; add one with replace %s --why ..." % rec["id"])
     return rec

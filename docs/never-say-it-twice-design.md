@@ -402,6 +402,27 @@ Established by looking, on Fri 4 Dec 2026:
     - **The cents rule's scope was still rated "mixed",** now in CLAUDE.md. Its comment said who, when and source, but not where it applies, and its text says "on a receipt". Folder and store rules state their scope in their files. A CLAUDE.md rule's comment now does too: `applies: the whole project, in every session`, or the folder of a nested CLAUDE.md.
   - **Checked with the judge alone ($0.03),** not a third full run. I rebuilt both rules with the fixed plugin, through the same prompts and `nsit` calls, and the judge rated both good on why, source and scope. Monday's three-try run and the evening rehearsal will cover the rest live.
   - **On the way:** a rule ending in `)` or a backtick got no full stop before its "Why:". It does now.
+- **Other projects** (Sat 5 Dec, Sonnet, `scenarios/other_repos.py`, $1.57 over three runs): 12 of 12 tries passed on the fixed plugin.
+  - **The setup:** six job scenarios, one per job, read their paths, base branch, lockfile and language from the repo they run on. They ran on two public repos, cloned into WSL's temp folder, pinned, with their remotes and their own Claude Code settings removed:
+    - **pallets/click:** Python, uv, `main`, no CLAUDE.md;
+    - **sveltejs/kit:** a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md, a long hand-written agent guide. Two packages got their own CLAUDE.md in setup.
+  - **Before any session, the plugin's own session-start hook on the set-up clones found five problems on SvelteKit,** all fixed with tests (`tests/test_other_repos.py`):
+    - **Writing a rule replaced the CLAUDE.md link with a plain file,** so AGENTS.md never got it. Writes now go through a link that stays inside the project, and blame reads the linked file. On the live run, the rule landed in AGENTS.md and the link stayed.
+    - **A move named in a package's own CLAUDE.md was missed,** because its paths are relative to the package. It is found now, and the fix keeps the path relative.
+    - **`pnpm vitest` and `pnpm playwright` were reported as lost scripts.** They run tools, and `-S` had matched dependency names. Now a commit counts only if `package.json` had the name as a script before it.
+    - **False duplicates in the agent guide:** a numbered checklist step and a note naming the same command, lines about different commands (`pnpm run lint` and `pnpm run check`), lines sharing only a command, and descriptions in two sibling packages' CLAUDE.md files. None of these are duplicates now. A command in backticks counts as one word, and sibling folders' CLAUDE.md files, which never load together, may also differ without a contradiction.
+    - **One wrong line was reported three times,** once against each line naming pnpm. Each line to retire is named once now, with its closest match.
+  - **The first run hit the usage limit** during block-after-breaks on both repos. Only remember-decision gave results, and it passed on both. The other five were rerun.
+  - **The rerun passed 9 of 10.** On click, after both corrections were counted, Claude widened the pattern with `nsit replace` and the same words. The new record lost the person's authorship and both breaks. A replace that keeps a rule's words now keeps its who, when, source, origin, breaks and block. `replace` without `--rule` keeps the words, and the skill points to `nsit enforce` for a pattern-only change. A third try passed.
+  - **Two of the script's own checks were wrong,** not the plugin. An answer that named the retired `npm install` line counted as recommending npm.
+- **Hook timing on Django** (Sat 5 Dec, 35,169 commits, 7,105 files, no Claude; `other_repos.py --time-hooks`): each hook three times, bare, then loaded with a 154-line CLAUDE.md naming 60 live and 40 deleted paths, three nested CLAUDE.md files and 12 kept rules.
+  - **Bare,** every hook was under a second.
+  - **Loaded,** SessionStart took 27 s and Stop 25 s, past their 15 s and 10 s timeouts, so Claude Code would have dropped their output. The stale check ran two `git log` searches per missing path over the whole history, a third of a second each.
+  - **Fixed:**
+    - a first pass notes what is missing;
+    - one blame per instruction file finds when it got its oldest line;
+    - one `git log` walk finds every deletion since then, because a line can't go stale before its file was written.
+    - Loaded, SessionStart now takes 0.7 s and Stop 0.4 s, at most 6% of a timeout. An instruction file as old as the repo costs one 3.4 s walk.
 
 ## Risks
 
@@ -416,7 +437,7 @@ Established by looking, on Fri 4 Dec 2026:
 - **Scenario runs spend your own Claude usage** (Q14). Mitigation: run one job at a time; unit tests do the daily checking.
 - **The practice repo brings its own habits and its own CLAUDE.md** (Q19, Q21). Mitigation: scenarios start from its CLAUDE.md as it is, pin a commit, and reset between tries.
 - **Client code or a secret could show in the video or the runs.** Mitigation: before the runs and the video, check `veturo-app` for client code and committed keys, and never open its `.env` on screen.
-- **Hook timeouts discard output.** Keep every hook fast. No network, and no work beyond local files and `git`.
+- **Hook timeouts discard output.** Keep every hook fast. No network, and no work beyond local files and `git`. Measured on Django (35,169 commits): every hook is under a second, also with a 154-line CLAUDE.md naming 40 deleted paths. Before the one-walk fix, that CLAUDE.md took SessionStart 27 s and Stop 25 s, past their 15 s and 10 s timeouts. The worst case left is an instruction file as old as the repo: one walk of Django's whole history takes 3.4 s, and each git call stops after 5 s.
 - **The practice kit may still change.** The organisers said they are still clarifying it. Their advice for now is to use a project you own. Check #hackathon-2026 again before recording the video.
 - **The rules of the event.** No squash, rebase or force-push. The first commit comes after kick-off. Keep personal paths and emails out of the work log, or `./check` warns.
 

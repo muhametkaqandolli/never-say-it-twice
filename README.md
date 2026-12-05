@@ -73,9 +73,9 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
   - A rule whose end came moves to the archive with the evidence: the merge commit, the tag, or the commit that deleted the path. You get a message when that happens, since the plugin changed your files.
   - Until a hook retires it, an ended rule never blocks a call or comes up.
 - **An end in words** (`--until-text`, or a line someone wrote with "for now", "temporarily" or "until" some event) comes up at session start next to the commits made since. Claude judges whether it ended and retires it with `nsit retire`.
-- **The staleness scan** runs at session start, after a command that can move files (a move, a delete, a merge, a pull), and in `nsit check`. It reads every instruction file: `CLAUDE.md` at any depth, your own `.claude/rules/`, and every kept rule. It reports three things:
-  - a path the text names that git history knew but is gone now, with the commit that deleted it and the new place when it was a rename;
-  - a package script or make target that disappeared, with the closest one left;
+- **The staleness scan** runs at session start, after a command that can move files (a move, a delete, a merge, a pull), and in `nsit check`. It reads every instruction file: `CLAUDE.md` at any depth, your own `.claude/rules/`, and every kept rule. A nested `CLAUDE.md` names paths from its own folder, and is read that way. It reports three things:
+  - a path the text names that git history knew but is gone now, with the commit that deleted it and the new place when it was a rename. History is read once per scan, back only to when the instruction file was written, so a scan of Django's 35,000 commits takes under a second;
+  - a package script or make target that disappeared, with the closest one left. `pnpm vitest` runs a tool, so only a name `package.json` had as a script counts;
   - a kept line someone edited by hand, so the record no longer matches it.
 - **The fix is one command.** `nsit update CLAUDE.md:59 --from 'src/lib/old.ts' --to 'src/lib/new.ts'` swaps only that text, keeps the rest of the line as the person wrote it, and records the change in the archive. The plugin never edits a stale line by itself. If a reported line is left as it was, Stop holds the turn once.
 
@@ -98,7 +98,7 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
 - **`nsit add` stops on a related rule** and lists it: nearly the same words, the same kind of tool under another name (npm and pnpm), or another rule about the same path. Claude then adds nothing, replaces the old rule in place with `nsit replace r3` or `nsit replace CLAUDE.md:12`, or adds with `--force` when the two really differ. It never leaves both.
 - **A tidy pass** reads every line a person wrote and every kept rule, at session start and in `nsit check`:
   - **contradictions**, such as "install with `yarn install`" next to "use npm, not yarn". When the code shows which side holds (a lockfile, `package.json`), the evidence says so;
-  - **duplicates**: the fix retires the weaker copy, and a rule with a reason outranks a bare line;
+  - **duplicates**: the fix retires the weaker copy, and a rule with a reason outranks a bare line. A step of a numbered list, a line about a different command, and a line in a sibling folder's `CLAUDE.md` are not duplicates;
   - **a CLAUDE.md over 200 lines**;
   - **a rule for one folder** sitting in the top CLAUDE.md. `nsit move CLAUDE.md:71 --paths 'src/components/ui/**'` turns it into a folder rule, with who and when from `git blame`.
 - **Contradictions and duplicates are fixed now:** Stop holds the turn once if they're left. Length and one-folder lines are suggestions.
@@ -123,7 +123,7 @@ Everything the plugin keeps is inside your project.
 
 | Path | What it holds | Commit it? |
 |---|---|---|
-| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it | yes |
+| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link | yes |
 | `.claude/rules/never-say-it-twice/rN-<slug>.md` | folder rules, with `paths:` | yes |
 | `.claude/never-say-it-twice/store/rN-<slug>.md` | task and moment rules | yes |
 | `.claude/never-say-it-twice/index.json` | every rule the plugin knows, by id: all its fields, where it lives, its breaks and how often it came up | yes |
@@ -225,8 +225,10 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **162 unit tests** (Python's `unittest`) cover the CLI, the secret filter, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **184 unit tests** (Python's `unittest`) cover the CLI, the secret filter, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. The eight scenarios for jobs 1, 3, 4 and 6 passed 24 of 24 tries in a three-try run. The scenarios for jobs 2 and 5 and the extensions passed live, one try each.
+- **Six of them, one per job, also ran on two other projects** (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
+- **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.
 - `docs/never-say-it-twice-design.md` has every design decision with the options weighed, and what each live run showed.
 
 ## In this repo

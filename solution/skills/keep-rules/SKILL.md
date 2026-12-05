@@ -66,6 +66,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 ## 5. Other commands
 
 - `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. Add `--pattern` so the hooks catch it next time. A line a person wrote gets an id first.
+- `nsit enforce r3 --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.
 - `nsit similar "<text>"`, `nsit list`, `nsit show r3`.
 

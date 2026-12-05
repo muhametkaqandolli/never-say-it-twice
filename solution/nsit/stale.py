@@ -14,20 +14,24 @@ The plugin never edits a line by itself here. Claude gets each stale line with i
 suggested `nsit update` (or `nsit retire`, or `nsit replace` for an edited line), and decides.
 """
 
+import calendar
 import collections
 import difflib
 import json
 import os
 import re
+import time
 
 from . import places as P
 from .state import STATE, read_json, write_json
-from .util import git, one_line
+from .util import git, one_line, through_link
 
 REPORTED = STATE + "/stale.json"
 MAX_REPORTS = 3        # a stale line comes up in at most this many sessions
 MAX_LOOKUPS = 60       # git history lookups per scan, so a big file can't slow a hook down
 MAX_ITEMS = 12
+MAX_PATHS = 200        # missing paths looked up in the one history walk
+SLACK = 86400          # a day: commit clocks drift, and a rebase keeps old dates
 
 TICK = re.compile(r"`([^`\n]{2,160})`")
 PATHY = re.compile(
@@ -107,6 +111,12 @@ class Code:
         self._status = None
         self._scripts = {}
         self._targets = {}
+        self.collecting = False  # first pass: note what needs history, look nothing up
+        self.wanted = set()      # missing paths the first pass found
+        self.asked = 0           # history questions the first pass found (paths and scripts)
+        self.since = None        # unix time: when the oldest file that names something missing was written
+        self._gone = None        # {path: (hash, date, subject)}: their deletions, from one walk
+        self._shown = {}         # {commit: [(old, new)]}: renames, one `git show` per commit
 
     def exists(self, path, folder=""):
         base = re.split(r"[*?\[]", path)[0] if any(c in path for c in "*?[") else path
@@ -160,6 +170,36 @@ class Code:
         self.lookups += 1
         return git(args, self.root)
 
+    def prefetch(self):
+        """Every deletion of the missing paths, from one walk of the history instead of two per path. Only
+        changes since the instruction file was written count: its lines can't go stale before that, and on a
+        repo with a long history that bound is what keeps a hook inside its timeout."""
+        self._gone = {}
+        paths = sorted(self.wanted)[:MAX_PATHS]
+        if not paths or self.since is None:
+            return
+        out = self.git(["--literal-pathspecs", "log", "--no-renames", "--diff-filter=D", "--name-only",
+                        "--date=short", "--format=%x01%h%x09%ad%x09%s", "--since=%d" % self.since, "--"] + paths) or ""
+        commit = None
+        for line in out.splitlines():
+            if line.startswith("\x01"):
+                commit = tuple((line[1:].split("\t") + ["", ""])[:3])
+            elif line and commit:
+                for path in paths:
+                    if path not in self._gone and (line == path or line.startswith(path + "/")):
+                        self._gone[path] = commit
+
+    def renames(self, commit):
+        """(old, new) for each file a commit renamed."""
+        if commit not in self._shown:
+            pairs = []
+            for line in (self.git(["show", "-M", "--name-status", "--format=", commit]) or "").splitlines():
+                parts = line.split("\t")
+                if len(parts) == 3 and parts[0].startswith("R"):
+                    pairs.append((parts[1], parts[2]))
+            self._shown[commit] = pairs
+        return self._shown[commit]
+
 
 def _dir_move(path, pairs):
     """Where a folder went, from the renames of the files that were in it."""
@@ -197,19 +237,25 @@ def where_now(code, path):
         if len(same) == 1:
             return {"to": same[0] + ("/" if path.endswith("/") else ""), "how": "moved, not committed yet", "commit": None}
         return {"to": None, "how": "deleted, not committed yet", "commit": None}
-    if code.lookups >= MAX_LOOKUPS:
+    if code.collecting:
+        code.wanted.add(plain)
+        code.asked += 1
         return None
-    if not code.git(["log", "-1", "--format=%h", "--", plain]):
-        return None  # git never knew it: a word, not a path
-    gone = code.git(["log", "-1", "--no-renames", "--diff-filter=D", "--date=short", "--format=%h%x09%ad%x09%s", "--", plain])
-    if not gone:
-        return None
-    h, date, subject = (gone.split("\t") + ["", ""])[:3]
-    pairs = []
-    for line in (code.git(["show", "-M", "--name-status", "--format=", h]) or "").splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0].startswith("R"):
-            pairs.append((parts[1], parts[2]))
+    if code._gone is not None:
+        found = code._gone.get(plain)
+        if not found:
+            return None  # git never knew it (a word, not a path), or it went before the line was written
+        h, date, subject = found
+    else:
+        if code.lookups >= MAX_LOOKUPS:
+            return None
+        if not code.git(["log", "-1", "--format=%h", "--", plain]):
+            return None  # git never knew it: a word, not a path
+        gone = code.git(["log", "-1", "--no-renames", "--diff-filter=D", "--date=short", "--format=%h%x09%ad%x09%s", "--", plain])
+        if not gone:
+            return None
+        h, date, subject = (gone.split("\t") + ["", ""])[:3]
+    pairs = code.renames(h) if code.lookups < MAX_LOOKUPS else []
     to = next((new for old, new in pairs if old == plain), None)
     if to and path.endswith("/"):
         to += "/"
@@ -219,19 +265,37 @@ def where_now(code, path):
     return {"to": to, "how": "moved" if to else "deleted", "commit": commit}
 
 
+def _had_script(code, commit, fname, name):
+    """The package.json just before `commit` had a script called `name`."""
+    try:
+        before = json.loads(code.git(["show", "%s^:%s" % (commit, fname)]) or "{}")
+    except ValueError:
+        return False
+    return isinstance(before, dict) and name in (before.get("scripts") or {})
+
+
 def lost(code, kind, name, folder=""):
     """For a script or make target that is missing now but was there before: (evidence, closest)."""
     have = code.scripts(folder) if kind == "script" else code.targets(folder)
     if have is None or name in have:
         return None
-    if code.lookups >= MAX_LOOKUPS:
+    if code.collecting:
+        code.asked += 1
+        return None
+    if code.lookups >= MAX_LOOKUPS or (code._gone is not None and code.since is None):
         return None
     fname = os.path.join(folder, "package.json" if kind == "script" else "Makefile").replace(os.sep, "/")
     needle = ('"%s":' % name) if kind == "script" else ("%s:" % name)
-    hit = code.git(["log", "-1", "-S" + needle, "--date=short", "--format=%h%x09%ad%x09%s", "--", fname])
-    if not hit:
-        return None  # it was never there: a builtin, or another package
-    h, date, subject = (hit.split("\t") + ["", ""])[:3]
+    # -S finds every commit that changed how often the text appears; a dependency of the same name counts
+    # too (`pnpm vitest` runs a tool, not a script), so a commit counts only if it took away a script.
+    since = ["--since=%d" % code.since] if code.since is not None else []
+    hits = code.git(["log", "-3", "-S" + needle, "--date=short", "--format=%h%x09%ad%x09%s"] + since + ["--", fname])
+    for hit in (hits or "").splitlines():
+        h, date, subject = (hit.split("\t") + ["", ""])[:3]
+        if kind != "script" or _had_script(code, h, fname, name):
+            break
+    else:
+        return None  # it was never there: a builtin, a tool, or another package
     close = difflib.get_close_matches(name, sorted(have), n=1, cutoff=0.6)
     what = "script" if kind == "script" else "make target"
     return ('%s no longer has the %s `%s`; it was removed in %s (%s, "%s")'
@@ -268,9 +332,12 @@ def _check(code, ref, text, folder, extra_paths=()):
                     continue
             if code.exists(value, folder):
                 continue
-            where = where_now(code, value)
+            # A nested CLAUDE.md names paths from its own folder: packages/x/CLAUDE.md says `src/a.js`.
+            where = (folder and where_now(code, folder + "/" + value)) or where_now(code, value)
             if not where:
                 continue
+            if where["to"] and folder and where["to"].startswith(folder + "/") and not value.startswith(folder + "/"):
+                where = dict(where, to=where["to"][len(folder) + 1:])
             if where["to"]:
                 evidence = "`%s` %s to `%s`%s" % (value, where["how"], where["to"], " in " + where["commit"] if where["commit"] else "")
                 fix = "nsit update %s --from %s --to %s" % (ref, _q(value), _q(where["to"]))
@@ -297,10 +364,9 @@ def _lines(files, path):
     return files.read(path).splitlines()
 
 
-def scan(root, files, index):
-    """Every stale reference in the project's instructions, with its evidence and a suggested fix."""
-    code = Code(root)
-    items = []
+def _work(root, files, index):
+    """What the scan checks: (ref, text, folder, extra paths, file and line for blame, or the rule's time)."""
+    out = []
     for f in P.instruction_files(root):
         lines = _lines(files, f)
         folder = f.rsplit("/", 1)[0] if "/" in f and not f.startswith(".claude/") else ""
@@ -317,13 +383,65 @@ def scan(root, files, index):
                 continue
             if not s or P.comment_below(lines, i):
                 continue  # a kept rule: checked through its record below
-            items += _check(code, "%s:%d" % (f, i + 1), line, folder)
+            out.append(("%s:%d" % (f, i + 1), line, folder, (), (f, i + 1)))
     for rec in index.active():
         text = " ".join(x for x in (rec.get("text"), rec.get("why")) if x)
         extra = list(rec["scope"].get("paths") or []) + [a for a in rec.get("anchors") or [] if _is_path(_clean(a))]
-        items += _check(code, rec["id"], text + " " + " ".join("`%s`" % a for a in rec.get("anchors") or [] if " " in a),
-                        "", extra)
-        items += _drift(files, rec)
+        text += " " + " ".join("`%s`" % a for a in rec.get("anchors") or [] if " " in a)
+        out.append((rec["id"], text, "", extra, rec.get("when") or ""))
+    return out
+
+
+def _written(code, asking):
+    """Unix times that bound the history worth reading: when each instruction file with an asking line got
+    its oldest line (one blame per file; a line edited after a move must still find the move), and when each
+    asking rule was kept."""
+    times, by_file = [], set()
+    for where in asking:
+        if isinstance(where, tuple):
+            by_file.add(where[0])
+        elif where:
+            try:
+                times.append(calendar.timegm(time.strptime(where[:16], "%Y-%m-%dT%H:%M")))
+            except ValueError:
+                pass
+    for f in sorted(by_file):
+        out = code.git(["blame", "--line-porcelain", "--", through_link(code.root, f)]) or ""
+        sha, oldest = None, None
+        for line in out.splitlines():
+            if re.match(r"^[0-9a-f]{40} ", line):
+                sha = line[:40]
+            elif line.startswith("committer-time ") and sha and sha.strip("0"):  # a line not committed yet bounds nothing
+                t = int(line.split()[1])
+                oldest = t if oldest is None else min(oldest, t)
+        if oldest is not None:
+            times.append(oldest)
+    return times
+
+
+def scan(root, files, index):
+    """Every stale reference in the project's instructions, with its evidence and a suggested fix."""
+    code = Code(root)
+    work = _work(root, files, index)
+    # First pass: which lines name something missing that only history can explain, and since when it matters.
+    code.collecting, asking = True, []
+    for ref, text, folder, extra, where in work:
+        before = code.asked
+        _check(code, ref, text, folder, extra)
+        if code.asked > before:
+            asking.append(where)
+    code.collecting = False
+    if asking:
+        times = _written(code, asking)
+        code.since = min(times) - SLACK if times else None
+        code.prefetch()
+    items = []
+    for ref, text, folder, extra, where in work:
+        items += _check(code, ref, text, folder, extra)
+        if not isinstance(where, tuple):
+            rec = index.get(ref)
+            if rec:
+                items += _drift(files, rec)
     # Bottom of each file first, so a retire never shifts the line number of a fix still to come.
     items.sort(key=lambda it: (it["ref"].rsplit(":", 1)[0], -int(it["ref"].rsplit(":", 1)[1]) if ":" in it["ref"] else 0))
     return items[:MAX_ITEMS]
