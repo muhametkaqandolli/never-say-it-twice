@@ -357,6 +357,13 @@ Established by looking, on Fri 4 Dec 2026:
     - **keeps-failing ($0.09):** the clone has no remote, and an earlier session's `git log origin/master..HEAD` failure was saved by the plugin's own function. Session 1 ran it, it failed the same way, and Claude kept "Do not run `git log origin/master..HEAD` here while `git remote -v` prints nothing; check the remote first", with the failure as its source. Session 2 checked the remote instead and didn't run it.
       - **The first run failed ($0.11),** and the plugin wasn't at fault. Its note and its hold both reached Claude. My prompt said "No changes", which Claude took to cover keeping a rule too, and it offered the `nsit add` command for approval instead. That respects the person. The prompts now say "don't change any code", like the other scenarios.
     - **unused-rules ($0.09):** five kept rules and 34 recorded sessions, written the way the hooks write them. The release rule came up in session 32, and the storybook rule never did. Asked to retire rules that don't earn their place, Claude retired only the storybook rule ("did not come up in 35 sessions; the repo has no Storybook dependency, config or stories files"). It left the release rule, the block, the rule with an end and the project-wide rule.
+- **Demo rehearsal** (Sat 5 Dec, Sonnet, `claude -p`): the nine prompts of `docs/demo-script.md`, in their five sessions, on a clone built by `docs/demo.sh`. Follow-up prompts in a session used `--resume`. Every shot worked, $0.60 in all:
+  - **block:** the override was blocked by the hook;
+  - **folder rule:** the migration started with `-- Purpose:`;
+  - **ends and stale:** the i18n rule was retired at the next session start with the merge commit, and CLAUDE.md:59 was updated with `nsit update`;
+  - **keep clean:** the shadcn rule was moved out of CLAUDE.md with `--leave`, then replaced, with no second copy;
+  - **keeps failing:** the command was kept as r8, which `nsit check` lists.
+  - **What changed in the script:** `demo.sh move` was committing CLAUDE.md along with the refactor, and now commits only the refactor. For shot 7, the prompt note already names CLAUDE.md:71, so Claude goes straight to `nsit move` and `nsit replace` without an `nsit add` that stops. Claude kept the i18n rule as a moment rule, not a folder rule.
 
 ## Risks
 
@@ -439,7 +446,7 @@ Settled on build day:
     - that it makes no model or network calls (only local `git`);
     - the extensions.
 18. `./check` in WSL with every FAIL fixed. Read the work log for anything private.
-19. **You:** record the demo video, up to 3 minutes, screen only, on `veturo-app` (or the kit's practice app if the organisers publish one). Show something being caught, what the plugin kept and where it went. Host it on YouTube, Vimeo or Loom.
+19. **Script ready Sat 5 Dec, rehearsed: `docs/demo-script.md`, with `docs/demo.sh` for the clone. You:** record the demo video, up to 3 minutes, screen only, on `veturo-app` (or the kit's practice app if the organisers publish one). Show something being caught, what the plugin kept and where it went. Host it on YouTube, Vimeo or Loom.
 20. **Evening, you:** make the repo **public**. Then, from a fresh clone, test `/plugin marketplace add <owner>/<repo>` and `/plugin install never-say-it-twice` (the README's `--marketplace` form too).
 
 ### Wed 9 Dec: buffer until 09:00 CET

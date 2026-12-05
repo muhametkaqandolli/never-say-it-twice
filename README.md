@@ -236,7 +236,7 @@ solution/          the plugin: hooks, the nsit CLI (Python), the keep-rules skil
 .claude-plugin/    the marketplace entry that installs solution/
 tests/             unit tests
 scenarios/         live scenarios run through claude -p
-docs/              the design, the decisions and what the runs showed
+docs/              the design, the decisions, what the runs showed, and the demo video's script
 try-plugin         tries the plugin on another project, with nothing else of your setup
 check              checks the repo before hand-in
 .worklog/          the work log, one entry per reply while it was built
