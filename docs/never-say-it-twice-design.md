@@ -369,6 +369,12 @@ Established by looking, on Fri 4 Dec 2026:
   - **keep clean:** the shadcn rule was moved out of CLAUDE.md with `--leave`, then replaced, with no second copy;
   - **keeps failing:** the command was kept as r8, which `nsit check` lists.
   - **What changed in the script:** `demo.sh move` was committing CLAUDE.md along with the refactor, and now commits only the refactor. For shot 7, the prompt note already names CLAUDE.md:71, so Claude goes straight to `nsit move` and `nsit replace` without an `nsit add` that stops. Claude kept the i18n rule as a moment rule, not a folder rule.
+- **Second demo rehearsal** (Sat 5 Dec, after the commit guard and the missing-file fix; same runner, $0.67): every shot worked again. It also ran shot 8's guard commands, and logged what the SessionStart hook said in each session.
+  - **Shot 6's message is now seen:** session 4 opened with the system message "never-say-it-twice retired r4 (...): branch `feature/i18n-rewrite` was merged into `master` in <commit>", then the CLAUDE.md:59 note.
+  - **The guard step:** the shadcn rule (`--tool Edit --pattern 'src/components/ui/'` again) was checked and the db reset rule listed as not checked. The hand edit's commit was stopped, and the restore left the folder clean.
+  - **Different from the first rehearsal:** the i18n rule became a folder rule for `src/lib/i18n.ts`, not a moment rule. Either way, it is kept until the branch is merged. Shot 5's answer named the changed file this time.
+  - **Shot 3:** as in the first rehearsal, Claude offered the person two ways forward, both their call: run `! supabase db reset` themselves, or have Claude retire the rule first. It ended with `supabase migration up`. The script now says so.
+  - **A setup bug, fixed:** session 3 opened by flagging the migrations rule, kept one session earlier, as "never come up in the 33 sessions since". `demo.sh` had counted its 30 earlier sessions at the current time, and times are kept to the minute, so a rule kept in the same minute as the setup counted all 30. The setup now dates the storybook rule a month back and the earlier sessions one a day since. A rule kept just after setup is no longer flagged; only the storybook rule is.
 - **Long run, first run** (Sat 5 Dec, Sonnet, `scenarios/long_run.py`, $2.46 including the judge's $0.04):
   - **The setup:** one veturo-app clone and 21 sessions building booking receipts, with the person committing after each.
   - **The strict bar held:**

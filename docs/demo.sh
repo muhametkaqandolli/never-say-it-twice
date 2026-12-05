@@ -55,13 +55,28 @@ PY
   nsit add --rule 'Stories go next to their component, as Button.stories.tsx' \
     --why 'the designers browse them in place' --words storybook \
     --source 'demo setup: kept in an earlier session' >/dev/null
+  # Both are dated in the past, a month ago and then a session a day. Dated now, a rule kept in the same
+  # minute as this setup (shot 4's) would also count all 30 sessions, and be flagged as never coming up.
   python3 - "$here/solution" "$dest" <<'PY'
+import datetime
 import sys
 sys.path.insert(0, sys.argv[1])
+from nsit import places as P
+from nsit import rules as R
 from nsit import state
 from nsit.redact import Redactor
+root = sys.argv[2]
+now = datetime.datetime.now(datetime.timezone.utc)
+ago = lambda days: (now - datetime.timedelta(days=days)).strftime("%Y-%m-%dT%H:%MZ")
+files = P.Files(root)
+index = R.Index(root, files)
+rec = next(r for r in index.active() if r["text"].startswith("Stories go next to"))
+rec["when"] = ago(31)
+P.refresh(files, rec)
+index.save(Redactor(root))
+files.commit()
 for i in range(2, 32):
-    state.note_session(sys.argv[2], "earlier-session-%d" % i, Redactor(sys.argv[2]))
+    state.note_session(root, "earlier-session-%d" % i, Redactor(root), when=ago(32 - i))
 PY
 
   echo "Demo clone ready at $dest, on feature/receipts."
