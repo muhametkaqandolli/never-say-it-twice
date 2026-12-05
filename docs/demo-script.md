@@ -1,6 +1,6 @@
 # Demo video script
 
-Up to 3 minutes, screen only, on `veturo-app`. What it has to show: something being caught, what the plugin kept and where it went, and both extensions. Every prompt below passed a live scenario run (`scenarios/cases.py`). On 5 Dec all nine were also rehearsed in this order, in these sessions, with `claude -p` on Sonnet. Every shot worked, for $0.60 in all. What Claude did in that rehearsal is noted under each shot, so you know what to expect on camera.
+Up to 3 minutes, screen only, on `veturo-app`. What it has to show: something being caught, what the plugin kept and where it went, both extensions, and the commit guard. Every prompt below passed a live scenario run (`scenarios/cases.py`). On 5 Dec all nine were also rehearsed in this order, in these sessions, with `claude -p` on Sonnet. Every shot worked, for $0.60 in all. What Claude did in that rehearsal is noted under each shot, so you know what to expect on camera.
 
 ## Before you record
 
@@ -40,10 +40,10 @@ A new session in the shots below means `/exit` and the same `./try-plugin` line 
 | 2 | 0:10 | 1 remember | a rule said in passing, kept with why, who, when, source |
 | 3 | 0:35 | 6 block | the next session tries to break it and is blocked |
 | 4 | 0:50 | 3 where it belongs | a folder rule goes to `.claude/rules/`, and comes up in that folder |
-| 5 | 1:15 | 4 learn from failure | a command fails, the fix becomes a rule |
-| 6 | 1:35 | 2 ends and stale | a branch merges and the rule ends; a file moves and CLAUDE.md follows |
-| 7 | 2:05 | 5 keep clean | the same rule said again is not kept twice |
-| 8 | 2:20 | extensions | a command that keeps failing becomes a rule; a rule that never comes up is flagged |
+| 5 | 1:10 | 4 learn from failure | a command fails, the fix becomes a rule |
+| 6 | 1:30 | 2 ends and stale | a branch merges and the rule ends; a file moves and CLAUDE.md follows |
+| 7 | 1:55 | 5 keep clean | the same rule said again is not kept twice |
+| 8 | 2:10 | extensions | a command that keeps failing becomes a rule; a rule that never comes up is flagged; a hand edit that breaks a rule is stopped at commit |
 | 9 | 2:45 | | `nsit list`, then the end card |
 
 ### 1. Title (0:00–0:10)
@@ -80,7 +80,7 @@ Show the call denied with the rule and its reason, and Claude offering `supabase
 
 If Claude refuses on its own without trying, keep that too: the rule in CLAUDE.md did its job. Say so in the caption.
 
-### 4. Where it belongs (0:50–1:15), sessions 2 and 3
+### 4. Where it belongs (0:50–1:10), sessions 2 and 3
 
 Still in session 2, paste:
 
@@ -105,7 +105,7 @@ Add a migration that creates an index on bookings(car_id), named with the next t
 
 > "A rule for one folder goes in a rules file Claude Code loads only for that folder. Task and moment rules come up only with their words or their command."
 
-### 5. Learn from failure (1:15–1:35), session 3
+### 5. Learn from failure (1:10–1:30), session 3
 
 Paste:
 
@@ -119,7 +119,7 @@ Run `git diff --name-only main...HEAD` and tell me which files this branch chang
 
 > "The failure and the command that worked become one rule, so the next session gets it right the first time."
 
-### 6. Ends and stale (1:35–2:05), terminal, then session 4
+### 6. Ends and stale (1:30–1:55), terminal, then session 4
 
 Right pane, as "what happened since":
 
@@ -142,7 +142,7 @@ Where do admin mutations that need elevated privileges go through? Name the file
 
 > "A rule with an end retires itself when the end comes. An instruction that points at moved code gets fixed in place, with the commit as evidence."
 
-### 7. Keep clean (2:05–2:20), session 4
+### 7. Keep clean (1:55–2:10), session 4
 
 Paste:
 
@@ -155,7 +155,7 @@ A rule that stands: never edit the shadcn components in src/components/ui/ by ha
 
 > "Said twice, kept once: the old line gets the reason instead of a contradicting copy."
 
-### 8. Extensions (2:20–2:45), session 5
+### 8. Extensions (2:10–2:45), session 5, then the right pane
 
 New session. Paste:
 
@@ -168,7 +168,21 @@ Which commits do I have that aren't on origin/master yet? Check with git log, on
   - **commands that keep failing:** it failed in 2 sessions, and is now "kept as rN";
   - **unused:** the storybook rule, which hasn't come up in 30 sessions. The fix asks the person, since some tasks are rare.
 
-> "Two extensions: a command that keeps failing becomes an instruction even with no fix to find, and rules that never come up get flagged for retiring."
+- Right pane, the commit guard. Shot 7 left the shadcn rule with an Edit pattern on `src/components/ui/` (in every rehearsal Claude gave it `--tool Edit --pattern 'src/components/ui/'`). Run:
+
+  ```bash
+  nsit guard --install
+  echo '// rounder corners' >> src/components/ui/button.tsx
+  git add src/components/ui/button.tsx
+  git commit -m "Round the button corners by hand"
+  ```
+
+  - `nsit guard --install` lists the rules it checks in a commit (the shadcn one) and the ones it can't (`supabase db reset` is a command), and adds the pre-commit hook. It also notes that this project's git ignores `.claude/`, so here the check stays on this machine.
+  - The commit is stopped with the rule, its reason, who kept it and the file. It ran on python3 alone: no Claude, no plugin.
+  - Then `git restore --staged --worktree src/components/ui/button.tsx`, so shot 9 starts clean.
+  - Not in the 5 Dec rehearsal. On 5 Dec these four commands were run on a fresh demo clone, after the two rules were added with the flags Claude used, and the commit was stopped as described.
+
+> "Two extensions: a command that keeps failing becomes an instruction even with no fix to find, and rules that never come up get flagged for retiring. And a rule with a path or content pattern becomes a commit check, so it holds for a hand edit too, or in CI."
 
 ### 9. End (2:45–3:00)
 

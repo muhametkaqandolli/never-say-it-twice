@@ -6,6 +6,7 @@
   similar   list rules that say the same thing or speak about the same subject
   break     count a break of a rule (an action against it, or a correction from the person)
   enforce   give a rule a pattern the hooks can check, so breaking it is caught
+  guard     write the commit check built from the rules' patterns; --install runs it before each commit
   adopt     give a line a person wrote an id and bookkeeping
   list      list rules; show prints one rule in full
   failures  list failed commands the hooks saved, to keep a lesson from one with add --failure fN
@@ -19,11 +20,14 @@ Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 s
 
 import argparse
 import json
+import os
 import re
 import sys
 
 from . import ending as E
+from . import enforce as EN
 from . import failures as F
+from . import guard as G
 from . import places as P
 from . import stale as ST
 from . import tidy as T
@@ -59,7 +63,7 @@ def _merge_json(args):
     aliases = {"rule": "rule", "text": "rule", "why": "why", "who": "who", "source": "source",
                "source_kind": "source_kind", "paths": "paths", "words": "words", "on": "on",
                "until": "until", "until_text": "until_text", "anchors": "anchors", "anchor": "anchors",
-               "reason": "reason", "what": "what", "tool": "tool", "pattern": "pattern",
+               "reason": "reason", "what": "what", "tool": "tool", "pattern": "pattern", "content": "content",
                "block_first": "block_first", "force": "force", "correction": "correction", "failure": "failure"}
     for key, value in data.items():
         dest = aliases.get(key)
@@ -158,14 +162,22 @@ def _anchors(root, text, given):
 
 
 def _enforce_from(args):
-    if not getattr(args, "pattern", None):
+    pattern, content = getattr(args, "pattern", None), getattr(args, "content", None)
+    if not (pattern or content):
         if getattr(args, "block_first", False):
-            raise Fail("--block-first needs --pattern (and --tool) to know what to block")
+            raise Fail("--block-first needs --pattern or --content (and --tool) to know what to block")
         return None
-    _check_regex(args.pattern, "--pattern")
-    tool = (getattr(args, "tool", None) or "Bash").strip()
-    return {"tool": tool, "pattern": args.pattern, "block_first": bool(getattr(args, "block_first", False)),
-            "since": now_iso() if getattr(args, "block_first", False) else None}
+    for value, flag in ((pattern, "--pattern"), (content, "--content")):
+        if value:
+            _check_regex(value, flag)
+    tool = (getattr(args, "tool", None) or ("Edit" if content else "Bash")).strip()
+    if content and tool not in EN.EDIT_TOOLS:
+        raise Fail("--content catches a line an edit adds, so it goes with --tool Edit (or Write), not %s" % tool)
+    rec = {"tool": tool, "pattern": pattern or "", "block_first": bool(getattr(args, "block_first", False)),
+           "since": now_iso() if getattr(args, "block_first", False) else None}
+    if content:
+        rec["content"] = content
+    return rec
 
 
 # ---------- context ----------
@@ -185,7 +197,7 @@ class Ctx:
         # Safety net: every file the plugin owns passes the filter as a whole before it is written.
         # (Lines it adds to a person's CLAUDE.md come from records that were filtered already.)
         for path, text in list(self.files.pending.items()):
-            if text and path.startswith((STATE_DIR, RULES_DIR)) and not path.endswith(".json"):
+            if text and path.startswith((STATE_DIR, RULES_DIR)) and not path.endswith((".json", ".py")):
                 self.files.pending[path] = self.redactor.text(text)
         if not self.args.dry_run:
             self.files.commit()
@@ -464,7 +476,7 @@ def cmd_break(ctx, args):
     ctx.changes += P.refresh(ctx.files, rec)
     ctx.save()
     if e and e.get("since"):
-        status = "From now on the hooks block %s calls matching /%s/ with this rule and its reason." % (e["tool"], e["pattern"])
+        status = "From now on the hooks block %s with this rule and its reason." % R.enforce_what(e)
     elif e:
         status = "The hooks remind on this break; from the next one they block it."
     else:
@@ -478,8 +490,8 @@ def cmd_break(ctx, args):
 def cmd_enforce(ctx, args):
     rec, line = ctx.resolve(args.ref)
     rec = _adopt_if_line(ctx, rec, line)
-    if not args.pattern:
-        raise Fail("--pattern is required")
+    if not (args.pattern or args.content):
+        raise Fail("--pattern (a command or path) or --content (a line an edit adds) is required")
     enforce = _enforce_from(args)
     n = len(rec.get("breaks") or [])
     if n >= 2 and not enforce["since"]:
@@ -488,6 +500,45 @@ def cmd_enforce(ctx, args):
     ctx.changes += P.refresh(ctx.files, rec)
     ctx.save()
     _print_changes(ctx, "%s is now checked: %s" % (rec["id"], R.enforce_label(rec)))
+    return EXIT_OK
+
+
+def cmd_guard(ctx, args):
+    G.refresh(ctx.files, ctx.index.rules, force=True)
+    ctx.save()
+    checked, skipped = G.split(ctx.index.rules)
+    print("%s %s. It checks %s" % (
+        "Would write" if ctx.args.dry_run else "Wrote", G.GUARD,
+        "%d kept rule%s in each commit:" % (len(checked), "" if len(checked) == 1 else "s") if checked
+        else "no rules yet: none has a path or content pattern a commit can show."))
+    for r in checked:
+        what = "lines added matching /%s/" % r["content"] + (" in /%s/" % r["path"] if r["path"] else "") \
+            if r["content"] else "changes to files matching /%s/" % r["path"]
+        print('  %-5s %s: "%s"' % (r["id"], what, r["text"]))
+    if skipped:
+        print("Not checked in a commit (%s):" % ", ".join(sorted({r["reason"] for r in skipped})))
+        for r in skipped:
+            print('  %-5s "%s"' % (r["id"], r["text"]))
+    print("Run it: python3 %s   (in CI: --range origin/main...HEAD)" % G.GUARD)
+    if G.ignored(ctx.root):
+        print("Note: git ignores %s here, so the check stays on this machine and is not shared with the team." % G.GUARD)
+    if not args.install:
+        print("`nsit guard --install` runs it before every commit.")
+        return EXIT_OK
+    if ctx.args.dry_run:
+        print("Would add a git pre-commit hook that runs it.")
+        return EXIT_OK
+    state, path = G.install(ctx.root)
+    if path:  # shown from the project, so a home folder stays off screen
+        rel = os.path.relpath(path, ctx.root)
+        path = path if rel.startswith("..") else rel.replace(os.sep, "/")
+    if state == "no-git":
+        raise Fail("not a git repository, so there is no pre-commit hook to add")
+    if state == "theirs":
+        print("%s is already there and is not ours, so it was left alone. Add this line to it:" % path)
+        print("  python3 %s || exit 1" % G.from_top(ctx.root))
+        return EXIT_USAGE
+    print(("Added the pre-commit hook: %s" if state == "written" else "The pre-commit hook is already in place: %s") % path)
     return EXIT_OK
 
 
@@ -520,12 +571,12 @@ def cmd_failures(ctx, args):
     if args.repeated:
         _print_repeating(ctx, F.repeating(ctx.root, ctx.index)[:args.last])
         return EXIT_OK
-    items =[f for f in F.all_failures(ctx.root) if args.all or not f.get("code")][-args.last:]
+    items = [f for f in F.all_failures(ctx.root) if args.all or not F.no_lesson(f)][-args.last:]
     if not items:
         print("No failed commands saved.")
         return EXIT_OK
     for f in items:
-        print("%s  %s  `%s`%s" % (f["id"], f["when"], f["command"][:120], "  (code failure)" if f.get("code") else ""))
+        print("%s  %s  `%s`%s" % (f["id"], f["when"], f["command"][:120], "  (code failure)" if f.get("code") else "  (a missing file)" if f.get("missing") else ""))
         print("      %s" % (f.get("error") or "no error text")[:200])
     return EXIT_OK
 
@@ -734,6 +785,7 @@ def _rule_flags(p, replace=False):
     p.add_argument("--anchor", dest="anchors", action="append", help="a path, command or name the rule depends on")
     p.add_argument("--tool", help="tool the enforcement pattern checks (default Bash)")
     p.add_argument("--pattern", help="regex that catches a break in the tool's command or path")
+    p.add_argument("--content", help="regex that catches a break in a line an edit adds (tool Edit; --pattern narrows the paths)")
     p.add_argument("--block-first", dest="block_first", action="store_true", help="block from the first break (destructive actions)")
     p.add_argument("--file", help="instruction file for a project-wide rule (default CLAUDE.md)")
     p.add_argument("--json", help="read fields from a JSON object: - for stdin, or a file path")
@@ -772,6 +824,7 @@ def build_parser():
     p.add_argument("--correction", action="store_true", help="the person corrected Claude")
     p.add_argument("--tool")
     p.add_argument("--pattern")
+    p.add_argument("--content")
     p.add_argument("--block-first", dest="block_first", action="store_true")
     p.add_argument("--json")
     p.set_defaults(func=cmd_break)
@@ -779,10 +832,15 @@ def build_parser():
     p = sub.add_parser("enforce", help="give a rule a pattern the hooks check")
     p.add_argument("ref")
     p.add_argument("--tool")
-    p.add_argument("--pattern")
+    p.add_argument("--pattern", help="regex for the command (Bash) or the path (Edit)")
+    p.add_argument("--content", help="regex for a line an edit adds")
     p.add_argument("--block-first", dest="block_first", action="store_true")
     p.add_argument("--json")
     p.set_defaults(func=cmd_enforce)
+
+    p = sub.add_parser("guard", help="write the commit check built from the rules' patterns")
+    p.add_argument("--install", action="store_true", help="also add a git pre-commit hook that runs it")
+    p.set_defaults(func=cmd_guard)
 
     p = sub.add_parser("adopt", help="give a line a person wrote an id")
     p.add_argument("ref", help="FILE:LINE")

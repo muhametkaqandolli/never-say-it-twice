@@ -1,0 +1,196 @@
+#!/usr/bin/env python3
+"""Checks a commit against this project's kept rules (never-say-it-twice).
+
+Generated from the rules the plugin keeps. `nsit` rewrites it whenever a rule with a pattern is
+added, replaced, enforced or retired, so change the rules, not this file. It needs python3 and git.
+
+  python3 .claude/never-say-it-twice/guard.py                    the staged changes (the pre-commit hook)
+  python3 .claude/never-say-it-twice/guard.py --range A...B      the changes between two commits (CI)
+  python3 .claude/never-say-it-twice/guard.py --list             what it checks and what it can't
+
+It checks two kinds of pattern: a path pattern on an Edit or Write rule (no change may touch a
+matching file) and a content pattern (no added line may match). A pattern for commands has nothing
+to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
+"""
+
+import os
+import re
+import subprocess
+import sys
+
+RULES = []  # filled in by nsit
+SKIPPED = []  # filled in by nsit
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+SHOWN = 5  # matching lines shown per rule
+
+
+class GitError(Exception):
+    pass
+
+
+def _fix_env():
+    """Run git from the project folder, keeping what a hook's own git told us about the repo."""
+    here = os.getcwd()
+    for name in ("GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE"):
+        if os.environ.get(name):
+            os.environ[name] = os.path.abspath(os.path.join(here, os.environ[name]))
+    if os.environ.get("GIT_DIR") and not os.environ.get("GIT_WORK_TREE"):
+        os.environ["GIT_WORK_TREE"] = here  # git's own rule when only GIT_DIR is set
+    os.chdir(ROOT)
+
+
+def git(*args):
+    p = subprocess.run(["git", "-c", "core.quotepath=off"] + list(args),
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if p.returncode:
+        raise GitError("git %s: %s" % (args[0], p.stderr.decode("utf-8", "replace").strip()))
+    return p.stdout.decode("utf-8", "replace")
+
+
+def _unquote(name):
+    """A path git wrote in C-style quotes (it does for odd characters)."""
+    name = name.rstrip("\t")
+    if not (name.startswith('"') and name.endswith('"')):
+        return name
+    out, i, s = bytearray(), 0, name[1:-1]
+    simple = {"n": 10, "t": 9, '"': 34, "\\": 92, "a": 7, "b": 8, "f": 12, "r": 13, "v": 11}
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s):
+            if s[i + 1] in simple:
+                out.append(simple[s[i + 1]])
+                i += 2
+                continue
+            if s[i + 1:i + 4].isdigit():
+                out.append(int(s[i + 1:i + 4], 8))
+                i += 4
+                continue
+        out += c.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def _prefix():
+    top = git("rev-parse", "--show-toplevel").strip()
+    rel = os.path.relpath(os.path.realpath(ROOT), os.path.realpath(top)).replace(os.sep, "/")
+    return "" if rel == "." else rel + "/"
+
+
+def _ours(path, prefix):
+    """The path relative to the project, or None when the change is outside it."""
+    if not path.startswith(prefix):
+        return None
+    return path[len(prefix):]
+
+
+def changes(diff_range=None):
+    """({path: status}, {path: [(line number, added line)]}) for the change, relative to the project."""
+    base = ["diff", "--no-renames", "--no-color", "--no-ext-diff"] + ([diff_range] if diff_range else ["--cached"])
+    prefix = _prefix()
+    touched = {}
+    fields = git(*(base + ["--name-status", "-z"])).split("\0")
+    for status, path in zip(fields[0::2], fields[1::2]):
+        p = _ours(path, prefix)
+        if p is not None and status:
+            touched[p] = {"A": "added", "D": "deleted"}.get(status[0], "changed")
+    added, path, n, header = {}, None, 0, True
+    for line in git(*(base + ["-U0", "--src-prefix=a/", "--dst-prefix=b/"])).split("\n"):
+        if line.startswith("diff --git "):
+            path, header = None, True
+        elif header and line.startswith("+++ "):
+            name = _unquote(line[4:])
+            path = _ours(name[2:], prefix) if name.startswith("b/") else None
+        elif line.startswith("@@"):
+            header = False
+            m = re.match(r"@@ -\S+ \+(\d+)", line)
+            n = int(m.group(1)) if m else 0
+        elif not header and path is not None and line.startswith("+"):
+            added.setdefault(path, []).append((n, line[1:]))
+            n += 1
+    return touched, added
+
+
+def broken(touched, added):
+    """[(rule, [what was found])] for every rule the change breaks."""
+    out = []
+    for rule in RULES:
+        where = re.compile(rule["path"]) if rule.get("path") else None
+        found = []
+        if rule.get("content"):
+            what = re.compile(rule["content"])
+            for path in sorted(added):
+                if where and not where.search(path):
+                    continue
+                found += ["%s:%d  + %s" % (path, n, text.strip()[:120]) for n, text in added[path] if what.search(text)]
+        else:
+            found = ["%s (%s)" % (path, touched[path]) for path in sorted(touched) if where.search(path)]
+        if found:
+            out.append((rule, found))
+    return out
+
+
+def report(hits):
+    lines = ["never-say-it-twice: this change breaks %s, so it was stopped." %
+             ("a kept rule" if len(hits) == 1 else "%d kept rules" % len(hits)), ""]
+    for rule, found in hits:
+        lines.append('%s: "%s"' % (rule["id"], rule["text"]))
+        if rule.get("why"):
+            lines.append("  Why: " + rule["why"])
+        lines.append("  Kept by %s on %s in %s." % (rule.get("who") or "the team", rule.get("when") or "?", rule.get("file") or "the kept rules"))
+        lines += ["  " + f for f in found[:SHOWN]]
+        if len(found) > SHOWN:
+            lines.append("  ... and %d more" % (len(found) - SHOWN))
+        lines.append("")
+    lines.append("Change it so it keeps the rule. If a rule no longer fits, change it with `nsit replace` or "
+                 "`nsit retire` (this check is rewritten); `git commit --no-verify` skips the check once.")
+    return "\n".join(lines)
+
+
+def listing():
+    lines = ["Checked in each commit:" if RULES else "No kept rule has a pattern a commit can show."]
+    for r in RULES:
+        what = ("lines added matching /%s/" % r["content"]) + (" in files matching /%s/" % r["path"] if r.get("path") else "") \
+            if r.get("content") else "changes to files matching /%s/" % r["path"]
+        lines.append('  %-5s %s: "%s"' % (r["id"], what, r["text"]))
+    if SKIPPED:
+        lines.append("Not checked (a commit can't show these):")
+        lines += ['  %-5s %s: "%s"' % (r["id"], r["reason"], r["text"]) for r in SKIPPED]
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, ValueError):
+            pass
+    if argv[:1] in (["-h"], ["--help"]):
+        print(__doc__.strip())
+        return 0
+    if argv[:1] == ["--list"]:
+        print(listing())
+        return 0
+    diff_range = None
+    if argv[:1] == ["--range"] and len(argv) == 2:
+        diff_range = argv[1]
+    elif argv:
+        print("usage: guard.py [--range A...B | --list]", file=sys.stderr)
+        return 2
+    if not RULES:
+        return 0
+    _fix_env()
+    try:
+        hits = broken(*changes(diff_range))
+    except GitError as e:
+        print("never-say-it-twice guard: %s" % e, file=sys.stderr)
+        return 2
+    if hits:
+        print(report(hits), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

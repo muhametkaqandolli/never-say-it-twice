@@ -217,7 +217,7 @@ def post_tool_use_failure(data, root):
     redactor = Redactor(root)
     item = failures.record_failure(root, data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {},
                                    data.get("error") or "", index.revision, redactor, index=index)
-    if not item or item["code"]:
+    if not item or failures.no_lesson(item):
         return None
     return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure",
                                    "additionalContext": redactor.text(failures.failure_note(item))}}

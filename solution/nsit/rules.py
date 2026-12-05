@@ -8,6 +8,7 @@ import json
 import os
 import re
 
+from . import guard as G
 from .util import STATE_DIR, clean_text, read_text, sentence
 
 INDEX = STATE_DIR + "/index.json"
@@ -43,7 +44,7 @@ def new_record(rid, text, why, who, when, source, paths=None, words=None, tools=
         },
         "until": until,                       # {"kind", "value", "text"} or None
         "anchors": list(anchors or []),
-        "enforce": enforce,                   # {"tool", "pattern", "block_first", "since"} or None
+        "enforce": enforce,                   # {"tool", "pattern", "content"?, "block_first", "since"} or None
         "breaks": [],                         # [{"when", "what", "kind"}]
         "status": "active",                   # active | retired | superseded | stale
         "place": None,                        # inline | rules | store
@@ -94,7 +95,15 @@ def enforce_label(rec):
         how += " (blocks from the first time)" if e.get("block_first") else " after %d breaks" % n
     else:
         how = "reminds on a break (%d so far); blocks from the second" % n
-    return "%s matching /%s/: %s" % (e["tool"], e["pattern"], how)
+    return "%s: %s" % (enforce_what(e), how)
+
+
+def enforce_what(e):
+    """What a rule's pattern catches: a command or path, or a line an edit adds."""
+    if e.get("content"):
+        what = "%s adding a line matching /%s/" % (e["tool"], e["content"])
+        return what + (" in paths matching /%s/" % e["pattern"] if e.get("pattern") else "")
+    return "%s matching /%s/" % (e["tool"], e["pattern"])
 
 
 class Index:
@@ -139,6 +148,7 @@ class Index:
         self.data["revision"] = self.revision + 1
         clean = redactor.obj(self.data)
         self.files.write(INDEX, json.dumps(clean, indent=2, ensure_ascii=False) + "\n")
+        G.refresh(self.files, clean["rules"])  # the commit check follows the rules it is built from
 
 
 def load_last_prompt(root):

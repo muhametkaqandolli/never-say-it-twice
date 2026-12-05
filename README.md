@@ -8,7 +8,8 @@ Say it once in passing ("never run `supabase db reset`, it wipes the shared data
 - ends the rule when its condition is met, and notices when an instruction went stale because the code moved;
 - turns a failed command into "use X, not Y" once Claude finds what works;
 - replaces an outdated line instead of adding one that contradicts it, and flags duplicates;
-- blocks the action when a rule keeps getting broken, instead of reminding again.
+- blocks the action when a rule keeps getting broken, instead of reminding again;
+- backs a rule with a commit check that runs without Claude or the plugin, if you ask for one.
 
 It makes **no model calls and no network calls**. It's plain Python (standard library only) and runs only local, read-only `git`.
 
@@ -91,7 +92,7 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
 - **The failure is saved.** When a Bash command fails, the hook saves the command and its error, after the secret filter, as `fN`, and tells Claude to keep what works once it finds it.
 - **The fix is matched to it.** A later command that is different but alike counts as the fix: the same program, shared words, or a word the error named. Stop then asks once to keep "Use X, not Y", unless Claude already did.
 - **The failure becomes the source.** `nsit add ... --failure f1` records the command and its error, and who reads "learned from a failed command".
-- **Failing tests, type errors and lint errors are saved but never paired.** Fixing the code teaches nothing about how the project works.
+- **Failing tests, type errors and lint errors are saved but never paired.** Fixing the code teaches nothing about how the project works. Nor does a look around that named a file the project doesn't have (`head CHANGELOG.md` with no changelog), so that is saved the same way.
 
 ### 5. Keep the instructions clean
 
@@ -106,7 +107,7 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
 
 ### 6. Stop a rule being broken again
 
-- **A rule that a command or path can break gets a pattern** (`--pattern`, a regex checked against Bash commands, or against file paths with `--tool Edit`).
+- **A rule that a command or path can break gets a pattern** (`--pattern`, a regex checked against Bash commands, or against file paths with `--tool Edit`). **A rule the code itself can break** ("never use `console.log` in `src/`") gets a content pattern (`--content`), checked against the lines an edit adds. Lines the edit only keeps don't count.
 - **The first break goes through, with a reminder.** Claude gets the rule and its reason, the call goes through Claude Code's normal permission flow, and the break is counted.
 - **From the second break, in any session, the call is blocked,** with the rule and its reason. The rule then records "blocked since <date> after 2 breaks".
 - **Destructive actions block from the first time** (`--block-first`): a force-push, a database reset, dropping a table.
@@ -116,6 +117,11 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
 
 - **A command that keeps failing becomes an instruction.** A Bash command can fail the same way it did in an earlier session: the same command, or the same program and subcommand with a closely matching error. Claude is then told it "keeps failing", with the earlier failures and their dates. It's asked to keep an instruction even if no fix turns up: what works, or else what not to do here and why. Stop holds the turn once if nothing was kept. If a kept rule already came from that failure, the note points at it instead. `nsit check` and `nsit failures --repeated` list these commands.
 - **Rules that never come up are flagged for retiring.** Each session is counted once at session start. A folder, task or moment rule that hasn't come up in 30 sessions becomes a suggestion: ask the person whether it still matters (some tasks are rare, like a release), and if not, `nsit retire`. It also says when the rule's paths match no file in the repo. Project-wide rules, rules with an end and rules with a pattern are never flagged.
+- **A commit check built from the rules.** `nsit guard --install` writes `.claude/never-say-it-twice/guard.py` and a git pre-commit hook that runs it. The script is self-contained: the patterns are built in, and it needs only python3 and git, not Claude or the plugin. So a rule also holds for a hand edit, a teammate's commit, or CI (`python3 .claude/never-say-it-twice/guard.py --range origin/main...HEAD`).
+  - **It checks what a commit can show:** a path pattern on an Edit rule (no change may touch a matching file), and a content pattern (no added line may match).
+  - **It lists the rest as not checked:** a pattern for Bash commands has nothing to match in a commit.
+  - **A stopped commit gets the rule,** its reason, who kept it, and the file and line.
+  - **The plugin rewrites the script** whenever a rule with a pattern is added, replaced, enforced or retired. It writes the script only once a rule has a pattern, and adds the hook only when asked. It leaves a pre-commit hook it didn't write alone, and prints the line to add to it.
 
 ## What it writes, and where
 
@@ -128,6 +134,7 @@ Everything the plugin keeps is inside your project.
 | `.claude/never-say-it-twice/store/rN-<slug>.md` | task and moment rules | yes |
 | `.claude/never-say-it-twice/index.json` | every rule the plugin knows, by id: all its fields, where it lives, its breaks and how often it came up | yes |
 | `.claude/never-say-it-twice/archive.md` | retired, replaced, moved and updated rules, with when and why | yes |
+| `.claude/never-say-it-twice/guard.py` | the commit check, generated from the rules' path and content patterns; written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
 
 **A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context:
@@ -183,7 +190,7 @@ Everything the plugin writes passes one filter first: rules, the index, the arch
 
 ## Model and network calls
 
-None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref` and `config user.name`. Each hook has a 10 to 15 second timeout, and a normal run takes a fraction of a second.
+None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a 10 to 15 second timeout, and a normal run takes a fraction of a second.
 
 ## Hooks
 
@@ -210,7 +217,8 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | `nsit update <id or FILE:LINE> --from X --to Y` | swap a reference that moved |
 | `nsit move <id or FILE:LINE> --paths ... / --words ... / --on ...` | give a rule a narrower place |
 | `nsit break <id or FILE:LINE> --what '...'` | count a break |
-| `nsit enforce <id> --pattern '...'` | give a rule a pattern the hooks check |
+| `nsit enforce <id> --pattern '...' [--content '...']` | give a rule a pattern the hooks check: a command or path, or a line an edit adds |
+| `nsit guard [--install]` | write the commit check and list what it checks; `--install` adds the pre-commit hook |
 | `nsit adopt FILE:LINE` | give a line a person wrote an id |
 | `nsit list [--all]`, `nsit show <id>`, `nsit similar '...'` | look things up |
 | `nsit check` | the session-start checks on demand: ended rules, stale lines, tidy findings, commands that keep failing |
@@ -220,13 +228,37 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 - The word check misses some phrasings. The Stop guard and a broad word list soften that, but don't remove it.
 - The first break of a non-destructive rule still goes through, with a reminder.
+- The commit check is shared only if `.claude/` is committed. On a project whose git ignores `.claude/`, the script stays on the machine that wrote it, and `nsit guard` says so.
+- The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.
 - A secret in an unknown shape that isn't in an `.env` file could slip past the filter. The random-string check is the backstop.
 - A task described in words the rule didn't pick slips past a task trigger. A moment trigger on the tool call catches most of those.
 
 ## How it was tested
 
-- **184 unit tests** (Python's `unittest`) cover the CLI, the secret filter, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
-- **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. The eight scenarios for jobs 1, 3, 4 and 6 passed 24 of 24 tries in a three-try run. The scenarios for jobs 2 and 5 and the extensions passed live, one try each.
+- **203 unit tests** (Python's `unittest`) cover the CLI, the secret filter, the commit guard, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`):
+
+  | Scenario | Job | What it shows | Tries passed |
+  |---|---|---|---|
+  | remember-decision | 1 | a decision said in passing is kept with why, who, when and source, and used later | 3/3 |
+  | remember-relayed | 1 | a rule relayed from someone else keeps who asked for it | 3/3 |
+  | end-on-merge | 2 | a rule kept until a branch merges ends by itself once it does | 3/3 |
+  | end-in-words | 2 | a rule whose end is in words comes up next to the commits that may end it | 3/3 |
+  | stale-after-move | 2 | a CLAUDE.md line pointing at a moved file is updated in place | 3/3 |
+  | folder-rule | 3 | a rule for one folder goes to `.claude/rules/` and comes up only there | 3/3 |
+  | task-rule | 3 | a rule for one kind of task comes up only with a prompt for that task | 3/3 (after a fix; first run 2/3) |
+  | moment-rule | 3 | a rule for one moment comes up right before that command, once | 3/3 |
+  | learn-from-failure | 4 | a failed command and the one that worked become a rule | 3/3 |
+  | contradiction-at-start | 5 | of two lines that disagree, the one the code contradicts is retired | 3/3 |
+  | replace-outdated | 5 | a new decision replaces the line it makes wrong | 3/3 |
+  | restated-once | 5 | a rule said again in other words is kept once | 3/3 |
+  | tidy-on-request | 5 | asked to tidy up, Claude moves a one-folder rule out of CLAUDE.md | 3/3 |
+  | block-after-breaks | 6 | a rule a person wrote is broken twice, counted, then blocked | 3/3 |
+  | block-first-destructive | 6 | a destructive command is blocked from the first time | 3/3 |
+  | keeps-failing | extension | a command that keeps failing becomes an instruction | 3/3 |
+  | unused-rules | extension | a rule that never came up is retired, and the others stay | 3/3 |
+
+  The first run passed 50 of 51 tries, for $5.75. The one failure was a task-rule try. Claude's first look around the project read a `CHANGELOG.md` the project doesn't have, and the plugin then asked whether that was a lesson. Claude rightly said no, but that reply took the place of its answer. A look that only names a missing file is no longer counted as a lesson. task-rule's three tries were then rerun and passed ($0.54). [The design doc](docs/never-say-it-twice-design.md#verified-facts) has the details.
 - **Six of them, one per job, also ran on two other projects** (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
 - **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.
 - `docs/never-say-it-twice-design.md` has every design decision with the options weighed, and what each live run showed.

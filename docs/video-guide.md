@@ -178,18 +178,18 @@ Work through the steps in this order. Each step builds on the one before.
 
 ### Cut list per shot
 
-Times and voice lines come from the demo script's table. If Monday's work adds the `guard.py` moment to shot 8, take the extra seconds from shots 4 and 6.
+Times and voice lines come from the demo script's table. Shot 8 has the `guard.py` moment, so its extra 10 seconds come from shots 4 and 6.
 
 | Shot | Label | Keep at 1x | Zoom in on | Length |
 |---|---|---|---|---|
 | 1 | none | the install command | the install command | 10 s |
 | 2 | Job 1 · Remember | Claude's `nsit add` call and your approval; `tail -5 CLAUDE.md` | the rule and the comment under it | 25 s |
 | 3 | Job 6 · Block | the denied call with its reason; Claude offering `supabase migration up` | the deny message | 15 s |
-| 4 | Job 3 · Where it belongs | the `head -4` of the rules file; the new migration's first line | `paths:`; `-- Purpose:` | 25 s |
+| 4 | Job 3 · Where it belongs | the `head -4` of the rules file; the new migration's first line | `paths:`; `-- Purpose:` | 20 s |
 | 5 | Job 4 · Learn from failure | the failure; the `nsit add --failure` call; `nsit show` | "learned from a failed command" | 20 s |
-| 6 | Job 2 · Ends and stale | the message at session start; the `nsit update` call; the archive | the retire message; the before and after in the archive | 30 s |
+| 6 | Job 2 · Ends and stale | the message at session start; the `nsit update` call; the archive | the retire message; the before and after in the archive | 25 s |
 | 7 | Job 5 · Keep clean | the `nsit move --leave` and `nsit replace` calls; the `grep` output | the `grep` output | 15 s |
-| 8 | Extensions | the failure and the rule kept from it; `nsit check` | both `nsit check` sections | 25 s |
+| 8 | Extensions | the failure and the rule kept from it; `nsit check`; the stopped commit | both `nsit check` sections; the guard's message | 35 s |
 | 9 | none | `nsit list`; the closing GitHub clip with the overlay | the scope column of `nsit list` | 15 s |
 
 ## 5. Privacy check before upload

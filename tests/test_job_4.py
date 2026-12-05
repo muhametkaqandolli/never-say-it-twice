@@ -121,6 +121,26 @@ class Hooks(unittest.TestCase):
         code, out, _ = self.p.run("failures", "--all")
         self.assertIn("(code failure)", out)
 
+    def test_a_look_that_named_a_missing_file_is_saved_but_never_paired(self):
+        """Seen in the 17x3 run: a look around read a CHANGELOG.md the project doesn't have, the next look
+        worked, and the Stop hold's "nothing to keep" became the session's last message instead of the answer."""
+        look = "cat package.json; head -30 CHANGELOG.md; git tag --sort=-creatordate | head -5; ls .github/workflows 2>/dev/null"
+        out = self.fail(look, 'Exit code 2\n{\n  "name": "app"\n}\nhead: cannot open \'CHANGELOG.md\' for reading: '
+                              "No such file or directory\nv0.1.0")
+        self.assertIsNone(out)
+        self.assertTrue(self.saved()[0]["missing"])
+        self.ok("git tag; git ls-files | grep -i changelog; ls supabase/migrations | tail -5")
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))
+        code, out, _ = self.p.run("failures", "--all")
+        self.assertIn("(a missing file)", out)
+
+    def test_a_missing_file_beside_another_error_is_still_a_lesson(self):
+        for error in ("python3: can't open file '/app/scripts/seed.py': [Errno 2] No such file or directory",
+                      "cat: .nvmrc: No such file or directory\nfatal: ambiguous argument 'main': unknown revision",
+                      "ls: cannot access 'dist': No such file or directory\nbash: pnpm: command not found"):
+            with self.subTest(error):
+                self.assertFalse(F.looks_like_missing_file("Exit code 1\n" + error))
+
     def test_a_fix_with_no_failure_writes_nothing(self):
         self.ok("git status -s")
         self.assertFalse(self.p.exists(".claude/never-say-it-twice/.state/sessions"))

@@ -29,7 +29,7 @@ When a note says a command **keeps failing** (it failed the same way in an earli
   - a moment before a command or edit: `--on 'Bash:git push'` or `--on 'Edit:supabase/migrations/'` (a regex). The first matching call in a session is held once with the rule, then goes through;
   - "only when X" or "when we X" is a task or a moment, not project-wide.
 - **until**, when the rule has an end: `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:src/new-api`, `path-gone:legacy/`, `date:2026-12-31`, or in words with `--until-text`. Prefer a checkable end: the hooks retire the rule themselves when it comes. `nsit add` refuses an end that has already come.
-- **pattern** (`--pattern`), when the rule says something must not happen and a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables. A step to do before something ("run the tests before pushing") is a moment (`--on`), not a pattern.
+- **pattern** (`--pattern`), when the rule says something must not happen and a break would show in a command or a path: a regex, checked against Bash commands, or against file paths with `--tool Edit`. When the break shows in the code written instead ("never use console.log in src/"), use `--content` for the line an edit adds, with `--pattern` for the paths if it holds in some folders only. The first break is reminded; from the second, the call is blocked. Add `--block-first` for destructive actions: force-pushing, deleting data, dropping tables. A step to do before something ("run the tests before pushing") is a moment (`--on`), not a pattern.
 
 One command, each value in single quotes:
 
@@ -67,6 +67,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 
 - `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. Add `--pattern` so the hooks catch it next time. A line a person wrote gets an id first.
 - `nsit enforce r3 --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
+- `nsit guard --install`: only when the person asks for a commit or CI check. It writes `.claude/never-say-it-twice/guard.py` from the rules' path and content patterns, and a git pre-commit hook that runs it. The plugin keeps the script up to date as rules change.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.
 - `nsit similar "<text>"`, `nsit list`, `nsit show r3`.
 

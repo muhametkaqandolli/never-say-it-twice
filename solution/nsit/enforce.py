@@ -1,8 +1,9 @@
 """Job 6: stop a rule being broken again.
 
-A rule with an enforcement pattern is checked before every matching tool call. The first break
-goes through with a reminder and is counted; from the second break, in any session, the call is
-denied with the rule and its reason. A rule marked block-first is denied from the first time.
+A rule with an enforcement pattern is checked before every matching tool call: a command, a path,
+or (with a content pattern) a line an edit adds. The first break goes through with a reminder and
+is counted; from the second break, in any session, the call is denied with the rule and its
+reason. A rule marked block-first is denied from the first time.
 """
 
 import os
@@ -11,7 +12,7 @@ import re
 from . import places as P
 from . import rules as R
 from .redact import Redactor
-from .util import locked, now_iso, one_line
+from .util import locked, now_iso, one_line, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 NSIT_CALL = re.compile(r"^\s*(?:\S*/)?nsit\b")
@@ -41,14 +42,46 @@ def subject(tool, tool_input, root):
     return " ".join(str(v) for v in ti.values() if isinstance(v, (str, int, float)))
 
 
-def _matches(rec, tool, text):
+def added_lines(root, tool, tool_input):
+    """The lines an edit adds, which a content pattern is matched against: new lines, not ones it keeps."""
+    ti = tool_input if isinstance(tool_input, dict) else {}
+    if tool == "Edit":
+        pairs = [(ti.get("old_string"), ti.get("new_string"))]
+    elif tool == "MultiEdit":
+        pairs = [(e.get("old_string"), e.get("new_string")) for e in ti.get("edits") or [] if isinstance(e, dict)]
+    elif tool == "Write":
+        path = str(ti.get("file_path") or "")
+        old = read_text(path if os.path.isabs(path) else os.path.join(root, path)) if path else ""
+        pairs = [(old, ti.get("content"))]
+    elif tool == "NotebookEdit":
+        pairs = [("", ti.get("new_source"))]
+    else:
+        return []
+    out = []
+    for old, new in pairs:
+        kept = set(str(old or "").splitlines())
+        out += [line for line in str(new or "").splitlines() if line not in kept]
+    return out
+
+
+def _found(rec, tool, text, added):
+    """What breaks the rule in this call: the subject, or the first added line its content pattern matches."""
     e = rec.get("enforce") or {}
-    if not e.get("pattern") or not tool_matches(e.get("tool"), tool):
-        return False
+    if not (e.get("pattern") or e.get("content")) or not tool_matches(e.get("tool"), tool):
+        return None
     try:
-        return re.search(e["pattern"], text) is not None
+        if e.get("pattern") and re.search(e["pattern"], text) is None:
+            return None
+        if e.get("content"):
+            line = next((l for l in added if re.search(e["content"], l)), None)
+            return None if line is None else "%s: %s" % (text, line.strip())
+        return text
     except re.error:
-        return False
+        return None
+
+
+def _matches(rec, tool, text, added=()):
+    return _found(rec, tool, text, added) is not None
 
 
 def _live(root, rec):
@@ -67,7 +100,10 @@ def check(root, tool, tool_input):
     if not text or (tool == "Bash" and NSIT_CALL.match(text)):
         return None  # the plugin's own command is never a break
     files = P.Files(root)
-    if not any(_matches(r, tool, text) and _live(root, r) for r in R.Index(root, files).active()):
+    active = R.Index(root, files).active()
+    added = added_lines(root, tool, tool_input) if tool in EDIT_TOOLS and \
+        any((r.get("enforce") or {}).get("content") for r in active) else []
+    if not any(_matches(r, tool, text, added) and _live(root, r) for r in active):
         return None
     with locked(root):
         files = P.Files(root)
@@ -75,14 +111,15 @@ def check(root, tool, tool_input):
         redactor = Redactor(root)
         denied, reminded = [], []
         for rec in index.active():
-            if not _matches(rec, tool, text) or not _live(root, rec):
+            what = _found(rec, tool, text, added)
+            if what is None or not _live(root, rec):
                 continue
             e = rec["enforce"]
             if e.get("since"):
                 rec["blocked"] = int(rec.get("blocked") or 0) + 1
                 denied.append(rec)
                 continue
-            rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(text)[:200]), "kind": "action"})
+            rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(what)[:200]), "kind": "action"})
             if len(rec["breaks"]) >= 2:
                 e["since"] = now_iso()
                 denied.append(rec)

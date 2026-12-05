@@ -7,6 +7,8 @@ it as a rule with the failure as its source, or to say the two calls were differ
 
 A failure that looks like the code being wrong (failing tests, type or lint errors) is still saved,
 but never paired: fixing the code and running the same tests again is not a fact about the project.
+Nor is a look around that named a file the project doesn't have (`head CHANGELOG.md` with no
+changelog): the next look shows what is there anyway.
 
 Extension: a command that keeps failing. When a command fails the way it failed in another session,
 nothing kept told this session not to run it, so it becomes an instruction even before a fix is found:
@@ -33,6 +35,13 @@ CODE_FAILURE = re.compile("|".join([
     r"\berror TS\d{4}\b", r"\b\d+ problems? \(\d+ errors?", r"\bSyntaxError\b", r"\bTypeError\b", r"\bReferenceError\b",
     r"\bexpected\b.+\b(?:to (?:be|equal|have|contain)|but (?:got|received))\b",
 ]), re.I | re.M)
+# A file-reading program saying a file isn't there, and no other error beside it. The output also holds
+# what the look printed, so other errors are matched only where an error starts a line.
+MISSING_FILE = re.compile(r"^(?:\S*/)?(?:cat|head|tail|ls|wc|file|stat|grep|egrep|rg|sed|awk|less|more|tree|find|du|sort|"
+                          r"cut|jq|diff|readlink|xargs): .*(?:No such file or directory|cannot (?:access|open|stat)|"
+                          r"can't read)", re.M)
+OTHER_ERROR = re.compile(r"^\s*(?:fatal|error|npm ERR!|ERR!)\b|command not found|: not found\b|Permission denied|"
+                         r"unknown (?:revision|option|command)|ambiguous argument", re.M | re.I)
 COMMON = {"the", "and", "for", "with", "from", "run", "exec", "sudo", "true", "false", "null", "head", "echo"}
 
 
@@ -68,6 +77,16 @@ def error_text(error):
 
 def looks_like_code(error):
     return bool(CODE_FAILURE.search(str(error or "")))
+
+
+def looks_like_missing_file(error):
+    text = str(error or "")
+    return bool(MISSING_FILE.search(text)) and not OTHER_ERROR.search(text)
+
+
+def no_lesson(item):
+    """A failure that says nothing about how the project runs: the code is wrong, or a file isn't there."""
+    return bool(item.get("code") or item.get("missing"))
 
 
 def alike(failed, worked, error=""):
@@ -123,7 +142,7 @@ def _verb(k):
 def same_failure(a, b):
     """Two saved failures of one command failing the same way: the same command, or the same program and
     subcommand with an error that says the same (`git log origin/master` and `git log origin/master..HEAD`)."""
-    if a.get("code") or b.get("code") or not a.get("key") or not b.get("key"):
+    if no_lesson(a) or no_lesson(b) or not a.get("key") or not b.get("key"):
         return False
     if a["key"] == b["key"]:
         return True
@@ -162,13 +181,15 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
         item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
                 "command": redactor.text(one_line(command)[:300]), "key": key(command),
                 "error": redactor.text(error_text(error)), "code": looks_like_code(error)}
+        if not item["code"] and looks_like_missing_file(error):
+            item["missing"] = True
         before = [f for f in data["items"] if f.get("session") != sid and same_failure(f, item)]
         if len({f.get("session") for f in before}) + 1 < REPEATS:
             before = []
         cover = _covering(index, {fid} | {f["id"] for f in before}, item) if before else None
         data["items"] = (data["items"] + [item])[-MAX_SAVED:]
         write_json(root, os.path.join(root, *FAILURES.split("/")), data, redactor)
-        if not item["code"]:
+        if not no_lesson(item):
             sess = read_json(_session_path(root, sid))
             sess["seq"] = int(sess.get("seq") or 0) + 1  # orders failures and successes within the session
             open_ = [f for f in sess.get("failures", []) if f.get("id") != fid]
@@ -183,7 +204,7 @@ def repeating(root, index=None):
     """Commands that keep failing, newest first: [(latest failure, all its failures, covering rule or None)]."""
     groups = []
     for item in all_failures(root):
-        if item.get("code"):
+        if no_lesson(item):
             continue
         for g in groups:
             if same_failure(g[-1], item):
