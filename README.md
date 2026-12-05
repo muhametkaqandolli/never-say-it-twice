@@ -83,7 +83,7 @@ Each `nsit` call is a Bash command, so Claude Code asks you to approve it like a
 
 - **Folder rules** go in `.claude/rules/` with `paths:`, so Claude Code loads them only for matching files. Claude often looks with `ls` or `grep` instead of reading a file. So looking at the folder brings the rule up as a note, and a write there before Claude has seen the rule is held once.
 - **Task rules** come up with a prompt that uses one of their words, matched on the stem ("release" also finds "releasing"). They come up once per session, and again after a compaction.
-- **Moment rules** hold the first matching call in a session once, with the rule and its reason, then let it through. A note sent before a call reaches Claude only after the call has run, so a reminder alone would be too late for "run the tests before you push".
+- **Moment rules** hold the first matching call in a session once, with the rule and its reason, then let it through. A note sent before a call reaches Claude only after the call has run, so a reminder alone would be too late for "run the tests before you push". A prompt that asks for the command ("push this branch") brings the rule up with the prompt instead, because Claude may answer without running it.
 - Everywhere else, the rule stays out of the context.
 
 ### 4. Learn from what went wrong
@@ -136,7 +136,7 @@ Everything the plugin keeps is inside your project.
 ## Agreed rules
 
 - Never run supabase db reset. Why: it wipes the shared dev database.
-<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: prompt "never run supabase db reset, it wipes the shared dev database" | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
+<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: prompt "never run supabase db reset, it wipes the shared dev database" | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
 ```
 
 **A folder rule.** `paths` is the only field Claude Code reads; it ignores the rest:
@@ -190,7 +190,7 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 | Event | What it does |
 |---|---|
 | SessionStart | retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session |
-| UserPromptSubmit | the rule-like prompt note; task rules whose words the prompt uses |
+| UserPromptSubmit | the rule-like prompt note; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |
 | PostToolUse | remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
 | PostToolUseFailure | saves a failed Bash command; notes when it keeps failing across sessions |
@@ -205,7 +205,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | Command | What it does |
 |---|---|
 | `nsit add --rule '...' --why '...' [scope] [--until ...] [--pattern ...]` | keep a new rule; stops on related rules |
-| `nsit replace <id or FILE:LINE> --rule '...'` | put a new rule in place of an old one |
+| `nsit replace <id or FILE:LINE> --rule '...'` | put a new rule in place of an old one. A rule reworded during a tidy-up keeps its who, when and source; a new decision takes its own prompt as the source |
 | `nsit retire <id or FILE:LINE> --reason '...'` | end a rule and archive it |
 | `nsit update <id or FILE:LINE> --from X --to Y` | swap a reference that moved |
 | `nsit move <id or FILE:LINE> --paths ... / --words ... / --on ...` | give a rule a narrower place |

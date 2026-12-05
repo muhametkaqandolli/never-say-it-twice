@@ -86,8 +86,22 @@ class Hooks(unittest.TestCase):
 
     def test_the_task_rule_stays_out_of_other_prompts(self):
         self.assertEqual(self.prompt("What does src/lib/i18n.ts export?"), "")
-        self.assertEqual(self.prompt("Push this branch"), "")  # a moment rule never rides on words
+        self.assertNotIn("CHANGELOG", self.prompt("Push this branch"))
         self.assertNotIn("r1", T.fired(self.p.root))
+
+    def test_a_moment_rule_comes_with_a_prompt_that_asks_for_its_command(self):
+        # Asked to push, Claude may answer without pushing (no remote yet): the rule belongs in that answer.
+        note = self.prompt("Push this branch to origin so the team can see it")
+        self.assertIn("Run npm run lint and npm run test before pushing", note)
+        self.assertIn('"push"', note)
+        self.assertEqual(self.tool("Bash", {"command": "git push -u origin feature/x"}), {})  # shown: not held again
+        self.assertEqual(self.prompt("What does git status say?", sid="s2"), "")
+        self.assertEqual(self.tool("Bash", {"command": "git push"}, sid="s2").get("permissionDecision"), "deny")
+
+    def test_the_command_word_of_a_moment_pattern(self):
+        for pattern, word in (("\\bgit\\s+push\\b", "push"), ("git push", "push"), ("npm publish", "publish"),
+                              ("^supabase\\s+db\\s+push", "push"), ("terraform apply", "apply"), ("make", None)):
+            self.assertEqual(T.command_word(pattern), word, pattern)
 
     def test_a_moment_rule_holds_the_first_matching_call_once(self):
         out = self.tool("Bash", {"command": "git push -u origin feature/x"})

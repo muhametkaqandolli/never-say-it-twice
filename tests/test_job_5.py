@@ -201,3 +201,56 @@ class SessionStart(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReplaceKeepsOrigin(unittest.TestCase):
+    """Found in the long run: two rules learned from failures were merged at a tidy-up, and the merged rule
+    named the tidy-up request as its source. Rewording a rule is not where it came from."""
+
+    def setUp(self):
+        self.p = Project(claude_md=BASE)
+        self.p.hook("UserPromptSubmit", prompt="Run git diff main...HEAD", session_id="s1")
+        code, out, err = self.p.run("add", "--rule", "Compare against master, not main", "--why", "there is no main",
+                                    "--source-kind", "failure", "--source", "git diff main...HEAD failed: unknown revision")
+        self.assertEqual(code, 0, out + err)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_tidy_up_rewords_a_rule_and_keeps_who_when_and_source(self):
+        before = self.p.index()["rules"]["r1"]
+        self.p.hook("UserPromptSubmit", prompt="Tidy up CLAUDE.md: fix anything said twice.", session_id="s2")
+        code, out, err = self.p.run("replace", "r1", "--rule", "Compare against the local master, not main or origin/master")
+        self.assertEqual(code, 0, out + err)
+        rec = self.p.index()["rules"]["r2"]
+        self.assertEqual((rec["who"], rec["when"], rec["source"]), (before["who"], before["when"], before["source"]))
+        self.assertIn("learned from a failed command", self.p.read("CLAUDE.md"))
+
+    def test_a_new_decision_takes_its_own_prompt_as_the_source(self):
+        self.p.hook("UserPromptSubmit", prompt="From now on we compare against develop, because master is frozen.",
+                    session_id="s2")
+        code, out, err = self.p.run("replace", "r1", "--rule", "Compare against develop", "--why", "master is frozen")
+        self.assertEqual(code, 0, out + err)
+        rec = self.p.index()["rules"]["r2"]
+        self.assertEqual(rec["source"]["kind"], "prompt")
+        self.assertIn("From now on we compare against develop", rec["source"]["text"])
+
+
+class CommentSaysWhereItApplies(unittest.TestCase):
+    """Found in the long run: the judge could not tell a CLAUDE.md rule's scope from its comment."""
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_claude_md_rule_says_it_applies_to_the_whole_project(self):
+        self.p = Project(claude_md=BASE)
+        code, out, err = self.p.run("add", "--rule", "Store money as integer cents", "--why", "float rounding")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("applies: the whole project, in every session", self.p.read("CLAUDE.md"))
+
+    def test_a_rule_in_a_nested_claude_md_says_its_folder(self):
+        self.p = Project(claude_md=BASE, files={"packages/api/CLAUDE.md": "# API\n"})
+        code, out, err = self.p.run("add", "--rule", "Return errors as RFC 7807 problems", "--why", "clients parse them",
+                                    "--file", "packages/api/CLAUDE.md")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("applies: work in packages/api/", self.p.read("packages/api/CLAUDE.md"))

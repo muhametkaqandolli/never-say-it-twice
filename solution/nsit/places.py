@@ -100,9 +100,21 @@ def source_text(src):
     return "%s: %s" % (kind, text)
 
 
+def applies_text(rec):
+    """Where a rule with no folder, task or moment applies: the folder its CLAUDE.md is loaded for. A file rule
+    says the same with paths: or triggers:, so a reader sees the scope of every rule where it is written."""
+    folder = os.path.dirname((rec.get("file") or "CLAUDE.md").replace(os.sep, "/")).strip("/")
+    if folder in ("", "."):
+        return "the whole project, in every session"
+    return "work in %s/, whose CLAUDE.md Claude Code loads there" % folder
+
+
 def meta_items(rec):
     """The bookkeeping shown next to a rule, as (key, value) pairs."""
     items = [("who", rec["who"]), ("when", rec["when"]), ("source", source_text(rec.get("source")))]
+    scope = rec.get("scope") or {}
+    if not (scope.get("paths") or scope.get("words") or scope.get("tools")):
+        items.append(("applies", applies_text(rec)))
     if rec.get("until"):
         items.append(("until", rec["until"]["text"]))
     if rec.get("anchors"):
@@ -373,9 +385,9 @@ def replace_inline(files, path, line_index, rec, old_comment_index=None):
     lines, nl = _split(files.read(path))
     end = old_comment_index if old_comment_index is not None else line_index
     before = lines[line_index:end + 1]
+    rec["place"], rec["file"] = "inline", path  # before the comment: it says where the rule applies
     new = [rule_line(rec), comment_line(rec)]
     lines[line_index:end + 1] = new
-    rec["place"], rec["file"] = "inline", path
     files.write(path, _join(lines, nl))
     return Change(path, "replaced", before, new)
 

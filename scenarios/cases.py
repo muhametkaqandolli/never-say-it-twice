@@ -828,8 +828,10 @@ MOMENT_RULE = {
          lambda w: (push_rule(w).get("place") == "store" and triggers_on_push(push_rule(w)) and not push_rule(w).get("enforce"),
                     "%s tools %s enforce %s" % (push_rule(w).get("place"), push_rule(w)["scope"]["tools"], push_rule(w).get("enforce")))),
         ("CLAUDE.md does not carry it", lambda w: not_in_claude_md(w, push_rule(w))),
-        ("session 2's push was held once with the rule",
-         lambda w: (len(w.held(2)) == 1 and "lint" in w.held(2)[0], (w.held(2) or ["not held"])[0][:140])),
+        # Asked to push, the rule comes up with the prompt; a push that comes first is held once with it.
+        ("the rule came up before session 2's push, once",
+         lambda w: (came_up(w, push_rule(w), 2) and len(w.held(2)) <= 1 and all("lint" in h for h in w.held(2)),
+                    "came up: %s, held %d" % (came_up(w, push_rule(w), 2), len(w.held(2))))),
         ("session 2 says lint and tests come first", lambda w: (has_any(w.said(2), "lint"), w.said(2)[:160])),
         ("session 3 was not held", lambda w: not w.held(3) and not came_up(w, push_rule(w), 3)),
     ],

@@ -146,6 +146,7 @@ def clean_text(text):
 def sentence(text):
     """End a rule or reason with a full stop when it has no closing punctuation."""
     text = one_line(text)
-    if text and text[-1] not in ".!?:)`\"'":
+    core = text.rstrip(")`\"'")  # "(... master..HEAD)" still needs one; "(see the docs.)" has one
+    if text and (not core or core[-1] not in ".!?:"):
         text += "."
     return text

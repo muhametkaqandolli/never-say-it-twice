@@ -73,14 +73,41 @@ def _shown(root, sid):
     return set(read_json(_path(root, "sessions", _safe(sid) + ".json")).get("shown") or [])
 
 
+# Programs and helpers a command starts with: the word after them names what the command does.
+PROGRAMS = {"git", "npm", "npx", "pnpm", "yarn", "bun", "bunx", "run", "sudo", "python", "python3", "node", "sh",
+            "bash", "make", "docker", "uv", "pip", "cargo", "go", "gh", "supabase", "vercel", "kubectl", "terraform"}
+
+
+def command_word(pattern):
+    """The action a Bash moment pattern names: `\\bgit\\s+push\\b` -> push, `npm publish` -> publish."""
+    text = re.sub(r"\\[bBsSdDwW][+*?]?|[\^$()\[\]{}|+*?.]", " ", str(pattern or "")).lower()
+    words = [w for w in re.findall(r"[a-z][a-z-]{2,}", text)]
+    rest = [w for w in words if w not in PROGRAMS]
+    return rest[0] if rest else None
+
+
+def _command_hit(rec, prompt):
+    """A moment rule on a command also comes up with a prompt that asks for that command ("push this
+    branch"): Claude may answer without running it, and the rule belongs in that answer too."""
+    for t in rec["scope"].get("tools") or []:
+        if (t.get("tool") or "Bash") not in ("Bash", "*"):
+            continue
+        word = command_word(t.get("pattern"))
+        p = word_pattern(word) if word else None
+        if p and p.search(prompt):
+            return word
+    return None
+
+
 def for_prompt(root, files, sid, prompt):
-    """Store rules whose words the prompt uses and that were not shown this session: [(rec, word)]."""
+    """Store rules whose words (or whose command) the prompt names and that were not shown this session:
+    [(rec, word)]. A moment rule shown this way is not held again before its call in this session."""
     if not (prompt or "").strip():
         return []
     shown = _shown(root, sid)
     found = []
     for rec in _store_rules(root, files):
-        hit = rec["id"] not in shown and _words_hit(rec, prompt)
+        hit = rec["id"] not in shown and (_words_hit(rec, prompt) or _command_hit(rec, prompt))
         if hit and _live(root, rec):
             found.append((rec, hit))
     return found

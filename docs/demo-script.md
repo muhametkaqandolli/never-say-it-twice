@@ -177,6 +177,8 @@ Which commits do I have that aren't on origin/master yet? Check with git log, on
 
 ## After recording
 
+Step by step, for OBS, Clipchamp and the upload: [`video-guide.md`](video-guide.md).
+
 - Cut every wait, and speed up the typing. Keep the approval once (shot 2) and the block (shot 3) at normal speed.
 - Captions: the lines in quotes above, as voice-over or text.
 - Before uploading, watch it once for anything private: a `.env`, a key, a client name, your home path.

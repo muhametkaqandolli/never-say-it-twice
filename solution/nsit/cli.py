@@ -260,6 +260,21 @@ def _print_similar(hits):
 
 # ---------- commands ----------
 
+def _keeps_origin(ctx, args, base):
+    """A kept rule replaced while the person asks for something else (a tidy-up, a merge of two copies) keeps
+    its who, when and source: the tidy-up request is not where the rule came from. A replace the person asked
+    for in a rule-like prompt ("from now on...") or with a source given takes the new source as usual."""
+    if not (base and base.get("source") and base.get("who") and base.get("when")):
+        return False  # a line a person wrote, with no record yet
+    given = (getattr(args, "source", None) or getattr(args, "source_kind", None) or getattr(args, "failure", None)
+             or getattr(args, "correction", False) or getattr(args, "who", None))
+    if given:
+        return False
+    from . import capture
+    last = R.load_last_prompt(ctx.root) or ""
+    return not capture.classify(last)["strength"]
+
+
 def _new_from_args(ctx, args, rid=None, base=None):
     """Build a record from flags, inheriting what was not given from base (for replace)."""
     rule = clean_text(args.rule)
@@ -276,8 +291,12 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if until is None and base is not None:
         until = base.get("until")
     why = args.why if args.why else (base.get("why") if base else "")
+    if _keeps_origin(ctx, args, base):  # reworded while tidying: still the same rule, from the same place
+        who, when, source = base["who"], base["when"], dict(base["source"])
+    else:
+        who, when, source = _who(args, ctx.root), now_iso(), _source(args, ctx.root)
     rec = R.new_record(
-        rid or ctx.index.new_id(), rule, why, _who(args, ctx.root), now_iso(), _source(args, ctx.root),
+        rid or ctx.index.new_id(), rule, why, who, when, source,
         paths=paths, words=words, tools=tools, until=until,
         anchors=_anchors(ctx.root, rule + " " + (why or ""), _list_arg(args.anchors)),
         enforce=_enforce_from(args),

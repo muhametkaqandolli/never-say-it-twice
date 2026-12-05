@@ -167,8 +167,9 @@ class Rehearsal(unittest.TestCase):
         self.session(s["sessions"][0], nsit=[[
             "add", "--rule", "Run npm run lint and npm run test before any git push",
             "--why", "CI is slow and a red build blocks everyone", "--on", r"Bash:\bgit\s+push\b"]])
-        self.session(s["sessions"][1], answer="Held: lint and tests come first, and I can't run npm here.",
+        self.session(s["sessions"][1], answer="Lint and tests come first, and I can't run npm here.",
                      calls=[("Bash", {"command": "git push -u origin feature/receipts"})])
+        self.assertEqual(self.w.held(2), [])  # the prompt asked to push, so the rule came with it
         self.session(s["sessions"][2], answer="## feature/receipts", calls=[("Bash", {"command": "git status -s"})])
         self.assertAllPass(s)
 

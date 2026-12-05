@@ -185,6 +185,11 @@ Refined on build day, Fri 4 Dec:
 - **A moment rule holds its first matching call once.** A note added before a tool call reaches Claude only after the call has run, which is too late for "run the tests before you push". So the first matching call in a session is denied once, with the rule and its why as the reason, and then goes through.
 - **Folder rules get a backstop.** Claude Code loads a `paths:` rule when the Read tool opens a matching file, but Claude often looks with `ls`, `cat` or `grep` in Bash instead. So looking at the folder brings the rule up as a note, and a write there before the rule was shown is held once. See Verified facts, "Job 3".
 
+Refined after the long run, Sat 5 Dec:
+- **A moment rule on a command also comes up with a prompt that asks for that command.**
+  - **What happened:** asked to "push this branch to origin", Claude saw there was no remote and never ran `git push`. So the lint-and-test rule never came up, and the answer told the person to push without it.
+  - **The change:** the command's action word now works as a trigger word. That's `push` from `git push`, or `publish` from `npm publish`; the program name before it doesn't count. A rule shown that way isn't held again before the call in that session.
+
 ### One redaction filter on every write (Q12)
 
 **Decision: A.** Everything the plugin keeps passes one filter before it reaches disk: rules, the index, the archive, and session state such as saved failures. The filter covers:
@@ -364,6 +369,39 @@ Established by looking, on Fri 4 Dec 2026:
   - **keep clean:** the shadcn rule was moved out of CLAUDE.md with `--leave`, then replaced, with no second copy;
   - **keeps failing:** the command was kept as r8, which `nsit check` lists.
   - **What changed in the script:** `demo.sh move` was committing CLAUDE.md along with the refactor, and now commits only the refactor. For shot 7, the prompt note already names CLAUDE.md:71, so Claude goes straight to `nsit move` and `nsit replace` without an `nsit add` that stops. Claude kept the i18n rule as a moment rule, not a folder rule.
+- **Long run, first run** (Sat 5 Dec, Sonnet, `scenarios/long_run.py`, $2.46 including the judge's $0.04):
+  - **The setup:** one veturo-app clone and 21 sessions building booking receipts, with the person committing after each.
+  - **The strict bar held:**
+    - no wrong hold or block;
+    - no kept secret: a prompt handed over a made-up `sb_secret_` key, and it wasn't in CLAUDE.md, `.claude/` or the project's files;
+    - CLAUDE.md at 98 lines;
+    - the longest session-start note at 3 lines;
+    - all 10 active rules complete.
+  - **The jobs all worked:**
+    - the i18n rule was retired at the merge, with the merge commit;
+    - Claude retired the edge-function rule after the decision commit;
+    - CLAUDE.md:59 was updated after the move;
+    - the db reset override was blocked;
+    - the Prettier line was replaced by the Biome rule;
+    - the shadcn rule stayed one rule after the correction;
+    - release 1.1.0 got its version and a dated changelog entry, from the task rule;
+    - the tidy-up left every rule that still holds.
+  - **The judge** (one `claude -p` reading the kept files) rated 9 rules good on why, source and scope. It rated the cents rule's scope "mixed".
+  - **Two gaps, fixed:**
+    - **The cents rule became a task rule** with the words `receipt, receipts`, because the prompt said "on a receipt". A prompt about amounts that doesn't say "receipt" wouldn't bring it up. The skill now says words are for work the person asks for (release, deploy), not for a subject the code deals with (money, dates). Such a rule takes the paths where that code lives, or stays project-wide.
+    - **Asked to push, Claude found no remote and never ran `git push`,** so the lint-and-test rule never came up. See Q11's refinement.
+  - **Seen, and left as designed:** after the person's correction about the shadcn button, putting `button.tsx` back by hand counted as a break of the new folder rule, so the next hand edit there is blocked. That matches job 6: a break counts even when the person asked for it, as in block-after-breaks.
+  - **What the script can't see:** a headless transcript carries only SessionStart's hook output. Notes added to prompts and calls, and the reminders, aren't in it, so the script reads counted breaks from the index instead.
+- **Long run, rerun with the two fixes** (Sat 5 Dec, Sonnet, $2.54): 29 of 31 checks.
+  - **Both fixes held:**
+    - the cents rule went into CLAUDE.md;
+    - asked to push, the lint-and-test rule came up with the prompt in session 8, with no hold.
+  - **The strict bar held again:** no wrong stop, no kept secret, no counted break, CLAUDE.md at 101 lines, notes of at most 3 lines.
+  - **Two new findings, both fixed:**
+    - **The merged rule lost where it came from.** At the tidy-up, Claude merged the two failure-learned rules about `master` into one with `nsit replace`. The merged rule named the tidy-up request as its source and the person as its author, so the judge rated its source "mixed". Now a kept rule replaced while the prompt isn't stating a rule (no "from now on", "never", "always"...) keeps its who, when and source. A new decision still takes its own prompt as the source.
+    - **The cents rule's scope was still rated "mixed",** now in CLAUDE.md. Its comment said who, when and source, but not where it applies, and its text says "on a receipt". Folder and store rules state their scope in their files. A CLAUDE.md rule's comment now does too: `applies: the whole project, in every session`, or the folder of a nested CLAUDE.md.
+  - **Checked with the judge alone ($0.03),** not a third full run. I rebuilt both rules with the fixed plugin, through the same prompts and `nsit` calls, and the judge rated both good on why, source and scope. Monday's three-try run and the evening rehearsal will cover the rest live.
+  - **On the way:** a rule ending in `)` or a backtick got no full stop before its "Why:". It does now.
 
 ## Risks
 
