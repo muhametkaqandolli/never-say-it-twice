@@ -10,7 +10,7 @@ import os
 import re
 import sys
 
-from . import capture, ending, enforce, failures, stale, state, tidy, triggers
+from . import capture, ending, enforce, failures, own, stale, state, tidy, triggers
 from . import places as P
 from . import rules as R
 from . import similar as S
@@ -143,6 +143,21 @@ def user_prompt_submit(data, root):
 
 @handler("PreToolUse")
 def pre_tool_use(data, root):
+    """Jobs 3 and 6 below; and the plugin's own plain `nsit` call runs without a permission prompt.
+
+    In a normal interactive session nothing is allowed in advance, so without this every rule Claude
+    keeps would wait at a prompt. A call that a rule holds or blocks stays held or blocked.
+    """
+    out = rules_before(data, root)
+    spec = (out or {}).get("hookSpecificOutput") or {}
+    command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") == "Bash" else None
+    if command and spec.get("permissionDecision") != "deny" and own.own_call(command):
+        spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
+        out = dict(out or {}, hookSpecificOutput=spec)
+    return out
+
+
+def rules_before(data, root):
     """Job 6: remind on the first break of a rule, block from the second.
 
     Job 3: bring up the moment rules for this call and the folder rules for its paths, once per session.

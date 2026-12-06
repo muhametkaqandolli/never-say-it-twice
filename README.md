@@ -56,7 +56,7 @@ Claude keeps the rules itself, through a small command, `nsit`, that the plugin 
 | A task (`--words release`) | the plugin's store | added to a prompt that uses one of the words |
 | A moment (`--on 'Bash:git push'`) | the plugin's store | added right before a matching tool call |
 
-Each `nsit` call is a Bash command, so Claude Code asks you to approve it like any other. The command shows the rule, the reason and the scope before anything is written. Afterwards `nsit` prints a short before and after of each file it changed.
+Each `nsit` call is a Bash command that shows the rule, the reason and the scope. A plain `nsit` call runs without a permission prompt (see [Permissions](#permissions)). Afterwards `nsit` prints a short before and after of each file it changed.
 
 ## The six jobs
 
@@ -192,6 +192,16 @@ Everything the plugin writes passes one filter first: rules, the index, the arch
 
 None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a 10 to 15 second timeout, and a normal run takes a fraction of a second.
 
+## Permissions
+
+- **Claude's own `nsit` calls run without a permission prompt.** In a normal session nothing is allowed in advance, so every rule Claude keeps would otherwise wait for an approval. The PreToolUse hook allows a call only when the whole command is one plain `nsit` call:
+  - no second command, pipe, redirect, `$(…)` or backticks outside single quotes;
+  - no `--project`;
+  - any file it names is a markdown file inside the project.
+
+  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, and `nsit retire` takes one back.
+- **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook. The plugin approves no other call. A call a rule blocks stays blocked.
+
 ## Hooks
 
 | Event | What it does |
@@ -228,6 +238,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 - The word check misses some phrasings. The Stop guard and a broad word list soften that, but don't remove it.
 - The first break of a non-destructive rule still goes through, with a reminder.
+- Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
 - The commit check is shared only if `.claude/` is committed. On a project whose git ignores `.claude/`, the script stays on the machine that wrote it, and `nsit guard` says so.
 - The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.
 - A secret in an unknown shape that isn't in an `.env` file could slip past the filter. The random-string check is the backstop.
@@ -235,7 +246,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **203 unit tests** (Python's `unittest`) cover the CLI, the secret filter, the commit guard, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **212 unit tests** (Python's `unittest`) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`):
 
   | Scenario | Job | What it shows | Tries passed |
@@ -260,6 +271,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
   The first run passed 50 of 51 tries, for $5.75. The one failure was a task-rule try. Claude's first look around the project read a `CHANGELOG.md` the project doesn't have, and the plugin then asked whether that was a lesson. Claude rightly said no, but that reply took the place of its answer. A look that only names a missing file is no longer counted as a lesson. task-rule's three tries were then rerun and passed ($0.54). [The design doc](docs/never-say-it-twice-design.md#verified-facts) has the details.
 - **Six of them, one per job, also ran on two other projects** (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
+- **An interactive session the way `./try-plugin` runs it** (Sun 6 Dec, Sonnet, manual permission mode, nothing allowed in advance): Claude kept a rule with `nsit add` and listed the rules with `nsit list`, and neither waited for approval. Its next command, `pnpm add lodash`, got Claude Code's usual prompt.
 - **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.
 - `docs/never-say-it-twice-design.md` has every design decision with the options weighed, and what each live run showed.
 

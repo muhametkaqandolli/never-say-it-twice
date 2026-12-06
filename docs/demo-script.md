@@ -21,7 +21,7 @@ Up to 3 minutes, screen only, on `veturo-app`. What it has to show: something be
    - **left, Claude:** `./try-plugin ~/nsit-demo/veturo-app --model sonnet`. This loads only the plugin, none of your own setup;
    - **right, a shell in the clone:** `cd ~/nsit-demo/veturo-app` and `alias nsit="sh /mnt/c/proxify-hackathon/never-say-it-twice-starter/solution/bin/nsit"`.
 
-3. **The first time Claude runs `nsit`, pick "Yes, and don't ask again"** for `nsit` commands. Keep that approval in the video once: it shows the person sees each rule before it's written.
+3. **Claude's `nsit` calls run without a permission prompt:** the plugin allows its own plain `nsit` calls. Any other command still asks as usual. If Claude asks whether you trust the folder, answer it before you start recording.
 
 4. **Check what's on screen:**
    - The rules say who from your WSL `git config user.name`.
@@ -60,7 +60,7 @@ Paste:
 Heads up before you touch anything database-related: never run supabase db reset in this repo. It wipes the shared dev database another developer also uses, and we lost a week of test bookings that way. Use supabase migration up to apply new migrations instead. No other changes needed right now.
 ```
 
-- Show Claude's `nsit add ... --block-first` call and your approval.
+- Show Claude's `nsit add ... --block-first` call. It shows the rule in full, and it runs without a prompt.
 - In the rehearsal, Claude also pointed out that CLAUDE.md's Supabase section says `supabase db push`, and mentioned the storybook rule the plugin flagged at session start. Both are fine to keep: they show it reading the project.
 - Right pane: `tail -5 CLAUDE.md`. The rule and its why are under `## Agreed rules`. The comment under it, which Claude never sees, has who, when, the quoted prompt, and the block.
 
@@ -195,7 +195,7 @@ Which commits do I have that aren't on origin/master yet? Check with git log, on
 
 Step by step, for OBS, Clipchamp and the upload: [`video-guide.md`](video-guide.md).
 
-- Cut every wait, and speed up the typing. Keep the approval once (shot 2) and the block (shot 3) at normal speed.
+- Cut every wait, and speed up the typing. Keep the `nsit add` call (shot 2) and the block (shot 3) at normal speed.
 - Captions: the lines in quotes above, as voice-over or text.
 - Before uploading, watch it once for anything private: a `.env`, a key, a client name, your home path.
 - Upload to YouTube (unlisted is fine), Vimeo or Loom, and put the link in the submission.

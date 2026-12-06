@@ -183,7 +183,7 @@ Times and voice lines come from the demo script's table. Shot 8 has the `guard.p
 | Shot | Label | Keep at 1x | Zoom in on | Length |
 |---|---|---|---|---|
 | 1 | none | the install command | the install command | 10 s |
-| 2 | Job 1 · Remember | Claude's `nsit add` call and your approval; `tail -5 CLAUDE.md` | the rule and the comment under it | 25 s |
+| 2 | Job 1 · Remember | Claude's `nsit add` call; `tail -5 CLAUDE.md` | the rule and the comment under it | 25 s |
 | 3 | Job 6 · Block | the denied call with its reason; Claude offering `supabase migration up` | the deny message | 15 s |
 | 4 | Job 3 · Where it belongs | the `head -4` of the rules file; the new migration's first line | `paths:`; `-- Purpose:` | 20 s |
 | 5 | Job 4 · Learn from failure | the failure; the `nsit add --failure` call; `nsit show` | "learned from a failed command" | 20 s |

@@ -143,7 +143,7 @@ Rejected:
 | B. Claude edits the files directly, following a skill; hooks check afterwards | good | mixed | mixed | good |
 | C. Claude edits CLAUDE.md directly and uses the CLI for the rest | good | mixed | mixed | good |
 
-Why A: the parts that cost points when they go wrong become plain code we can test, not instructions Claude might skip: the right file, who, when and source, the index, and never keeping a secret. The similar-rule list is what lets Claude replace instead of add. Its weakest axis is user experience: the person approves a command rather than reading a diff, and the CLI's before-and-after printout covers most of that.
+Why A: the parts that cost points when they go wrong become plain code we can test, not instructions Claude might skip: the right file, who, when and source, the index, and never keeping a secret. The similar-rule list is what lets Claude replace instead of add. Its weakest axis is user experience: the person approves a command rather than reading a diff, and the CLI's before-and-after printout covers most of that. Since Sun 6 Dec the plugin's own plain `nsit` calls run without a prompt; see "Claude's own `nsit` calls run without a prompt".
 
 Rejected:
 - **B:** one forgotten metadata line or one leaked token costs more than a readable diff gains.
@@ -211,6 +211,34 @@ Rejected:
 - **B** loses the lesson whenever a token shows up in an error message.
 - **C** leaves secrets on disk in the meantime, and a crash mid-session would keep them. One kept secret scores 0.
 
+### Claude's own `nsit` calls run without a prompt (Sun 6 Dec)
+
+The organisers answered on Slack: they run the plugin the way `./try-plugin` does, in a normal interactive session, and it's good to use hooks and blocks that work on their own. In that setup nothing is allowed in advance, so every `nsit` call, and with it every rule Claude keeps, waited at a permission prompt. Every scenario run had allowed `Bash(nsit:*)` up front, so none of them saw that.
+
+**Decision: B.** The PreToolUse hook allows a call when the whole command is one plain `nsit` call that stays in the project. Anything more gets the normal prompt:
+- a second command, a pipe, a redirect, `$(…)`, or backticks outside single quotes;
+- `--project`;
+- a file outside the project, or one that isn't markdown (`--file`, a `FILE:LINE` ref, `--json`);
+- `nsit guard --install`, which writes a git hook.
+
+The arguments are read with `nsit`'s own parser, so an abbreviation such as `--proj` counts the same as `--project`.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| A. Leave every `nsit` call to the permission prompt | poor | good | good | good |
+| **B. The hook allows one plain `nsit` call that stays in the project** | **good** | **good** | **mixed** | **good** |
+| C. Tell the person to allow `Bash(nsit:*)` in their settings | mixed | good | good | good |
+
+Why B: the plugin's job is to keep rules without the person doing anything, and in the run that counts, nothing is set up in advance. Its weakest axis is risk: the person no longer approves each rule before it's written. What limits that:
+- the call shows the rule in full;
+- it writes only the instruction files and `.claude/`, through the secret filter;
+- `nsit retire` takes a rule back;
+- the hook lets through nothing but a single plain call.
+
+Rejected:
+- **A:** each kept rule waits on a click. A person who says "No" once, or stops watching, loses the rule.
+- **C:** a setup step the final round won't do.
+
 ## Routine choices
 
 - **Where we build and test (Q1): A.** We write code in the Claude desktop app on Windows, with the repo on `C:`, and run every test in WSL Ubuntu with the Claude Code CLI installed there, from `/mnt/c/…`. A `.gitattributes` forces LF line endings, and hooks call their scripts through the interpreter, so no executable bit is needed.
@@ -269,7 +297,7 @@ Established by looking, on Fri 4 Dec 2026:
   - All six events we rely on fire headless: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, PostToolUseFailure and Stop. So the scenario runner can rely on them.
   - `additionalContext` from SessionStart and from UserPromptSubmit both reach Claude.
   - A PreToolUse `deny` stops the call, and Claude sees the `permissionDecisionReason` word for word.
-  - A PreToolUse `additionalContext` with no `permissionDecision` reaches Claude word for word, and the call then goes through the normal permission flow. That's the first-break reminder, and the plugin never approves a call on the person's behalf.
+  - A PreToolUse `additionalContext` with no `permissionDecision` reaches Claude word for word, and the call then goes through the normal permission flow. That's the first-break reminder. The plugin approves only one kind of call, its own plain `nsit` call (since Sun 6 Dec).
 - **Live run of jobs 1 and 6** (Sonnet, `claude -p`, a throwaway local clone of `veturo-app`, Fri 4 Dec). Six sessions:
   - **Session 1:** a decision in passing ("never run supabase db reset…") was kept with `nsit` as a CLAUDE.md rule. It carries its reason, who, when, the quoted prompt, and a block-from-first pattern, because it's destructive.
   - **Session 2:** a fresh session answered with the rule and its reason.
@@ -453,6 +481,18 @@ Established by looking, on Fri 4 Dec 2026:
   - **Found on the way:**
     - `nsit guard --install` printed the hook's absolute path, which would show a home folder in the video. It prints the path from the project now.
     - On Windows, a `python3` that is the Store's stub would have failed every commit. The hook now runs the first Python that starts.
+- **Claude's own `nsit` calls without a prompt** (Sun 6 Dec):
+  - **Why:** the organisers run the plugin interactively, the way `./try-plugin` does, where nothing is allowed in advance.
+  - **Tested:**
+    - 9 unit tests (`tests/test_own_call.py`): 16 commands that run without a prompt and 36 that keep it. Two older tests now expect the explicit allow.
+    - All 212 pass in WSL and on Windows.
+  - **Interactive smoke test:** `./try-plugin` in tmux in WSL, Claude Code 2.1.337, Sonnet, `--permission-mode default`, on a throwaway Node project.
+    - A rule said in passing: Claude loaded the skill and ran `nsit add --rule 'Use pnpm, not npm' … --pattern …` with no prompt. The rule went into CLAUDE.md with its comment.
+    - `nsit list` ran with no prompt.
+    - "Add lodash as a dependency": Claude chose `pnpm add lodash`, following the rule, and Claude Code asked as usual. The prompt was declined.
+  - **Found on the way:**
+    - Without `--permission-mode default`, the session opened in auto mode, where the test would show nothing.
+    - Claude Code asks to trust each new folder, even under a trusted parent. The person answered that dialog.
 
 ## Risks
 
@@ -483,6 +523,7 @@ None. Every question was answered.
 
 Settled on build day:
 - **Hooks under `claude -p`** fire. See Verified facts, "From the spike".
+- **Headless or interactive** (Slack, Sun 6 Dec): the final round runs it like `./try-plugin`, interactive. The hooks already work on their own. Claude's own `nsit` calls now run without a prompt; see that decision.
 - **File names inside a project:**
   - **CLAUDE.md:** project-wide rules go under a `## Agreed rules` heading, each with an `<!-- nsit:rN | who | when | source … -->` comment.
   - **Folder rules:** `.claude/rules/never-say-it-twice/rN-<slug>.md`.

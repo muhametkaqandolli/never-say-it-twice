@@ -116,7 +116,8 @@ class BlockJob6(unittest.TestCase):
 
     def test_other_commands_and_nsit_itself_pass(self):
         self.assertIsNone(self.bash("pnpm install lodash"))
-        self.assertIsNone(self.bash('nsit break r1 --what "ran npm install"'))
+        own = self.bash('nsit break r1 --what "ran npm install"')["hookSpecificOutput"]
+        self.assertEqual(own["permissionDecision"], "allow")  # never blocked; and no prompt for it
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "package.json"}))
         self.assertEqual(self.p.index()["rules"]["r1"]["breaks"], [])
 

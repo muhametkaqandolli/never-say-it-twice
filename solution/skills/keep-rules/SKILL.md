@@ -8,6 +8,8 @@ description: Keep a project rule, decision or hard-won lesson with the never-say
 `nsit` is on PATH while this plugin is on. If it is not, run `sh "${CLAUDE_PLUGIN_ROOT}/bin/nsit"` instead.
 It writes the rule where Claude Code loads it, adds who, when and the source, keeps an index, and removes anything that looks like a secret.
 
+Run each `nsit` command on its own, with its text in single quotes. One plain `nsit` call runs without a permission prompt. Chained with `&&` or `;`, piped, redirected, or with `$(…)` or backticks inside double quotes, it waits for the person to approve it.
+
 ## 1. Is it a lasting rule?
 
 A rule changes how future work is done here ("we use pnpm", "never edit generated files", "freeze the API until v2 ships"). A one-off request ("don't change this test in this PR") needs nothing kept.

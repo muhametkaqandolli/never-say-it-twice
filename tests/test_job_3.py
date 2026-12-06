@@ -112,7 +112,8 @@ class Hooks(unittest.TestCase):
         self.assertIn("a red CI build blocks the whole team", reason)
         self.assertEqual(self.tool("Bash", {"command": "git push -u origin feature/x"}), {})  # goes through now
         self.assertEqual(self.tool("Bash", {"command": "git status -s"}, sid="s2"), {})
-        self.assertEqual(self.tool("Bash", {"command": "nsit show r2"}, sid="s2"), {})  # the plugin's own command
+        own = self.tool("Bash", {"command": "nsit show r2"}, sid="s2")  # the plugin's own command: never held
+        self.assertEqual((own.get("permissionDecision"), own.get("additionalContext")), ("allow", None))
         self.assertEqual(self.tool("Bash", {"command": "git push"}, sid="s2").get("permissionDecision"), "deny")
 
     def test_a_compaction_brings_rules_back(self):
