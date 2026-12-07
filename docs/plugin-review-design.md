@@ -24,7 +24,7 @@ On Mon 7 Dec 2026, two days before the deadline (Wed 9 Dec, 09:00 CET), the plug
 |---|---|
 | Monday | Fix the bypass, the secret filter, the plugin's own calls and the hook speed, each with tests, and add CI on macOS and Linux. |
 | Tuesday morning | Build a fourth extension, `nsit report`, and record its shot before the voice is made. |
-| Tuesday afternoon | Rerun all 17 scenarios three times on the final code with nothing approved in advance, plus a new secret scenario, and one Opus try each unless Proxify confirms Sonnet. |
+| Tuesday afternoon | Rerun all 17 scenarios three times on the final code with nothing approved in advance, plus a new secret scenario, and the same on Haiku (Proxify runs Haiku to Sonnet). |
 | Tuesday evening | Update the README, make the repo public, test-install it from GitHub, and send the video link. |
 | After the deadline | The storage redesign for teams, and a report on whether each rule works. |
 
@@ -184,7 +184,7 @@ Rejected:
   |---|---|
   | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
   | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
-  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario and Q14's Opus tries; update the README table. |
+  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. |
   | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
 
   Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
@@ -197,7 +197,14 @@ Rejected:
   - **B. The top of the page:** the CI badge, the video link, and the results table updated to Tuesday's run (date, model, tries, cost).
   - **C. One line in "Limits":** rule ids count up, so two branches that each keep a rule conflict in `index.json`, and the fix is planned.
   - **D. A 10-second GIF at the top:** a rule kept, then blocking a call.
-- **Q14, more test coverage: A.** One try of each of the 17 scenarios on Opus (`scenarios/run.py --model`), unless Proxify confirms Sonnet by Tuesday noon. Rejected:
+- **Q14, more test coverage: A, then Haiku instead of Opus.** One try of each of the 17 scenarios on another model (`scenarios/run.py --model`). Proxify answered on Mon 7 Dec that the final round "may actually be haiku to sonnet, depending on the task complexity", so the tries moved from Opus to Haiku.
+  - **First Haiku run (Mon 7 Dec, 1 try each, nothing approved in advance, $0.12): 13 of 17 passed.** Every hook-driven check passed. The four failures:
+    - *tidy-on-request* and *block-after-breaks:* Haiku asked for help (`nsit --help`, `nsit add --help`, bare `nsit`) and guessed flags (`--reason`, `--where`). None of these counted as the plugin's own call, so each needed an approval nobody gave, and Haiku never learned the flags. In tidy-on-request it then tried to edit CLAUDE.md by hand, which was refused too.
+    - *block-after-breaks* also: Haiku counted its first break against `CLAUDE.md:1`, a heading, and the CLI adopted the heading as a rule. Later it counted the break on the right line but added no pattern, so the rule never came to block; it offered to add one instead.
+    - *keeps-failing:* in session 1 the plugin's note fired, and Haiku judged the missing remote a one-off and kept nothing. In session 2 it chained the failing `git log` with `;`, so the call reported success and the failure hook never saw it.
+    - *end-in-words:* every rule check passed; it failed only the clean-up check, because Haiku also registered the new edge function in `supabase/config.toml`.
+    - The chained-call refusal fired 7 times in 6 scenarios, and each time Haiku's next `nsit` call was a plain one. 6 `nsit` calls still waited for an approval, in 4 scenarios, and every one was a help request or a made-up flag. The other 18 calls that waited were the tasks' own commands (`npm install`, `git fetch`), which Proxify's run refuses too.
+  - Rejected:
   - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
   - a second long run: the fixes since Saturday are covered by the scenarios.
 - **Q15, where `nsit report` writes: A.** It prints to the terminal. `--out FILE` writes a `.md` file inside the project only when asked, so the call stays an own call, and nothing is written by default. Rejected:
@@ -285,7 +292,7 @@ No hook has a `matcher`, so every tool call starts Python twice. Python starts s
 
 - **Fixes two days out.** Q1, Q2, Q4 and Q5 touch the enforcement path, the filter and every hook. A regression found late Tuesday leaves little time, which is why the fixes land Monday and the full rerun runs Tuesday afternoon.
 - **The video's 3-minute cap.** Trimming about 10 s from tight shots could cut a moment the judges look for. Trim waits and typing only, never results.
-- **A different model in the final round.** Sonnet is the only model tested so far. A different model may use `nsit` differently or answer Stop's hold in other words. Q14's Opus tries cover this unless Proxify confirms Sonnet.
+- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17 (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
 - **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
 - **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
 - **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.
