@@ -107,6 +107,8 @@ def own_call(command):
         return False
     if getattr(args, "file", None) and not inside(args.file, ".md"):
         return False
+    if getattr(args, "out", None) and not inside(args.out, ".md"):  # report --out: the CLI also refuses CLAUDE.md
+        return False
     if getattr(args, "json", None) not in (None, "-") and not inside(args.json):
         return False
     m = REF_LINE.match(getattr(args, "ref", None) or "")

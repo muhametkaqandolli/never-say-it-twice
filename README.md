@@ -117,6 +117,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 
 - **A command that keeps failing becomes an instruction.** A Bash command can fail the same way it did in an earlier session: the same command, or the same program and subcommand with a closely matching error. Claude is then told it "keeps failing", with the earlier failures and their dates. It's asked to keep an instruction even if no fix turns up: what works, or else what not to do here and why. Stop holds the turn once if nothing was kept. If a kept rule already came from that failure, the note points at it instead. `nsit check` and `nsit failures --repeated` list these commands.
 - **Rules that never come up are flagged for retiring.** Each session is counted once at session start. A folder, task or moment rule that hasn't come up in 30 sessions becomes a suggestion: ask the person whether it still matters (some tasks are rare, like a release), and if not, `nsit retire`. It also says when the rule's paths match no file in the repo. Project-wide rules, rules with an end and rules with a pattern are never flagged.
+- **A report of the rules, for people.** `nsit report` prints every rule as one markdown page: a table to scan, then each rule with its reason, who kept it and when, the words it came from, where it applies, how often it came up on this machine, its breaks, and whether the hooks block it. Paste it into a pull request that adds rules, or keep it as a page for the team: `nsit report --out docs/rules.md` writes it to a markdown file in the project and rewrites it on the next run. It never writes an instruction file, anything under `.claude/` or `.git/`, or a file it didn't write. `--all` adds retired and replaced rules with when and why they ended. The page passes the secret filter like everything else.
 - **A commit check built from the rules.** `nsit guard --install` writes `.claude/never-say-it-twice/guard.py` and a git pre-commit hook that runs it. The script is self-contained: the patterns are built in, and it needs only python3 and git, not Claude or the plugin. So a rule also holds for a hand edit, a teammate's commit, or CI (`python3 .claude/never-say-it-twice/guard.py --range origin/main...HEAD`).
   - **It checks what a commit can show:** a path pattern on an Edit rule (no change may touch a matching file), and a content pattern (no added line may match).
   - **It lists the rest as not checked:** a pattern for Bash commands has nothing to match in a commit.
@@ -132,7 +133,7 @@ Everything the plugin keeps is inside your project.
 | `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link | yes |
 | `.claude/rules/never-say-it-twice/rN-<slug>.md` | folder rules, with `paths:` | yes |
 | `.claude/never-say-it-twice/store/rN-<slug>.md` | task and moment rules | yes |
-| `.claude/never-say-it-twice/index.json` | every rule the plugin knows, by id: all its fields, where it lives, its breaks and how often it came up | yes |
+| `.claude/never-say-it-twice/index.json` | every rule the plugin knows, by id: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`) | yes |
 | `.claude/never-say-it-twice/archive.md` | retired, replaced, moved and updated rules, with when and why | yes |
 | `.claude/never-say-it-twice/guard.py` | the commit check, generated from the rules' path and content patterns; written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
@@ -234,6 +235,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | `nsit guard [--install]` | write the commit check and list what it checks; `--install` adds the pre-commit hook |
 | `nsit adopt FILE:LINE` | give a line a person wrote an id |
 | `nsit list [--all]`, `nsit show <id>`, `nsit similar '...'` | look things up |
+| `nsit report [--all] [--out FILE.md]` | every rule as one markdown page, for a pull request or the team |
 | `nsit check` | the session-start checks on demand: ended rules, stale lines, tidy findings, commands that keep failing |
 | `nsit failures [--repeated] [--all]` | the failed commands the hooks saved |
 
@@ -249,7 +251,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **223 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **237 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`):
 
   | Scenario | Job | What it shows | Tries passed |

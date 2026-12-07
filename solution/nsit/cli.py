@@ -9,6 +9,7 @@
   guard     write the commit check built from the rules' patterns; --install runs it before each commit
   adopt     give a line a person wrote an id and bookkeeping
   list      list rules; show prints one rule in full
+  report    the rules as one markdown page (why, who, when, where, came up, breaks); --out writes it to a .md file
   failures  list failed commands the hooks saved, to keep a lesson from one with add --failure fN
   update    swap a reference that moved (a path, a script) in one line or rule, keeping the rest
   check     retire rules whose end came; list ends to judge, stale instructions and what to tidy
@@ -769,6 +770,155 @@ def cmd_show(ctx, args):
     return EXIT_OK
 
 
+# ---------- report ----------
+
+REPORT_MARK = "<!-- nsit report: written by `nsit report --out`, which rewrites this file each run -->"
+REPORT_NEVER = {"claude.md", "claude.local.md", "agents.md"}
+
+
+def _rid_order(rec):
+    return int(rec["id"][1:]) if re.fullmatch(r"r\d+", rec.get("id") or "") else 1 << 30
+
+
+def _cell(text):
+    return one_line(text).replace("|", "\\|")
+
+
+def _scoped(rec):
+    s = rec.get("scope") or {}
+    return bool(s.get("paths") or s.get("words") or s.get("tools"))
+
+
+def _came_up(rec, counts):
+    """How often a folder, task or moment rule came up, from this machine's counts. A rule with no scope is
+    loaded with its CLAUDE.md, so there is nothing to count."""
+    if not _scoped(rec):
+        return "always loaded", "always loaded with %s" % (rec.get("file") or "CLAUDE.md")
+    entry = counts.get(rec["id"]) or {}
+    n = int(entry.get("count") or 0)
+    if not n:
+        return "not yet", "not yet on this machine"
+    sessions = len(entry.get("sessions") or [])
+    times = "once" if n == 1 else "%d times" % n
+    detail = "%s in %s%d session%s, the last on %s" % (
+        times, "at least " if sessions >= 20 else "", sessions, "" if sessions == 1 else "s", (entry.get("last") or "?")[:10])
+    return times, detail
+
+
+def _report_rule(rec, counts):
+    out = ["### %s%s" % (rec["id"], "" if rec.get("status") == "active" else " (%s)" % rec.get("status")), "",
+           "> " + one_line(rec["text"]), ""]
+    items = [("Why", one_line(rec.get("why")) or "not recorded"),
+             ("Kept by", "%s on %s" % (rec.get("who") or "?", (rec.get("when") or "?")[:10])),
+             ("Source", P.source_text(rec.get("source"))),
+             ("Where", (R.scope_label(rec) if _scoped(rec) else P.applies_text(rec)) + "; written in `%s`" % (rec.get("file") or "?")),
+             ("Came up", _came_up(rec, counts)[1])]
+    breaks = rec.get("breaks") or []
+    if breaks:
+        last = breaks[-1]
+        items.append(("Breaks", "%d, the last on %s: %s (%s)" % (
+            len(breaks), (last.get("when") or "?")[:10], one_line(last.get("what")),
+            "the person corrected Claude" if last.get("kind") == "correction" else "an action")))
+    if rec.get("enforce"):
+        items.append(("Enforced", R.enforce_label(rec)))
+    if rec.get("until"):
+        items.append(("Ends", rec["until"].get("text") or ""))
+    if rec.get("updates"):
+        u = rec["updates"][-1]
+        items.append(("Updated", "%s: %s -> %s" % ((u.get("when") or "?")[:10], u.get("from"), u.get("to"))))
+    sup = rec.get("supersedes")
+    if sup:
+        items.append(("Replaces", sup.get("id") or sup.get("ref") or ""))
+    ended = rec.get("ended")
+    if ended:
+        by = " by %s" % rec["superseded_by"] if rec.get("superseded_by") else ""
+        items.append(("Ended", "%s%s: %s" % ((ended.get("when") or "?")[:10], by, one_line(ended.get("reason")))))
+    out += ["- **%s:** %s" % kv for kv in items]
+    return out + [""]
+
+
+def report_text(ctx, everything=False):
+    """The rules as one markdown page: what each says, why, who kept it and when, where it applies, how often it
+    came up and was broken, and whether the hooks block it. For a pull request, a wiki page or a new teammate."""
+    from .triggers import fired
+    from .util import today
+    counts = fired(ctx.root)
+    recs = sorted(ctx.index.rules.values(), key=_rid_order)
+    active = [r for r in recs if r.get("status") == "active"]
+    shown = recs if everything else active
+    ended = len(recs) - len(active)
+    head = "%d active rule%s on %s" % (len(active), "" if len(active) == 1 else "s", today())
+    if ended:
+        head += ", and %d ended rule%s%s" % (ended, "" if ended == 1 else "s", "" if everything else " (`nsit report --all` shows them)")
+    lines = [REPORT_MARK, "", "# Project rules", "",
+             head + ". Kept with [never-say-it-twice](https://github.com/muhametkaqandolli/never-say-it-twice): "
+             "each rule has its reason, who said it and when, and where it applies.", ""]
+    if not shown:
+        lines += ["No rules kept yet." if not recs else "No active rules.", ""]
+        return ctx.redactor.text("\n".join(lines))
+    blocked = sum(1 for r in active if (r.get("enforce") or {}).get("since"))
+    broken = sum(len(r.get("breaks") or []) for r in active)
+    lines += ["%d of them have a pattern the hooks check, %d block%s; %d break%s counted so far." % (
+        sum(1 for r in active if r.get("enforce")), blocked, "s" if blocked == 1 else "",
+        broken, "" if broken == 1 else "s"), "",
+        "| Rule | Says | Where | Came up | Breaks | Hooks |", "|---|---|---|---|---|---|"]
+    for rec in shown:
+        text = one_line(rec["text"])
+        e = rec.get("enforce")
+        hooks = "blocks" if e and e.get("since") else "reminds" if e else ""
+        status = "" if rec.get("status") == "active" else " (%s)" % rec.get("status")
+        lines.append("| %s%s | %s | %s | %s | %s | %s |" % (
+            rec["id"], status, _cell(text if len(text) <= 80 else text[:77] + "..."),
+            _cell(R.scope_label(rec) if _scoped(rec) else P.applies_text(rec).split(",")[0]),
+            _came_up(rec, counts)[0], len(rec.get("breaks") or []) or "", hooks))
+    lines += ["", "Came up counts the times a folder, task or moment rule was brought up on this machine; they live "
+              "in local session state, not in git.", "", "## Each rule", ""]
+    for rec in shown:
+        lines += _report_rule(rec, counts)
+    return ctx.redactor.text("\n".join(lines).rstrip() + "\n")
+
+
+def _report_path(ctx, out):
+    """A markdown file inside the project, never an instruction file or the plugin's own, and never a file
+    the report did not write: it would be overwritten."""
+    real_root = os.path.realpath(ctx.root)
+    path = os.path.realpath(os.path.join(ctx.root, out))
+    try:
+        rel = os.path.relpath(path, real_root).replace(os.sep, "/")
+    except ValueError:  # another drive, on Windows
+        rel = ".."
+    if rel == ".." or rel.startswith("../") or os.path.isabs(rel) or rel == ".":
+        raise Fail("--out must be a file inside the project, got %r" % out)
+    if not rel.lower().endswith(".md"):
+        raise Fail("--out must be a .md file, got %r" % out)
+    if os.path.basename(rel).lower() in REPORT_NEVER or rel.lower().startswith((".claude/", ".git/")):
+        raise Fail("--out must not be an instruction file or under .claude/ or .git/, got %r" % out)
+    if os.path.isdir(path):
+        raise Fail("--out must be a file, and %s is a folder" % rel)
+    if os.path.exists(path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            first = f.readline().strip()
+        if first != REPORT_MARK:
+            raise Fail("%s exists and was not written by `nsit report`; pick another path" % rel)
+    return path, rel
+
+
+def cmd_report(ctx, args):
+    text = report_text(ctx, everything=args.all)
+    if not args.out:
+        sys.stdout.write(text)
+        return EXIT_OK
+    path, rel = _report_path(ctx, args.out)
+    n = len([r for r in ctx.index.rules.values() if args.all or r.get("status") == "active"])
+    if ctx.args.dry_run:
+        print("Would write the report of %d rule%s to %s (dry run: nothing written)" % (n, "" if n == 1 else "s", rel))
+        return EXIT_OK
+    from .util import atomic_write
+    atomic_write(path, text)
+    print("Wrote the report of %d rule%s to %s" % (n, "" if n == 1 else "s", rel))
+    return EXIT_OK
+
+
 # ---------- parser ----------
 
 def _rule_flags(p, replace=False):
@@ -858,6 +1008,11 @@ def build_parser():
     p.add_argument("ref")
     p.set_defaults(func=cmd_show)
 
+    p = sub.add_parser("report", help="the rules as one markdown page, for a pull request or the team")
+    p.add_argument("--all", action="store_true", help="include retired and replaced rules")
+    p.add_argument("--out", help="write it to this .md file in the project instead of printing it")
+    p.set_defaults(func=cmd_report)
+
     p = sub.add_parser("update", help="swap a reference that moved, in one line or rule")
     p.add_argument("ref", help="FILE:LINE or a rule id")
     p.add_argument("--from", dest="from_text", help="the text as it is now: a path, a command")
@@ -893,7 +1048,8 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
-        readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures)
+        readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures) or (
+            args.func is cmd_report and not args.out)
         if readonly or args.dry_run:
             return args.func(Ctx(args), args)
         root = project_root(getattr(args, "project", None))
