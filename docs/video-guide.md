@@ -123,6 +123,13 @@ This is the first time with both tools, so try every step once on a throwaway cl
 
 ## 4. The edit in Clipchamp
 
+**Changed on 6 Dec** ([`demo-video-design.md`](demo-video-design.md)): the work is now split.
+1. **Claude makes the picture edit** with ffmpeg-skill: the cuts, speed, zooms and shot labels in steps 2 to 5 below. Claude also writes the transcript, timed to it.
+2. **In Clipchamp you add the voice** (step 6, or Clipchamp's text to speech, one clip per shot) and export.
+3. **Claude then burns in the captions** from the transcript, instead of step 7.
+
+There's no music (step 9). The steps below still describe the by-hand way, if you'd rather do it all in Clipchamp.
+
 Work through the steps in this order. Each step builds on the one before.
 
 1. **Import.** Drag the take into **Your media** (later, the two GitHub clips too), then drag the take onto the timeline.
@@ -178,19 +185,23 @@ Work through the steps in this order. Each step builds on the one before.
 
 ### Cut list per shot
 
-Times and voice lines come from the demo script's table. Shot 8 has the `guard.py` moment, so its extra 10 seconds come from shots 4 and 6.
+Times and labels come from the demo script's table: 13 shots, ending at 2:56, which leaves 4 seconds of slack.
 
 | Shot | Label | Keep at 1x | Zoom in on | Length |
 |---|---|---|---|---|
-| 1 | none | the install command | the install command | 10 s |
-| 2 | Job 1 · Remember | Claude's `nsit add` call; `tail -5 CLAUDE.md` | the rule and the comment under it | 25 s |
-| 3 | Job 6 · Block | the denied call with its reason; Claude offering `supabase migration up` | the deny message | 15 s |
-| 4 | Job 3 · Where it belongs | the `head -4` of the rules file; the new migration's first line | `paths:`; `-- Purpose:` | 20 s |
-| 5 | Job 4 · Learn from failure | the failure; the `nsit add --failure` call; `nsit show` | "learned from a failed command" | 20 s |
-| 6 | Job 2 · Ends and stale | the message at session start; the `nsit update` call; the archive | the retire message; the before and after in the archive | 25 s |
-| 7 | Job 5 · Keep clean | the `nsit move --leave` and `nsit replace` calls; the `grep` output | the `grep` output | 15 s |
-| 8 | Extensions | the failure and the rule kept from it; `nsit check`; the stopped commit | both `nsit check` sections; the guard's message | 35 s |
-| 9 | none | `nsit list`; the closing GitHub clip with the overlay | the scope column of `nsit list` | 15 s |
+| 1 | none | the install command | the install command | 8 s |
+| 2 | Job 1 · Remember | Claude's `nsit add` call; `tail -5 CLAUDE.md` | the rule and the comment under it | 14 s |
+| 3 | Job 1 · Never a secret | `nsit show` of the key rule; the empty `grep` | `[secret removed]` | 10 s |
+| 4 | Job 6 · Blocked from the start | the denied call with its reason; Claude offering `supabase migration up` | the deny message | 12 s |
+| 5 | Job 6 · Broken twice, then blocked | each correction counted; the forced install denied | the deny message with the break count | 16 s |
+| 6 | Job 3 · Where it belongs: a folder | the `head -4` of the rules file; the new migration's first line | `paths:`; `-- Purpose:` | 13 s |
+| 7 | Job 3 · A task and a moment | the release list with the version and changelog; the branch check before the push | the first two items of the list; the rule cited before the push | 16 s |
+| 8 | Job 4 · Learn from failure | the failure; the `nsit add --failure` call; `nsit show` | "learned from a failed command" | 13 s |
+| 9 | Job 2 · Ends and stale | the message at session start; the `nsit update` call; the archive | the retire message; the before and after in the archive | 16 s |
+| 10 | Job 5 · Said twice, kept once | the `nsit move --leave` and `nsit replace` calls; the `grep` output | the `grep` output | 13 s |
+| 11 | Job 5 · An outdated line replaced | the replace call; the `grep` of CLAUDE.md and the archive | the one Biome line | 12 s |
+| 12 | Extensions | the failure and the rule kept from it; `nsit check`; the stopped commit | both `nsit check` sections; the guard's message | 22 s |
+| 13 | none | `nsit list`; the closing GitHub clip down to the scenario table, with the overlay | the scope column of `nsit list`; the table | 11 s |
 
 ## 5. Privacy check before upload
 

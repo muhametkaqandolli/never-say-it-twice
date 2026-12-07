@@ -6,7 +6,8 @@
 #   bash docs/demo.sh merge [DEST]                      Ana's i18n branch is merged into master
 #   bash docs/demo.sh move [DEST]                       a teammate's refactor moves src/lib/admin-api.ts
 #
-# DEST defaults to ~/nsit-demo/veturo-app. Needs bash, git and python3. Makes no network call.
+# DEST defaults to ~/nsit-demo/veturo-app. Needs bash, git and python3. Makes no network call: the clone's
+# only remote is a bare repo next to it (DEST-origin.git), so a push never leaves the machine.
 set -euo pipefail
 here="$(cd "$(dirname "$0")/.." && pwd)"
 nsit() { sh "$here/solution/bin/nsit" --project "$dest" "$@"; }
@@ -15,18 +16,37 @@ mark=".git/nsit-demo"  # says a folder is a demo clone this script may delete
 setup() {
   local src="${1:?usage: bash docs/demo.sh setup PATH-TO-VETURO-APP [DEST]}"
   dest="${2:-$HOME/nsit-demo/veturo-app}"
+  local origin="$dest-origin.git"
   if [ -e "$dest" ] && [ ! -e "$dest/$mark" ]; then
     echo "$dest exists and is not a demo clone: not touching it" >&2; exit 1
   fi
-  rm -rf "$dest"
+  if [ -e "$origin" ] && [ ! -e "$origin/nsit-demo" ]; then
+    echo "$origin exists and is not a demo remote: not touching it" >&2; exit 1
+  fi
+  rm -rf "$dest" "$origin"
   mkdir -p "$(dirname "$dest")"
   git clone -q "$src" "$dest"
   cd "$dest"
   touch "$mark"
-  # The commit every scenario ran on, with no remote: nothing can be pushed by accident.
+  # The commit every scenario ran on, with the real remote gone: nothing can be pushed anywhere but the
+  # bare repo below.
   git reset -q --hard "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["practice_commit"])' \
     "$here/scenarios/config.json")"
   git remote remove origin
+
+  # Lines a person wrote in CLAUDE.md before the demo, one commit each, at the end of the file so the
+  # line numbers shots 9 and 10 use (CLAUDE.md:59 and :71) stay put. Shot 5 breaks the first; shot 11
+  # replaces the second. The same lines as the block-after-breaks and replace-outdated scenarios.
+  printf '\n## House rules\n\n- Never use `npm install --force`; it hides peer dependency conflicts.\n' >> CLAUDE.md
+  git commit -qam "Add a house rule"
+  printf '\n## Conventions\n\n- Format changed files with Prettier before committing.\n' >> CLAUDE.md
+  git commit -qam "Note: Format changed files with Prettier before committing."
+
+  # A local bare repo as origin, so shot 7's push has somewhere to go without leaving the machine. It
+  # starts empty: there is no origin/master, so shot 12's `git log origin/master..HEAD` still fails.
+  git init -q --bare "$origin"
+  touch "$origin/nsit-demo"
+  git remote add origin "$origin"
 
   # Ana's branch, not merged yet (for the optional "until merged" shot).
   git checkout -q -b feature/i18n-rewrite

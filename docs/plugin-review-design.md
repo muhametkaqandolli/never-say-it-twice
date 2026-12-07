@@ -1,0 +1,301 @@
+# Review of the never-say-it-twice plugin
+
+## Summary
+
+On Mon 7 Dec 2026, two days before the deadline (Wed 9 Dec, 09:00 CET), the plugin was reviewed the way a professional AI engineer would: against the hackathon brief, engineering practice, security and speed, plus what would make it win.
+
+**What's strong:**
+- It covers all six jobs and three of the brief's four extension ideas.
+- The evidence is strong: 212 unit tests, and 17 live scenarios that each passed 3 of 3.
+- It makes no model or network calls, and its README is honest about its limits.
+
+**What the review found:**
+- **Two bugs that can lose points:**
+  - a Bash command that starts with `nsit` gets past every blocking rule;
+  - the secret filter lets through typed and inline secrets.
+- **A write that skips the permission prompt with nobody seeing it:** the plugin's own `nsit` calls skip the prompt even in plan mode, and text Claude reads can ask for a rule.
+- **Hand-in gaps:** the repo is private, and 23 work-log entries and 5 docs weren't committed.
+- **Speed:** hook time is almost all Python starting and importing.
+- **Team use:** sequential rule ids conflict when two branches each keep a rule.
+
+**What was decided:**
+
+| When | What |
+|---|---|
+| Monday | Fix the bypass, the secret filter, the plugin's own calls and the hook speed, each with tests, and add CI on macOS and Linux. |
+| Tuesday morning | Build a fourth extension, `nsit report`, and record its shot before the voice is made. |
+| Tuesday afternoon | Rerun all 17 scenarios three times on the final code, plus a new secret scenario, and one Opus try each unless Proxify confirms Sonnet. |
+| Tuesday evening | Update the README, make the repo public, test-install it from GitHub, and send the video link. |
+| After the deadline | The storage redesign for teams, and a report on whether each rule works. |
+
+There is no visual for this review.
+
+## Terms
+
+- **own call**: a Bash command that is one plain `nsit` call and nothing else. The PreToolUse hook lets it run without a permission prompt (`solution/nsit/own.py`). *Avoid:* self call, nsit command.
+- **kept**: anything the plugin writes that outlives a session: CLAUDE.md lines, rule files, the index, the archive and the `.state/` files. *Avoid:* saved, stored, persisted.
+- **block bypass**: a command that runs even though an active rule should deny it. *Avoid:* escape, jailbreak.
+- **secret filter**: `solution/nsit/redact.py`, which every kept write passes through. A hit is replaced with `[secret removed]`. *Avoid:* sanitizer, scrubber.
+- **final round**: Proxify's automated scoring. It plays unseen versions of the scenarios three times each, then a longer project, on Proxify's account. *Avoid:* judging, eval.
+
+## Why
+
+In the person's words:
+
+> Review the never say it twice claude plugin like a professional AI Engineer:
+> * Does it fulfill all the requirements that are mentioned in this hackathon?
+> * Is it done according to best practices?
+> * Does it have any security flaw?
+> * What would you change to make this app better? Imagine we have enough time (no time constraint).
+> * What about performance (speed)?
+> * Also review anything else that I forgot to mention, but that makes the app win the first place.
+> * If there are things that needs clarification, I can ask proxify team.
+
+**What the brief requires** (the starter kit's README, before it was replaced):
+- The plugin is scored on six jobs, played on a project the entrant hasn't seen, on Proxify's account. The person accepts every change the plugin proposes.
+- If anything kept between sessions holds a secret (an `.env` value, a key, a token), that try scores 0.
+- Extensions add no points, but a tie between two shortlisted entries goes to the one with more. Each extension must be shown in the video.
+- **Hand-in:**
+  - the repo, public and installable with `/plugin install <name> --marketplace <owner>/<repo>`;
+  - a README that says what the plugin does, how to install it, and what it writes where;
+  - a demo video of up to 3 minutes;
+  - the work log;
+  - the git history, not rewritten.
+- **Rules:** plain code, with any network call explained. Deadline Wed 9 Dec, 09:00 CET. The `main` branch is scored as it stands at the deadline.
+
+## Locked decisions
+
+### Keep typed and inline secrets out of everything kept (Q2)
+
+**Decision: A, B and C together.**
+- **A. Catch more formats:** `-p<value>`, `--password <value>` and `--token <value>` (with a space), `-u user:pass`, `sshpass -p <value>`, and phrases like "password / key / token / secret is <value>" or "API key: <value>" (with a space in "API key"). A value counts only when it looks like a secret: 6 or more characters with a digit or a symbol. Add a unit test for each format.
+- **B. Keep less:** the raw prompt never outlives its session. Move the last prompt from `.state/last-prompt.json` into the per-session file, and clear it at the next SessionStart. A rule's source is only the quote `nsit add` writes, after the filter.
+- **C. A secret scenario:** plant an `.env` value, a password typed in a prompt, and a failing command with an inline password. Run one live session, then search CLAUDE.md and everything under `.claude/` for the planted values. It joins the scenario suite and Tuesday's run.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| **A. Catch more formats, with a secret-looking-value check** | **good** | **mixed** | **good** | **good** |
+| **B. No raw prompt outlives its session** | **good** | **good** | **good** | **good** |
+| **C. A live secret scenario that searches what was kept** | **–** | **good** | **good** | **mixed** |
+| D. Hide every flag value in a saved failed command | mixed | mixed | good | good |
+
+Why A, B and C:
+- **B removes the biggest pile of raw text at no cost:** nothing reads an old session's prompt.
+- **A covers what still has to be kept:** failed commands are the lesson in job 4.
+- **C proves it the way the final round checks it:** on disk, after a real session, for under a dollar.
+- **Weakest points:**
+  - A's correctness: phrases like "the password is required" can be false hits. The secret-looking-value check keeps these rare, and a false hit costs one word, not the lesson.
+  - C's cost: one live run per scenario try.
+
+Rejected:
+- **D** is a blunt version of A. It hides the detail that made a command fail (a wrong host or flag), which weakens job 4 lessons.
+
+### The rule files become the only record; the index is rebuilt from them (Q9), after the deadline
+
+**Decision: B.**
+- **The only record:** the rule files (`.claude/rules/never-say-it-twice/`, the store) and the CLAUDE.md comments.
+- **The index:** `index.json` is rebuilt from them and gitignored.
+- **Ids:** short and random (for example `r-3f9a`) instead of counting up.
+- **Breaks and blocked-since:** each rule's count lives in its own record (front matter or CLAUDE.md comment), so a block still holds for the whole team.
+- **Timing:** this changes the storage format, so it ships **after the deadline**, with a one-time rebuild for existing projects.
+
+| Option | User experience | Technical correctness | Risk | Cost |
+|---|---|---|---|---|
+| A. Keep the committed index; random ids; counters move to `.state/` | mixed | mixed | mixed | good |
+| **B. The rule files are the only record; the index is rebuilt and gitignored** | **good** | **good** | **mixed** | **good** |
+| C. Keep everything; ship a git merge driver for `index.json` | mixed | mixed | poor | good |
+| D. Leave it: one person per project | poor | poor | poor | good |
+
+Why B:
+- **One source of truth,** made of the files people already review in pull requests.
+- **Branch merges stay clean:** two branches that each keep a rule merge as two new files and two CLAUDE.md lines.
+- **The index can never disagree** with the files it's built from.
+- **Weakest axis is risk, in the hard-to-undo sense:** it changes the storage format. That's why it waits until after the deadline.
+
+Rejected:
+- **A** cuts most conflicts but still keeps two records that can drift. Moving the counters to `.state/` also makes blocking per machine, so a teammate's break count starts from zero.
+- **C** needs every clone to install the merge driver. A clone without it falls back to conflict markers, the very failure this fixes.
+- **D** leaves the silent shutdown described under Verified facts.
+
+## Routine choices
+
+- **Q1, closing the `nsit`-prefix block bypass: A.**
+  - In `enforce.py`, `triggers.py` and `failures.py`, replace the prefix test `NSIT_CALL.match(command)` with `own.own_call(command)`, so only one plain `nsit` call is skipped. A chained command is checked like any other.
+  - In `hooks.py`'s PostToolUse, the same skip uses `own.own_call` too.
+  - Add regression tests: a block-first rule must deny both `nsit list; supabase db reset` and `nsit list && supabase db reset`.
+  - Known cost: `nsit add … --pattern 'db reset' && nsit list` now matches its own pattern and can be denied. Claude then reruns it as a plain call.
+- **Q3, questions for Proxify: A, B and C.** One message in #hackathon-2026, drafted in the grill and posted by the person:
+  - Which model and permission mode run the final round? Interactive or `claude -p`?
+  - Does the model that checks kept rules read `.claude/`, or only CLAUDE.md?
+  - Which secrets are planted, and does gitignored local state count as kept?
+  - Rejected: asking whether the project is a git repo with python3. The brief already requires git, and on macOS git comes with python3 3.9.
+- **Q4, the plugin's own calls: A.** Keep the auto-allow, because a `claude -p` run can't answer a prompt, but:
+  - never allow in plan mode: read `permission_mode` from the hook input and return no decision when it is `plan`;
+  - after every `nsit` write, show the person a `systemMessage`, such as "Kept r5 in CLAUDE.md: …; `nsit retire r5` takes it back". A PostToolUse on an own call can carry it.
+  - Rejected:
+    - B (allow only when the session gave a cue): a rule Claude infers without cue words would wait at a prompt, and never be kept under `claude -p`.
+    - C (allow only read-only calls): every rule fails to be kept headless.
+    - D (leave it): leaves the plan-mode write and the hidden write.
+- **Q5, hook speed: A.**
+  - Add matchers in `hooks.json`: PostToolUse only for `Bash|Write|Edit|MultiEdit|NotebookEdit`, PostToolUseFailure only for `Bash`. PreToolUse stays on every tool, because folder rules come up on Read, Grep and Glob.
+  - Move imports inside each handler in `hooks.py`, so an event loads only what it uses.
+  - Time it on Linux in WSL before and after.
+  - Rejected: a shell fast path (duplicates logic in `sh`), and a background process per session (a new process to start, stop and recover two days out).
+- **Q6, a fourth extension: B**, a small one with no model calls and one more video shot, against the recommendation of no new extension. Rejected:
+  - the replay with and without a rule: model calls, noisy with a single try, and it ends the "no model calls" headline;
+  - spending the time only on fixes: gives up the tie-break.
+- **Q7, engineering practice: A.**
+  - A GitHub Actions workflow runs the unit tests (`python3 -m unittest discover -s tests -t .`) on `ubuntu-latest` and `macos-latest`, with the oldest and newest Python the README promises. Python 3.8 may need an x86 macOS runner or Ubuntu only.
+  - It also runs `./check`, and a passing badge goes at the top of the README.
+  - Left for after the deadline: a `ruff` config, type hints with mypy, and splitting the 906-line `cli.py`. Each rewrites working code and would need the scenario rerun to trust again.
+- **Q8, with no time limit: C**, a report on whether each rule works. For each rule:
+  - how often it came up, was broken or blocked;
+  - whether behaviour changed, including the replay with and without the rule, with several tries, run on demand and never from a hook.
+
+  Not chosen:
+  - MCP tools instead of the Bash CLI;
+  - opt-in model help for capturing rules;
+  - Windows support.
+- **Q10, the extension: D**, `nsit report`, against the recommendation of an opt-in AGENTS.md copy.
+  - It's one markdown page listing every active rule: the rule, why, who, when, the source, where it applies, how often it came up (from `.state/fired.json`, so per machine), its breaks and its block.
+  - Retired rules are left out, or included with `--all`.
+  - Rejected:
+    - an AGENTS.md copy, and one with Cursor and Copilot files too (a second copy of every rule; job 5 scores against duplicates);
+    - learning from git reverts (noisy).
+- **Q11, getting the extension into the video: A.**
+  - Record just the new shot in a short OBS take, with the same terminal and setup, and insert it as shot 14, before the GitHub ending.
+  - Make room under 3:00 by trimming about 10 s of waits and typing (never results) from the longest shots in `demo-edit/spec.py`.
+  - Rebuild the labels (`make_ass.py`) and captions (`make_srt.py`), and add the shot's line to `docs/demo-transcript.md`, all before the voice is made in Clipchamp.
+  - Rejected: shortening the GitHub opening, and showing the extension only in the README.
+- **Q12, the order of work: A.**
+
+  | When | Work |
+  |---|---|
+  | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
+  | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
+  | Tuesday afternoon | All 17 scenarios three times on the final code, plus Q2's secret scenario and Q14's Opus tries; update the README table. |
+  | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
+
+  Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
+- **Q13, the README: A, B, C and D.**
+  - **A. A Security section:**
+    - what an own call may do and why it skips the prompt;
+    - the plan-mode exception and the `systemMessage`;
+    - what the secret filter catches, with Q2's new formats;
+    - that text Claude reads could ask for a rule, and how the person sees it and takes it back.
+  - **B. The top of the page:** the CI badge, the video link, and the results table updated to Tuesday's run (date, model, tries, cost).
+  - **C. One line in "Limits":** rule ids count up, so two branches that each keep a rule conflict in `index.json`, and the fix is planned.
+  - **D. A 10-second GIF at the top:** a rule kept, then blocking a call.
+- **Q14, more test coverage: A.** One try of each of the 17 scenarios on Opus (`scenarios/run.py --model`), unless Proxify confirms Sonnet by Tuesday noon. Rejected:
+  - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
+  - a second long run: the fixes since Saturday are covered by the scenarios.
+- **Q15, where `nsit report` writes: A.** It prints to the terminal. `--out FILE` writes a `.md` file inside the project only when asked, so the call stays an own call, and nothing is written by default. Rejected:
+  - a report rewritten on every save in `.claude/` (a committed second copy of every rule);
+  - an HTML page in `.state/` (doesn't show in a terminal-only video).
+
+## Verified facts
+
+Everything below was checked on Mon 7 Dec 2026, on the `main` branch at `080622a`. The live tests ran in a throwaway git repo outside the project.
+
+### Against the brief
+
+| Requirement | State | Evidence |
+|---|---|---|
+| The six jobs | met | 17 scenarios passed 3 of 3 on Sonnet (Sat 5 Dec); six of them also passed on pallets/click and sveltejs/kit |
+| Never keep a secret | **partly** | `.env` values, known token formats and `NAME=value` are caught. Typed and inline formats aren't (see Security) |
+| A public repo anyone can install from | **not yet** | GitHub reports `muhametkaqandolli/never-say-it-twice` as private. The earlier plan is to make it public Tuesday evening |
+| A README: what, install, where | met | 293 lines, with install, jobs, the files it writes, secrets, permissions, hooks, limits and tests |
+| A demo video of up to 3 minutes, showing each extension | in progress | Picture edit is 2:56 with 13 shots. The voice isn't made, the GitHub clips are due Tuesday, and `nsit report` needs a shot |
+| The work log, kept by Claude | met, with a gap | 23 entries (plus this review's) weren't committed at review time. `./check` warns about two earlier entries with an email address and one with a personal path; the log rules forbid editing them |
+| Git history not rewritten | met | Linear history on top of the kit's two commits |
+| Plain code, network calls explained | met | Standard library only. `plugin.json` declares `"network": {"hosts": []}` |
+| Extensions | 3 of the brief's 4 ideas | A command that keeps failing; rules that never come up; the commit check. The fourth chosen is `nsit report` |
+| `./check` | no FAIL, 3 WARN | Plugin validity (Claude Code not found in Git Bash), the uncommitted work log, and the earlier entries above |
+
+### Security
+
+- **Block bypass.**
+  - `NSIT_CALL = ^\s*(?:\S*/)?nsit\b` (`enforce.py:18`) skips enforcement for any Bash command that starts with `nsit`. `triggers.py:119` and `:156` use the same check, and `failures.py` has its own copy.
+  - With a block-first rule on `supabase\s+db\s+reset`, `supabase db reset` was denied, while `nsit list; supabase db reset` and `nsit list && supabase db reset` got no response from the hook.
+  - The regex also matches `nsit-anything`.
+- **Secret filter.** Of eight probes, seven passed through unchanged:
+  - a password said in words ("the staging db password is <value>");
+  - `mysql -u root -p<value>`;
+  - `psql --password <value>`;
+  - `curl -u admin:<value>`;
+  - a token said in words ("use token <value>");
+  - "API key: <value>";
+  - `sshpass -p '<value>'`.
+
+  Only `export PGPASSWORD=<value>` was caught. The prompt (its first 1,000 characters) is kept between sessions in `.state/last-prompt.json`, and failed commands with their errors in `.state/failures.json`.
+- **The own-call auto-allow:**
+  - It is parsed with the CLI's real argument parser.
+  - It refuses unquoted shell syntax (`; & | < > ( ) $ backtick { } ~ #`) and substitution inside double quotes.
+  - It refuses `--project`, a file that isn't `.md` inside the project, and `guard --install`.
+  - It doesn't read `permission_mode`.
+- **Built safely:**
+  - `guard.py` gets its rules as data through `pprint.pformat`, never as code.
+  - CLAUDE.md comments replace `-->` and collapse newlines.
+  - Python runs with `-I`.
+  - Session ids are stored as a 12-character hash.
+  - Writes are atomic.
+  - A CLAUDE.md link is followed only inside the project.
+  - A hook error never breaks the session: it exits 0 and logs to stderr.
+- **The lock does nothing on Windows** (`util.locked` skips `fcntl`). The README limits support to macOS and Linux.
+
+### Speed
+
+Measured on this Windows machine, in the throwaway repo with one rule:
+
+| What | Time |
+|---|---|
+| A PreToolUse hook call | about 0.27 s |
+| A PostToolUse call after a Read | about 0.42 s |
+| Starting Python | about 0.18 s |
+| Importing `nsit.hooks` (`-X importtime`), which loads every module for every event | about 0.21 s |
+| The hook's own work (cProfile) | about 1 ms |
+
+No hook has a `matcher`, so every tool call starts Python twice. Python starts several times faster on macOS and Linux, but that hasn't been measured. The README's Django timing ("every hook under a second") is consistent with this.
+
+### Engineering practice
+
+- 212 unit tests (`unittest`), run by hand on Windows and on Linux in WSL. There is no CI, and macOS has never been tested.
+- No linter config and no type hints. `cli.py` is 906 lines.
+- The scenario runner (`scenarios/run.py`) takes `--model`. `scenarios/other_repos.py` builds its learn-from-failure file for Python or JavaScript only.
+
+### Team use
+
+- Rule ids count up (`next_id`, `rules.py:127`).
+- The committed `index.json` also holds a `revision` that grows on every save, and each rule's breaks, which change on every break.
+- Two branches that each keep a rule both make the same id.
+- If a merge leaves `index.json` as invalid JSON, `Index` raises an error. Every hook then logs it and exits, and `nsit` refuses to write: the plugin turns itself off without telling the person.
+
+## Risks
+
+- **Fixes two days out.** Q1, Q2, Q4 and Q5 touch the enforcement path, the filter and every hook. A regression found late Tuesday leaves little time, which is why the fixes land Monday and the full rerun runs Tuesday afternoon.
+- **The video's 3-minute cap.** Trimming about 10 s from tight shots could cut a moment the judges look for. Trim waits and typing only, never results.
+- **A different model in the final round.** Sonnet is the only model tested so far. A different model may use `nsit` differently or answer Stop's hold in other words. Q14's Opus tries cover this unless Proxify confirms Sonnet.
+- **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
+- **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
+- **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.
+- **Making the repo public is a last-day step.** If it slips past 09:00 CET Wednesday, the entry can't be installed by the judges. Test-installing from the public URL Tuesday evening is the check.
+
+## Deferred
+
+No question was deferred. Set for after the deadline:
+- Q9's storage change;
+- Q8's per-rule report (whether each rule works);
+- Q7's lint, typing and `cli.py` split.
+
+These would reopen if the deadline moved or Proxify answered that teams or branches are part of the final round.
+
+## Open threads
+
+- **Proxify's answers.** The message from Q3 was drafted but not yet posted. The answers could reopen:
+  - Q4, if the final round runs in a mode where the auto-allow behaves differently;
+  - Q14, if the model is confirmed;
+  - Q2, if planted secrets go beyond what's covered.
+- **Two Claude Code behaviours to check in the hooks docs before building Q4:**
+  - whether a PreToolUse `allow` overrides a deny rule in the person's settings;
+  - exactly what plan mode does with a hook's `allow`.
+- **The fourth extension's shot.** What `nsit report` shows on screen, and its transcript line, are settled when the shot is recorded (Q11).
