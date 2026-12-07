@@ -180,16 +180,16 @@ def pre_tool_use(data, root):
     An `nsit` call chained to other commands would need a prompt that nobody may answer (an unattended run),
     so it is refused at once with how to rerun it plainly. A rule never depends on an approval.
     """
-    out = rules_before(data, root)
-    spec = (out or {}).get("hookSpecificOutput") or {}
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") == "Bash" else None
     mode = data.get("permission_mode")
-    if command and mode not in ("plan", "bypassPermissions") and spec.get("permissionDecision") != "deny" \
-            and own.chained_nsit(command):
-        spec = dict(spec, hookEventName="PreToolUse", permissionDecision="deny", permissionDecisionReason=own.CHAINED)
-        return dict(out or {}, hookSpecificOutput=spec)
+    if command and mode not in ("plan", "bypassPermissions") and own.chained_nsit(command):
+        # Refused before the rules look at it: nothing in it runs, so it breaks no rule and uses up no hold.
+        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": own.CHAINED}}
+    out = rules_before(data, root)
+    spec = (out or {}).get("hookSpecificOutput") or {}
     if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
-            and own.own_call(command):
+            and own.own_call(command, root):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     return out

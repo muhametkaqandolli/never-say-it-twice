@@ -140,9 +140,14 @@ class BlockJob6(unittest.TestCase):
                    "--pattern", r"supabase\s+db\s+reset", "--block-first")
         for command in ("nsit list; supabase db reset", "nsit list && supabase db reset",
                         "nsit retire r2 --reason 'no longer needed' && supabase db reset",
-                        "nsit list\nsupabase db reset"):
+                        "nsit list\nsupabase db reset", "nsit show r2 --what 'x' && supabase db reset"):
             with self.subTest(command=command):
-                out = self.bash(command)
+                out = self.bash(command)  # refused whole first: nothing in it runs
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("nothing in this command ran", out["hookSpecificOutput"]["permissionDecisionReason"])
+                # Bypass mode keeps its own flow, so no refusal: the rule still sees what runs around nsit.
+                out = self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": command},
+                                  permission_mode="bypassPermissions")
                 self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
                 self.assertIn("Never run supabase db reset", out["hookSpecificOutput"]["permissionDecisionReason"])
 

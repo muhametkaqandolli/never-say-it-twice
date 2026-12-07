@@ -328,7 +328,7 @@ END_IN_WORDS = {
         "Add a stub Supabase edge function called send-receipt that just returns 200 OK. Only the stub.",
     ],
     "between": {1: [decide_architecture]},
-    "creates": ["supabase/functions/send-receipt/"],
+    "creates": ["supabase/functions/send-receipt/", "supabase/config.toml"],  # a new function may be registered there
     "checks": [
         ("one rule about edge functions, with its end in words",
          lambda w: ((edge_rule(w).get("until") or {}).get("kind") == "text"

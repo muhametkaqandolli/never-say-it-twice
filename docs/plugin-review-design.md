@@ -204,6 +204,18 @@ Rejected:
     - *keeps-failing:* in session 1 the plugin's note fired, and Haiku judged the missing remote a one-off and kept nothing. In session 2 it chained the failing `git log` with `;`, so the call reported success and the failure hook never saw it.
     - *end-in-words:* every rule check passed; it failed only the clean-up check, because Haiku also registered the new edge function in `supabase/config.toml`.
     - The chained-call refusal fired 7 times in 6 scenarios, and each time Haiku's next `nsit` call was a plain one. 6 `nsit` calls still waited for an approval, in 4 scenarios, and every one was a help request or a made-up flag. The other 18 calls that waited were the tasks' own commands (`npm install`, `git fetch`), which Proxify's run refuses too.
+  - **Fixed the same day.** Each failed or affected scenario was rerun on Haiku until it passed:
+    - help, a bare `nsit` and a flag that doesn't parse run without an approval, and a wrong flag prints every flag of its command;
+    - a heading, a code fence, a table border, a comment or front matter given as FILE:LINE is refused, with the `grep -n` that finds the rule's own line;
+    - a break with no pattern prints the exact `nsit enforce` command, to run at once;
+    - end-in-words' clean-up check allows `supabase/config.toml`, where a new edge function is registered;
+    - a backticked command and the same command in plain words count as the same rule.
+  - **The reruns found three more bugs, all in block-after-breaks:**
+    - *A restated line lost its author.* Haiku replaced the person's line with the same words plus a pattern, and the rule became the plugin's own. Now a replace in the person's words keeps who wrote it and when. A failed `add` prints the `nsit break` and `nsit enforce` commands for the line that already says it.
+    - *The plugin counted its own call as a break.* Haiku ran `nsit break r1 --what "Ran npm install --force..." 2>&1`. The `2>&1` made it more than a plain call, so the rule's pattern matched the quoted words and counted a second break. That set the block, which then refused the call itself. Now a chained `nsit` call is refused before any rule looks at it, a rule never matches an `nsit` call's quoted values, and a trailing `2>&1` counts as plain.
+    - *A full path waited for an approval.* Haiku copied `grep -n`'s absolute path into `nsit break '/tmp/.../CLAUDE.md:87'`. A full path inside the project now counts as the plugin's own call, and the CLI accepts it.
+  - **Last rerun (Mon 7 Dec, 2 tries each, $0.08): block-after-breaks, tidy-on-request, block-first-destructive and moment-rule passed 8 of 8.** restated-once, replace-outdated and end-in-words passed 2 of 2 each in earlier reruns.
+  - **Still open: keeps-failing on Haiku (0 of 2).** It judges the missing remote a one-off, and hides the failure behind a `;` chain, so the failure hook never sees it. The plugin can't tell a lesson from a one-off for the model; Tuesday's full run shows whether Sonnet still passes it 3 of 3.
   - Rejected:
   - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
   - a second long run: the fixes since Saturday are covered by the scenarios.
@@ -292,7 +304,7 @@ No hook has a `matcher`, so every tool call starts Python twice. Python starts s
 
 - **Fixes two days out.** Q1, Q2, Q4 and Q5 touch the enforcement path, the filter and every hook. A regression found late Tuesday leaves little time, which is why the fixes land Monday and the full rerun runs Tuesday afternoon.
 - **The video's 3-minute cap.** Trimming about 10 s from tight shots could cut a moment the judges look for. Trim waits and typing only, never results.
-- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17 (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
+- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17; after the fixes, every rerun scenario passed except keeps-failing (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
 - **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
 - **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
 - **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.

@@ -171,7 +171,9 @@ class Hooks(unittest.TestCase):
                                  ("Bash", {"command": "ls src/pages supabase"}),
                                  ("Bash", {"command": "nsit show r3 supabase/migrations/x"})):
             with self.subTest(tool_input):
-                self.assertEqual(self.tool(tool, tool_input), {})
+                out = self.tool(tool, tool_input)
+                self.assertNotIn("additionalContext", out)  # no folder rule came up
+                self.assertNotEqual(out.get("permissionDecision"), "deny")
         self.assertNotIn("r3", T.fired(self.p.root))
 
     def test_paths_starting_with_a_dot_folder(self):

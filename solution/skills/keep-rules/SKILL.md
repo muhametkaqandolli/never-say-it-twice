@@ -8,7 +8,7 @@ description: Keep a project rule, decision or hard-won lesson with the never-say
 `nsit` is on PATH while this plugin is on. If it is not, run `sh "${CLAUDE_PLUGIN_ROOT}/bin/nsit"` instead.
 It writes the rule where Claude Code loads it, adds who, when and the source, keeps an index, and removes anything that looks like a secret.
 
-Run each `nsit` command on its own, with its text in single quotes. One plain `nsit` call runs without a permission prompt. Chained with `&&` or `;`, piped, redirected, through a heredoc, or with `$(…)` or backticks inside double quotes, it would need an approval nobody may be there to give, so the plugin refuses it before anything runs: run the `nsit` part on its own, then the rest.
+Run each `nsit` command on its own, with its text in single quotes. One plain `nsit` call runs without a permission prompt. Chained with `&&` or `;`, piped, redirected to a file, through a heredoc, or with `$(…)` or backticks inside double quotes, it would need an approval nobody may be there to give, so the plugin refuses it before anything runs: run the `nsit` part on its own, then the rest.
 
 ## 1. Is it a lasting rule?
 
@@ -48,7 +48,7 @@ Run each `nsit` command on its own. It prints what it did, including when it sto
 
 `nsit add` first lists rules that look related, and stops with exit code 3. Then do one of these:
 
-- if one already says the same and still holds, add nothing, and tell the person it was already kept. Replace it only to give it a reason or a scope it lacks;
+- if one already says the same and still holds, add nothing, and tell the person it was already kept. If the person corrected a break of it, count the break on it (`nsit break CLAUDE.md:12 --correction ...`); to give it a pattern, `nsit enforce`. The output prints both commands ready to run. Replace it only to give it a reason or a scope it lacks;
 - if one is now wrong (the person changed their mind, or the code moved on), replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote. Never leave both: two lines that disagree are worse than one;
 - if the new rule is truly different, run the same add with `--force`.
 
@@ -67,7 +67,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 
 ## 5. Other commands
 
-- `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. Add `--pattern` so the hooks catch it next time. A line a person wrote gets an id first.
+- `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. When the break shows in a command or a path, add `--tool` and `--pattern` in the same call, without asking first, so the hooks block the next one. A line a person wrote gets an id first; point at the rule's own line (`grep -n` finds it), never a heading.
 - `nsit enforce r3 --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
 - `nsit guard --install`: only when the person asks for a commit or CI check. It writes `.claude/never-say-it-twice/guard.py` from the rules' path and content patterns, and a git pre-commit hook that runs it. The plugin keeps the script up to date as rules change.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.

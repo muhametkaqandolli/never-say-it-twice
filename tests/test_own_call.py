@@ -9,6 +9,8 @@ from nsit import hooks, own
 
 ALLOWED = [
     "nsit list",
+    "nsit list 2>&1",  # merges the outputs, writes nothing
+    "nsit break r1 --correction --what 'ran it' 2>&1",
     "nsit list --all",
     "  nsit check",
     "nsit --dry-run add --rule 'Use pnpm' --why 'the lockfile is pnpm'",
@@ -24,10 +26,19 @@ ALLOWED = [
     "nsit add --json - --force",
     "nsit guard",
     "nsit failures --repeated",
+    # Help and flags that don't parse only print the usage: a model that guessed wrong learns the flags.
+    "nsit",
+    "nsit --help",
+    "nsit add --help",
+    "nsit add --bogus",
+    "nsit add 'Never force-install' --reason 'peer conflicts' --where 'CLAUDE.md'",
 ]
 
 REFUSED = [
     "ls",
+    "nsit list 2>&1 | head",
+    "nsit list 2> err.txt",
+    "nsit list 2>&1 > rules.txt",
     "npx nsit list",
     "./nsit list",
     "/usr/local/bin/nsit list",
@@ -59,9 +70,6 @@ REFUSED = [
     "nsit replace ../CLAUDE.md:3 --rule x --why y",
     "nsit update src/app.ts:3 --from a --to b",
     "nsit add --json /tmp/rule.json",
-    "nsit add --bogus",
-    "nsit",
-    "nsit --help",
     "",
 ]
 
@@ -108,7 +116,7 @@ class OwnCallHook(unittest.TestCase):
         self.assertIn("never-say-it-twice", spec["permissionDecisionReason"])
 
     def test_other_commands_are_left_to_claude_code(self):
-        for command in ("nsit --project /tmp list", "nsit guard --install", "npm test", "nsit --help", "./nsit list",
+        for command in ("nsit --project /tmp list", "nsit guard --install", "npm test", "./nsit list",
                         'git commit -m "docs: nsit list; nsit add"', "grep -n 'nsit add' README.md",
                         "echo 'run nsit list && ls'"):
             with self.subTest(command=command):
@@ -126,15 +134,13 @@ class OwnCallHook(unittest.TestCase):
                 self.assertEqual(spec["permissionDecision"], "deny")
                 self.assertIn("Run the nsit command on its own", spec["permissionDecisionReason"])
 
-    def test_the_refusal_keeps_a_rule_note_and_yields_to_a_rule_block(self):
-        note = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "a folder rule"}}
-        with mock.patch.object(hooks, "rules_before", return_value=note):
-            spec = self.bash("nsit list && ls src")["hookSpecificOutput"]
-        self.assertEqual((spec["permissionDecision"], spec["additionalContext"]), ("deny", "a folder rule"))
-        deny = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": "a rule holds it"}}
-        with mock.patch.object(hooks, "rules_before", return_value=deny):
-            self.assertEqual(self.bash("nsit list && supabase db reset"), deny)
+    def test_the_refusal_comes_before_the_rules(self):
+        # Nothing in a refused call runs, so no rule may count it as a break or spend its one hold on it.
+        with mock.patch.object(hooks, "rules_before") as rules:
+            spec = self.bash("nsit list && supabase db reset")["hookSpecificOutput"]
+        rules.assert_not_called()
+        self.assertEqual(spec["permissionDecision"], "deny")
+        self.assertIn("Run the nsit command on its own", spec["permissionDecisionReason"])
 
     def test_plan_and_bypass_modes_keep_their_own_flow_for_a_chained_call(self):
         for mode in ("plan", "bypassPermissions"):
@@ -144,6 +150,15 @@ class OwnCallHook(unittest.TestCase):
         out = self.p.hook("PreToolUse", tool_name="Bash", permission_mode="acceptEdits",
                           tool_input={"command": "nsit list && git status"})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+
+    def test_help_and_a_wrong_flag_run_without_a_prompt(self):
+        for command in ("nsit --help", "nsit add --help", "nsit", "nsit add 'x' --reason y"):
+            with self.subTest(command=command):
+                self.assertEqual(self.bash(command)["hookSpecificOutput"]["permissionDecision"], "allow")
+        code, out, err = self.p.run("add", "Never force-install", "--reason", "peer conflicts")
+        self.assertEqual(code, 2)
+        self.assertIn("--rule", err)  # the usage names the right flags
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))  # and nothing was written
 
     def test_other_tools_are_untouched(self):
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "nsit list"}))

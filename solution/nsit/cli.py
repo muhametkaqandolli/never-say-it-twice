@@ -222,6 +222,11 @@ class Ctx:
         if not (allow_line and m):
             raise Fail("expected a rule id like r3 or FILE:LINE like CLAUDE.md:12, got %r" % ref)
         path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
+        if path.startswith("/") or re.match(r"^[A-Za-z]:", path):  # grep printed the whole path
+            from .own import under
+            if not under(self.root, path):
+                raise Fail("%s is outside this project; give FILE:LINE inside it, like CLAUDE.md:12" % path)
+            path = os.path.relpath(os.path.realpath(path), os.path.realpath(self.root)).replace("\\", "/")
         if path.startswith("./"):
             path = path[2:]
         lines = self.files.read(path).splitlines()
@@ -236,6 +241,10 @@ class Ctx:
             return self.index.get(rid), None
         if not lines[i].strip():
             raise Fail("%s:%d is blank" % (path, lineno))
+        what = P.not_a_rule(lines, i)
+        if what:
+            raise Fail("%s:%d is %s, not a rule: `%s`. Find the rule's own line with `grep -n '<a few of its words>' %s`, "
+                       "or use its id from `nsit list`" % (path, lineno, what, one_line(lines[i])[:60], path))
         return None, (path, i)
 
 
@@ -296,7 +305,7 @@ def _same_rule(rule, base):
     """A replace that keeps the rule's words changes how it is kept (a reason, a scope, a pattern), not the rule."""
     if not (base and base.get("text") and base.get("source")):
         return False
-    norm = lambda t: one_line(t).rstrip(".").lower()
+    norm = lambda t: one_line(str(t).replace("`", "")).rstrip(".").lower()  # backticks are formatting, not words
     return norm(rule) == norm(base["text"])
 
 
@@ -341,6 +350,30 @@ def _new_from_args(ctx, args, rid=None, base=None):
     return rec
 
 
+def _quoted(value, fallback):
+    return "'%s'" % value if value and "'" not in value else fallback
+
+
+def _keep_once_steps(args, ref):
+    """What to run on a rule that already says it, instead of adding a second one: the add's own flags show what
+    the model wanted (a break counted, a pattern, a reason), so the command comes ready to run."""
+    check = ""
+    if args.pattern or args.content:
+        check = " --tool %s" % (args.tool or ("Edit" if args.content else "Bash"))
+        check += " --pattern %s" % _quoted(args.pattern, "'<regex>'") if args.pattern else ""
+        check += " --content %s" % _quoted(args.content, "'<regex>'") if args.content else ""
+        check += " --block-first" if args.block_first else ""
+    steps = []
+    if args.correction or args.source_kind == "correction":
+        steps.append("The person corrected a break of it: `nsit break %s --correction --what '<what was done>'%s`"
+                     % (ref, check or " --tool Bash --pattern '<regex for the command>'"))
+    if check:
+        steps.append("The hooks should catch it: `nsit enforce %s%s`" % (ref, check))
+    steps.append("It lacks a reason or a scope: `nsit replace %s --why '...'` (or --paths, --words); it keeps its "
+                 "words and who wrote it" % ref)
+    return steps
+
+
 def cmd_add(ctx, args):
     rule = clean_text(args.rule)
     if not rule:
@@ -350,8 +383,10 @@ def cmd_add(ctx, args):
         if hits:
             print("Not added yet: these rules look related to the new one.")
             _print_similar(hits)
-            print("If one of them already says this and still holds, add nothing: the rule is kept once. "
-                  "Use `replace <id or FILE:LINE>` only to give it a reason or a scope it lacks.")
+            print("If one of them already says this and still holds, add nothing: the rule is kept once. Use its id "
+                  "or FILE:LINE as it is:")
+            for line in _keep_once_steps(args, hits[0][0]):
+                print("  " + line)
             print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
             print("If the new rule is different from all of them, run the same add again with --force.")
             return EXIT_SIMILAR
@@ -373,24 +408,45 @@ def cmd_replace(ctx, args):
     if old is not None and old.get("status") != "active":
         raise Fail("%s is already %s" % (old["id"], old["status"]))
     base = old
+    kept = False  # a line a person wrote, given again in their words: still their rule
     if line is not None:
         path, i = line
-        old_text = ctx.redactor.text(P.strip_mark(ctx.files.read(path).splitlines()[i]))
+        written = P.strip_mark(ctx.files.read(path).splitlines()[i])
+        old_text = ctx.redactor.text(written)
         base = {"scope": {"paths": [], "words": [], "tools": []}, "why": "", "until": None}
+        said, _, why = written.partition(" Why: ")
+        if _same_rule(clean_text(args.rule) or said, {"text": said, "source": True}):
+            # Only a reason, a scope or a pattern is new, so the rule keeps who wrote it and when, as `break`,
+            # `enforce` and `move` keep them. A model that restates the line is not its author.
+            b = P.blame(ctx.root, path, i + 1)
+            who, when = b if b else (person(ctx.root), now_iso())
+            base.update(text=said.strip(), why=why.strip(), who=who, when=when, origin="person",
+                        source={"kind": "file", "text": "%s:%d, written %s" % (
+                            path, i + 1, "by " + b[0] if b else "before the plugin")})
+            kept = True
     rec = ctx.clean_record(_new_from_args(ctx, args, base=base))
     inline_scope = not (rec["scope"]["paths"] or rec["scope"]["words"] or rec["scope"]["tools"])
 
     if line is not None:  # a line a person wrote
         path, i = line
-        rec["supersedes"] = {"ref": "%s:%d" % (path, i + 1), "text": old_text}
+        ref = "%s:%d" % (path, i + 1)
+        if not kept:
+            rec["supersedes"] = {"ref": ref, "text": old_text}
         if inline_scope:
             ctx.changes.append(P.replace_inline(ctx.files, path, i, rec))
         else:
             ctx.changes.append(P.remove_line(ctx.files, path, i))
             ctx.changes += P.place(ctx.files, rec)
-        ctx.changes.append(P.archive(ctx.files, None, "Replaced: a line a person wrote in %s:%d." % (path, i + 1),
-                                     by="%s: %s" % (rec["id"], rec["text"]), old_text=old_text))
-        head = "Replaced %s:%d with %s (%s)" % (path, i + 1, rec["id"], R.scope_label(rec))
+        if not kept:
+            ctx.changes.append(P.archive(ctx.files, None, "Replaced: a line a person wrote in %s." % ref,
+                                         by="%s: %s" % (rec["id"], rec["text"]), old_text=old_text))
+            head = "Replaced %s with %s (%s)" % (ref, rec["id"], R.scope_label(rec))
+        elif inline_scope:
+            head = "Kept %s as %s (%s), in the person's words" % (ref, rec["id"], R.scope_label(rec))
+        else:
+            ctx.changes.append(P.archive_update(ctx.files, ref, old_text, "%s in %s (%s)" % (
+                rec["text"], rec["file"], R.scope_label(rec)), "Moved, in the person's words: it applies only there."))
+            head = "Moved %s to %s as %s (%s), in the person's words" % (ref, rec["file"], rec["id"], R.scope_label(rec))
     else:
         rec["supersedes"] = {"id": old["id"], "text": old["text"]}
         if inline_scope and old.get("place") == "inline":
@@ -485,8 +541,11 @@ def cmd_break(ctx, args):
     elif e:
         status = "The hooks remind on this break; from the next one they block it."
     else:
-        status = ("No pattern yet, so the hooks cannot catch it. Run `enforce %s --tool Bash --pattern '<regex>'` "
-                  "if the break shows in a command or a path." % rec["id"])
+        status = ("No pattern yet, so the hooks can't catch the next break. If this break shows in a command or a path, "
+                  "add one now, without asking first, so the hooks block the next one:\n"
+                  "  nsit enforce %s --tool Bash --pattern '<regex for the command>'\n"
+                  "(for a file: --tool Edit --pattern '<regex for its path>'; for a line an edit adds: --tool Edit "
+                  "--content '<regex>')" % rec["id"])
     _print_changes(ctx, "Counted break %d of %s: %s" % (n, rec["id"], rec["text"]))
     print(status)
     return EXIT_OK
@@ -931,14 +990,16 @@ def _rule_flags(p, replace=False):
     p.add_argument("--correction", action="store_true", help="the source is the person correcting Claude")
     p.add_argument("--paths", action="append", help="file globs the rule applies to (repeat or comma-separate)")
     p.add_argument("--words", action="append", help="prompt words that bring the rule up (a task rule)")
-    p.add_argument("--on", action="append", help="Tool:pattern that brings the rule up before a tool call")
+    p.add_argument("--on", action="append", help="Tool:pattern that brings the rule up before a matching call, and "
+                   "only then (a moment rule, kept out of CLAUDE.md). To block a command, use --tool and --pattern")
     if replace:
         p.add_argument("--project-wide", dest="project_wide", action="store_true", help="drop the old rule's scope")
     p.add_argument("--until", help="checkable end: branch-merged:NAME, tag:NAME, path-exists:P, path-gone:P, date:YYYY-MM-DD")
     p.add_argument("--until-text", dest="until_text", help="an end condition in words, judged at session start")
     p.add_argument("--anchor", dest="anchors", action="append", help="a path, command or name the rule depends on")
     p.add_argument("--tool", help="tool the enforcement pattern checks (default Bash)")
-    p.add_argument("--pattern", help="regex that catches a break in the tool's command or path")
+    p.add_argument("--pattern", help="regex that catches a break in the tool's command or path: the hooks block it "
+                   "after two breaks. The rule stays where it is")
     p.add_argument("--content", help="regex that catches a break in a line an edit adds (tool Edit; --pattern narrows the paths)")
     p.add_argument("--block-first", dest="block_first", action="store_true", help="block from the first break (destructive actions)")
     p.add_argument("--file", help="instruction file for a project-wide rule (default CLAUDE.md)")
@@ -1042,7 +1103,14 @@ def build_parser():
 
 def main(argv=None):
     ap = build_parser()
-    args = ap.parse_args(argv)
+    args, extra = ap.parse_known_args(argv)
+    if extra:
+        # argparse would print only the top-level usage. Print every flag of the command that was used instead,
+        # so a model that guessed a flag (--reason for --why) learns the right one from this one error.
+        subs = next((a.choices for a in ap._actions if isinstance(a, argparse._SubParsersAction)), {})
+        (subs.get(getattr(args, "command", None)) or ap).print_help(sys.stderr)
+        print("nsit: error: unrecognized arguments: %s" % " ".join(extra), file=sys.stderr)
+        return EXIT_USAGE
     if not getattr(args, "func", None):
         ap.print_help()
         return EXIT_USAGE

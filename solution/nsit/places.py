@@ -212,6 +212,32 @@ def comment_below(lines, i):
     return None
 
 
+HEADING_RE = re.compile(r"^\s{0,3}#{1,6}(?:\s|$)")
+FENCE_RE = re.compile(r"^\s{0,3}(?:```|~~~)")
+TABLE_RULE_RE = re.compile(r"^\s*\|?\s*:?-{3,}")
+
+
+def not_a_rule(lines, i):
+    """What line i is when it can't be a rule (a heading, a code fence, front matter, a comment), else None.
+
+    A line a person points at by FILE:LINE gets adopted as a rule; a wrong number must fail, not turn
+    `# CLAUDE.md` into one."""
+    line = lines[i]
+    if lines and lines[0].strip() == "---":
+        end = next((k for k in range(1, len(lines)) if lines[k].strip() == "---"), None)
+        if end is not None and i <= end:
+            return "the file's front matter"
+    if HEADING_RE.match(line):
+        return "a heading"
+    if FENCE_RE.match(line):  # a line inside a code block can be retired in a tidy-up: only the fence itself is refused
+        return "a code fence"
+    if line.strip().startswith("<!--"):
+        return "a comment"
+    if TABLE_RULE_RE.match(line) and set(line.strip()) <= set("|-: "):
+        return "a table border"
+    return None
+
+
 def strip_mark(line):
     return LIST_MARK_RE.sub("", line.strip(), count=1).strip()
 

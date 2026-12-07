@@ -11,7 +11,7 @@ import re
 
 from . import places as P
 from . import rules as R
-from .own import only_nsit
+from .own import only_nsit, runs_nsit, unquoted
 from .redact import Redactor
 from .util import locked, now_iso, one_line, read_text
 
@@ -29,7 +29,9 @@ def subject(tool, tool_input, root):
     """The text a pattern is matched against: the command, or the project-relative path."""
     ti = tool_input if isinstance(tool_input, dict) else {}
     if tool == "Bash":
-        return str(ti.get("command") or "")
+        command = str(ti.get("command") or "")
+        # An nsit call quotes a rule's words (`--what 'ran npm install --force'`): only what runs around it counts.
+        return unquoted(command) if runs_nsit(command) else command
     path = ti.get("file_path") or ti.get("notebook_path") or ti.get("path")
     if path:
         p = str(path)

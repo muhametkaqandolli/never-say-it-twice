@@ -198,12 +198,14 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 ## Permissions
 
 - **Claude's own `nsit` calls run without a permission prompt.** In a normal session nothing is allowed in advance, so every rule Claude keeps would otherwise wait for an approval. The PreToolUse hook allows a call only when the whole command is one plain `nsit` call:
-  - no second command, pipe, redirect, `$(…)` or backticks outside single quotes;
+  - no second command, pipe, redirect to a file, `$(…)` or backticks outside single quotes (a trailing `2>&1` is fine);
   - no `--project`;
-  - any file it names is a markdown file inside the project.
+  - any file it names is a markdown file inside the project, given relative or as a full path.
+
+  A call for help (`nsit --help`, `nsit add --help`), or one with a flag that doesn't exist, runs too: it writes nothing and prints every flag of that command, which is how a model that guessed wrong learns the right one.
 
   Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, the hook then shows you what it changed as a message ("Added r5 … to CLAUDE.md"), and `nsit retire` takes one back. In plan mode, where nothing should be written, the call gets the normal prompt.
-- **Keeping a rule never depends on an approval.** Proxify runs plugins the way `./try-plugin` does, with nothing approved in advance, and a prompt may have nobody to answer it. So an `nsit` call chained to anything else (`nsit retire r3 --reason '...' && mkdir ...`), piped, redirected, fed a heredoc, or with `$(…)` or backticks inside double quotes is refused before anything runs, with how to rerun it: the `nsit` part on its own, then the rest. In plan mode and bypass mode it keeps their own flow.
+- **Keeping a rule never depends on an approval.** Proxify runs plugins the way `./try-plugin` does, with nothing approved in advance, and a prompt may have nobody to answer it. So an `nsit` call chained to anything else (`nsit retire r3 --reason '...' && mkdir ...`), piped, redirected to a file, fed a heredoc, or with `$(…)` or backticks inside double quotes is refused before anything runs, with how to rerun it: the `nsit` part on its own, then the rest. It is refused before any rule looks at it, so it counts as no break. A rule's pattern is also never matched against an `nsit` call's quoted values: `--what 'ran npm install --force'` describes a break, it isn't one. In plan mode and bypass mode it keeps their own flow.
 - **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook: it's the one `nsit` call that waits for you, because a git hook runs code on every commit. The rules don't need it, since the hooks already block a broken rule. The plugin approves no other call. A call a rule blocks stays blocked, and deny or ask rules in the project's own settings still win over the plugin's approval.
 
 ## Hooks
@@ -252,7 +254,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **241 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **252 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded and nothing approved in advance (only a task that must write code gets Edit and Write, standing in for you accepting the change; `nsit` never), on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`). That run still approved `nsit`, file reads, Edit and Write in advance; the runner has approved nothing else since Mon 7 Dec, to match how Proxify runs a plugin:
 
   | Scenario | Job | What it shows | Tries passed |
@@ -276,6 +278,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
   | unused-rules | extension | a rule that never came up is retired, and the others stay | 3/3 |
 
   The first run passed 50 of 51 tries, for $5.75. The one failure was a task-rule try. Claude's first look around the project read a `CHANGELOG.md` the project doesn't have, and the plugin then asked whether that was a lesson. Claude rightly said no, but that reply took the place of its answer. A look that only names a missing file is no longer counted as a lesson. task-rule's three tries were then rerun and passed ($0.54). [The design doc](docs/never-say-it-twice-design.md#verified-facts) has the details.
+- **On Haiku** (Mon 7 Dec, nothing approved in advance, `--model haiku`), since Proxify's final round may run Haiku to Sonnet: the first run passed 13 of 17. Haiku guesses flags, chains commands and copies full paths more than Sonnet, and the fixes for what it hit are in the CLI and the hooks. The reruns of the failed and affected scenarios then passed, all but keeps-failing, where Haiku judges the failure a one-off. [The review doc](docs/plugin-review-design.md) lists each failure and fix.
 - **Six of them, one per job, also ran on two other projects** (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
 - **An interactive session the way `./try-plugin` runs it** (Sun 6 Dec, Sonnet, manual permission mode, nothing allowed in advance): Claude kept a rule with `nsit add` and listed the rules with `nsit list`, and neither waited for approval. Its next command, `pnpm add lodash`, got Claude Code's usual prompt.
 - **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.

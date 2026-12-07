@@ -79,7 +79,10 @@ class Project:
             sys.stdin = io.StringIO(stdin)
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                code = cli.main(["--project", self.root] + list(argv))
+                try:
+                    code = cli.main(["--project", self.root] + list(argv))
+                except SystemExit as e:  # argparse on --help or a bad flag, as the real command exits
+                    code = e.code if isinstance(e.code, int) else 1
         finally:
             sys.stdin = old_stdin
         return code, out.getvalue(), err.getvalue()

@@ -153,7 +153,7 @@ def _paths_in(tool, tool_input, root):
     if tool in ("Glob", "Grep", "LS"):
         return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
     if tool == "Bash":
-        command = str(ti.get("command") or "")
+        command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command):
             return []
         return [_rel(t, root) for t in re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)]

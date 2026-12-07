@@ -11,6 +11,16 @@ class Similar(unittest.TestCase):
         self.assertEqual(reason, "says nearly the same")
         self.assertGreaterEqual(score, 0.5)
 
+    def test_a_command_with_and_without_backticks_is_the_same(self):
+        # Haiku kept "Never run npm install --force" next to the person's line, as a second rule.
+        person = "Never use `npm install --force`; it hides peer dependency conflicts."
+        for text in ("Never run npm install --force in this project", "Never use npm install --force"):
+            with self.subTest(text=text):
+                self.assertEqual(compare(text, person)[1], "says nearly the same")
+        self.assertIsNone(compare("Run the tests with npm test", person)[1])
+        # Both in backticks and different commands stay apart, as before.
+        self.assertIsNone(compare("`pnpm run lint` - check style", "`pnpm run check` - check types")[1])
+
     def test_same_subject_different_tool(self):
         _, reason = compare("Use pnpm, not npm.", "Always install packages with yarn.")
         self.assertIn("package manager", reason)

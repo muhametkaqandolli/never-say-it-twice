@@ -71,14 +71,14 @@ def _stem(word):
     return word
 
 
-def tokens(text):
+def tokens(text, whole_commands=True):
     """The words that carry a line's meaning. A command in backticks is one word: two lines that both name
-    `pnpm run format` share one thing, not three."""
+    `pnpm run format` share one thing, not three. whole_commands=False splits it like the rest of the line."""
     out = set()
 
     def command(m):
         inner = " ".join(m.group(1).split())
-        if " " in inner:
+        if " " in inner and whole_commands:
             out.add(inner)
             return " "
         return " %s " % inner
@@ -130,6 +130,10 @@ def distinct_commands(a_text, b_text):
 def compare(a_text, b_text):
     """(score, reason) for two rule texts; reason is None when they look unrelated."""
     score = overlap(tokens(a_text), tokens(b_text))
+    if bool(spans(a_text)) != bool(spans(b_text)):
+        # One line wrote the command in backticks and the other didn't ("Never use `npm install --force`" and
+        # "Never run npm install --force"): split both the same way, or they share no word at all.
+        score = max(score, overlap(tokens(a_text, False), tokens(b_text, False)))
     if score >= DUPLICATE_SCORE and not distinct_commands(a_text, b_text):
         return score, "says nearly the same"
     ma, mb = members(a_text), members(b_text)
