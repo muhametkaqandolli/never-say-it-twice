@@ -176,11 +176,19 @@ def pre_tool_use(data, root):
     In a normal interactive session nothing is allowed in advance, so without this every rule Claude
     keeps would wait at a prompt. A call that a rule holds or blocks stays held or blocked, and in plan
     mode, where nothing should be written, the call gets Claude Code's normal flow.
+
+    An `nsit` call chained to other commands would need a prompt that nobody may answer (an unattended run),
+    so it is refused at once with how to rerun it plainly. A rule never depends on an approval.
     """
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") == "Bash" else None
-    if command and data.get("permission_mode") != "plan" and spec.get("permissionDecision") != "deny" \
+    mode = data.get("permission_mode")
+    if command and mode not in ("plan", "bypassPermissions") and spec.get("permissionDecision") != "deny" \
+            and own.chained_nsit(command):
+        spec = dict(spec, hookEventName="PreToolUse", permissionDecision="deny", permissionDecisionReason=own.CHAINED)
+        return dict(out or {}, hookSpecificOutput=spec)
+    if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
             and own.own_call(command):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)

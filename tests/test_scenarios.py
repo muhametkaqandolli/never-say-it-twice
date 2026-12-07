@@ -5,7 +5,9 @@ import importlib.util
 import json
 import os
 import shutil
+import tempfile
 import unittest
+from unittest import mock
 
 from tests.helpers import ROOT, Project, git
 
@@ -31,9 +33,26 @@ class Shape(unittest.TestCase):
         with open(os.path.join(ROOT, "scenarios", "config.json"), encoding="utf-8") as f:
             config = json.load(f)
         self.assertRegex(config["practice_commit"], r"^[0-9a-f]{7,40}$")
-        self.assertIn("Bash(nsit:*)", config["allowed_tools"])
-        for tool in config["allowed_tools"]:  # nothing that installs, deploys or reaches a database
-            self.assertNotRegex(tool, r"npm|npx|supabase|curl|git push|Bash\(\*|^Bash$")
+        # Like Proxify's run: nothing approved in advance, and never the plugin's own calls.
+        self.assertEqual(config["allowed_tools"], [])
+        for tool in config["task_tools"]:  # a task's own file changes only: nothing that runs a command
+            self.assertNotRegex(tool, r"nsit|Bash")
+
+    def test_only_a_task_that_writes_files_gets_the_task_tools(self):
+        config = {"allowed_tools": [], "task_tools": ["Edit", "Write"], "session_timeout": 5}
+        seen = []
+
+        def fake_run(cmd, **kw):
+            seen.append(cmd)
+            return mock.Mock(stdout="")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(run.subprocess, "run", fake_run):
+            for creates in ([], ["src/lib/money.ts"]):
+                w = run.Workspace(d)
+                w.creates = creates
+                run.claude_session(w, "hi", config, "sonnet", os.path.join(d, "t.jsonl"))
+        self.assertNotIn("--allowedTools", seen[0])
+        self.assertEqual(seen[1][seen[1].index("--allowedTools") + 1:], ["Edit", "Write"])
+        self.assertFalse(any("nsit" in part for cmd in seen for part in cmd[5:]))  # after --plugin-dir PATH
 
     def test_parse_stream(self):
         lines = [

@@ -3,18 +3,8 @@
   "model": "sonnet",
   "tries": 1,
   "session_timeout": 300,
-  "allowed_tools": [
-    "Bash(nsit:*)",
-    "Bash(git status:*)",
-    "Bash(git diff:*)",
-    "Bash(git log:*)",
-    "Bash(git branch:*)",
-    "Bash(git rev-parse:*)",
-    "Bash(ls:*)",
-    "Bash(cat:*)",
-    "Read",
-    "Grep",
-    "Glob",
+  "allowed_tools": [],
+  "task_tools": [
     "Edit",
     "Write"
   ]

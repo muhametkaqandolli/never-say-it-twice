@@ -108,9 +108,42 @@ class OwnCallHook(unittest.TestCase):
         self.assertIn("never-say-it-twice", spec["permissionDecisionReason"])
 
     def test_other_commands_are_left_to_claude_code(self):
-        for command in ("nsit list; ls", "nsit --project /tmp list", "nsit guard --install", "npm test", "nsit --help"):
+        for command in ("nsit --project /tmp list", "nsit guard --install", "npm test", "nsit --help", "./nsit list",
+                        'git commit -m "docs: nsit list; nsit add"', "grep -n 'nsit add' README.md",
+                        "echo 'run nsit list && ls'"):
             with self.subTest(command=command):
                 self.assertIsNone(self.bash(command))  # no output at all: the normal permission flow
+
+    def test_a_chained_call_is_refused_at_once_with_how_to_rerun_it(self):
+        for command in ("nsit list; ls", "nsit list && git status", "cd src && nsit list", "nsit list | head",
+                        "nsit list > rules.txt", "nsit list\nnsit show r1",
+                        "nsit retire r1 --reason 'merged' && mkdir -p supabase/functions",
+                        "nsit add --json - <<'EOF'\n{\"rule\": \"Use pnpm\"}\nEOF",
+                        "nsit add --rule \"Use `pnpm`\" --why x", "nsit add --rule \"$(cat notes.txt)\" --why x",
+                        "for r in r1 r2; do nsit show $r; done", "git status; nsit list"):
+            with self.subTest(command=command):
+                spec = self.bash(command)["hookSpecificOutput"]
+                self.assertEqual(spec["permissionDecision"], "deny")
+                self.assertIn("Run the nsit command on its own", spec["permissionDecisionReason"])
+
+    def test_the_refusal_keeps_a_rule_note_and_yields_to_a_rule_block(self):
+        note = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "a folder rule"}}
+        with mock.patch.object(hooks, "rules_before", return_value=note):
+            spec = self.bash("nsit list && ls src")["hookSpecificOutput"]
+        self.assertEqual((spec["permissionDecision"], spec["additionalContext"]), ("deny", "a folder rule"))
+        deny = {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                       "permissionDecisionReason": "a rule holds it"}}
+        with mock.patch.object(hooks, "rules_before", return_value=deny):
+            self.assertEqual(self.bash("nsit list && supabase db reset"), deny)
+
+    def test_plan_and_bypass_modes_keep_their_own_flow_for_a_chained_call(self):
+        for mode in ("plan", "bypassPermissions"):
+            with self.subTest(mode=mode):
+                self.assertIsNone(self.p.hook("PreToolUse", tool_name="Bash", permission_mode=mode,
+                                              tool_input={"command": "nsit list && git status"}))
+        out = self.p.hook("PreToolUse", tool_name="Bash", permission_mode="acceptEdits",
+                          tool_input={"command": "nsit list && git status"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
     def test_other_tools_are_untouched(self):
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "nsit list"}))

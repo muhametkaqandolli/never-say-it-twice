@@ -654,6 +654,7 @@ def main(argv=None):
     os.makedirs(results)
     w = R.clone(args.repo, config["practice_commit"], os.path.join(tempfile.gettempdir(), "nsit-long", stamp))
     w.notes, w.hooks = [], []
+    w.edits = True  # a working week: the person accepts the code changes its tasks ask for (never `nsit`)
     for step in SETUP:
         step(w)
     print("long run on %s at %s, model %s; clone in %s" % (os.path.basename(args.repo.rstrip("/")),

@@ -24,7 +24,7 @@ On Mon 7 Dec 2026, two days before the deadline (Wed 9 Dec, 09:00 CET), the plug
 |---|---|
 | Monday | Fix the bypass, the secret filter, the plugin's own calls and the hook speed, each with tests, and add CI on macOS and Linux. |
 | Tuesday morning | Build a fourth extension, `nsit report`, and record its shot before the voice is made. |
-| Tuesday afternoon | Rerun all 17 scenarios three times on the final code, plus a new secret scenario, and one Opus try each unless Proxify confirms Sonnet. |
+| Tuesday afternoon | Rerun all 17 scenarios three times on the final code with nothing approved in advance, plus a new secret scenario, and one Opus try each unless Proxify confirms Sonnet. |
 | Tuesday evening | Update the README, make the repo public, test-install it from GitHub, and send the video link. |
 | After the deadline | The storage redesign for teams, and a report on whether each rule works. |
 
@@ -128,12 +128,13 @@ Rejected:
 
   > Hi! Two quick questions about the final round setup.
   >
-  > (1) Which model and permission mode do you run plugins with (Sonnet or Opus; default, acceptEdits, auto or bypassPermissions)? Is it an interactive session or `claude -p`?
+  > (1) Which model do you run plugins with, Sonnet or Opus?
   >
   > (2) When scoring what a plugin kept, do you read files under `.claude/` (rule files, an index), or only CLAUDE.md?
   >
   > Thanks!
 
+  - Answered in part before it was posted (Mon 7 Dec, Proxify's reply to another entrant): plugins run the way `./try-plugin` runs them, the plugin plus the test project's own settings, with no auto-approve, and "best not to make your plugin depend on a tool call being approved". So question 1 asks only for the model. What changed because of it is under Q4.
   - Dropped after the grill (C, chosen first): which secrets are planted, and whether gitignored local state counts as kept. It asks for the hidden test, so it likely gets no answer and can read as tuning to the test. Its answer would change nothing: the plugin already assumes the strictest case, since every kept file, the gitignored `.state/` included, passes the secret filter, and the last prompt is deleted when its session ends.
   - Rejected: asking whether the project is a git repo with python3. The brief already requires git, and on macOS git comes with python3 3.9.
 - **Q4, the plugin's own calls: A.** Keep the auto-allow, because a `claude -p` run can't answer a prompt, but:
@@ -143,6 +144,9 @@ Rejected:
     - B (allow only when the session gave a cue): a rule Claude infers without cue words would wait at a prompt, and never be kept under `claude -p`.
     - C (allow only read-only calls): every rule fails to be kept headless.
     - D (leave it): leaves the plan-mode write and the hidden write.
+  - After Proxify's answer (no auto-approve), two gaps were closed on Mon 7 Dec:
+    - An `nsit` call chained to other commands, piped, redirected, fed a heredoc or with a substitution needed an approval. In the saved runs that happened 16 times in 318 sessions, and in the later runs always as `nsit …` joined to other work with `&&` or `;`. The PreToolUse hook now refuses such a call before anything runs, with how to rerun it, so no rule depends on an approval. Plan and bypass modes keep their own flow. `nsit guard --install` still waits for an approval on purpose: it writes a git hook, and the rules don't need it.
+    - The scenario runner pre-approved `nsit`, reads, Edit and Write, so the 3-of-3 results never tested Proxify's setup. It now approves nothing in advance. Only a scenario whose task must write code (`creates`) gets Edit and Write, standing in for the person accepting the change; `nsit` never.
 - **Q5, hook speed: A.**
   - Add matchers in `hooks.json`: PostToolUse only for `Bash|Write|Edit|MultiEdit|NotebookEdit`, PostToolUseFailure only for `Bash`. PreToolUse stays on every tool, because folder rules come up on Read, Grep and Glob.
   - Move imports inside each handler in `hooks.py`, so an event loads only what it uses.
@@ -180,7 +184,7 @@ Rejected:
   |---|---|
   | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
   | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
-  | Tuesday afternoon | All 17 scenarios three times on the final code, plus Q2's secret scenario and Q14's Opus tries; update the README table. |
+  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario and Q14's Opus tries; update the README table. |
   | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
 
   Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
@@ -298,11 +302,8 @@ These would reopen if the deadline moved or Proxify answered that teams or branc
 
 ## Open threads
 
-- **Proxify's answers.** The message from Q3 was drafted but not yet posted. The answers could reopen:
-  - Q4, if the final round runs in a mode where the auto-allow behaves differently;
+- **Proxify's answers.** The mode is known: the normal mode, with no auto-approve (see Q3 and Q4). The message from Q3 is drafted but not yet posted. Its answers could reopen:
   - Q14, if the model is confirmed;
   - where rules are kept, if scoring reads only CLAUDE.md.
-- **Two Claude Code behaviours to check in the hooks docs before building Q4:**
-  - whether a PreToolUse `allow` overrides a deny rule in the person's settings;
-  - exactly what plan mode does with a hook's `allow`.
+- **Checked in Claude Code's docs (Mon 7 Dec):** a PreToolUse `allow` skips the permission prompt, but deny and ask rules in the project's own settings still win over it. In plan mode a hook's `allow` has no effect on a call that writes. A call a hook denies doesn't fire PostToolUseFailure, so a refused call is never saved as a failed command.
 - **The fourth extension's shot.** What `nsit report` shows on screen, and its transcript line, are settled when the shot is recorded (Q11).

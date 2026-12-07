@@ -8,7 +8,7 @@ description: Keep a project rule, decision or hard-won lesson with the never-say
 `nsit` is on PATH while this plugin is on. If it is not, run `sh "${CLAUDE_PLUGIN_ROOT}/bin/nsit"` instead.
 It writes the rule where Claude Code loads it, adds who, when and the source, keeps an index, and removes anything that looks like a secret.
 
-Run each `nsit` command on its own, with its text in single quotes. One plain `nsit` call runs without a permission prompt. Chained with `&&` or `;`, piped, redirected, or with `$(…)` or backticks inside double quotes, it waits for the person to approve it.
+Run each `nsit` command on its own, with its text in single quotes. One plain `nsit` call runs without a permission prompt. Chained with `&&` or `;`, piped, redirected, through a heredoc, or with `$(…)` or backticks inside double quotes, it would need an approval nobody may be there to give, so the plugin refuses it before anything runs: run the `nsit` part on its own, then the rest.
 
 ## 1. Is it a lasting rule?
 
@@ -42,7 +42,7 @@ nsit add --rule 'Use pnpm, not npm' --why 'the lockfile is pnpm-lock.yaml and np
 
 Claude Code's Bash check refuses commands where braces sit next to quotes, so JSON through a heredoc fails, and a temp file is left behind in the person's project. Use the flags. Write patterns without `{n}` counts where you can (`\d\d\d\d`, not `\d{4}`).
 
-Run each `nsit` command on its own. It prints what it did, including when it stopped on similar rules, so there is no need for `echo $?` or a chained `git status`; a chained part needs the person's approval.
+Run each `nsit` command on its own. It prints what it did, including when it stopped on similar rules, so there is no need for `echo $?` or a chained `git status`; a chained command is refused.
 
 ## 3. Replace instead of adding
 

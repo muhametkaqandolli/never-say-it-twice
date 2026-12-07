@@ -4,9 +4,10 @@ The PreToolUse hook lets such a call run without a permission prompt, so a rule 
 interactive session where nothing is allowed in advance. `nsit` writes only the project's markdown
 instruction files and .claude/, and every record goes through the secret filter first.
 
-Anything more gets Claude Code's normal prompt: a second command, a pipe, a redirect, a substitution,
-another project (--project), a file outside this one or not markdown, and `nsit guard --install`,
-which writes a git hook.
+An `nsit` call with more around it (a second command, a pipe, a redirect, a substitution) is refused at
+once with how to rerun it plainly, so keeping a rule never waits for an approval. A plain call that
+reaches further gets Claude Code's normal prompt: another project (--project), a file outside this one
+or not markdown, and `nsit guard --install`, which writes a git hook.
 """
 
 import contextlib
@@ -89,6 +90,30 @@ def only_nsit(command):
     like any other command.
     """
     return _words(command) is not None
+
+
+# `nsit` as a command: at the start, after a separator or a substitution, or after a shell keyword.
+NSIT_RUN = re.compile(r"(?:^|[;&|(){}\n`]|\$\(|\b(?:then|do|else|exec|time|xargs)\s)\s*nsit\b")
+SINGLE_QUOTED = re.compile(r"'[^']*'")
+DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+
+CHAINED = ("never-say-it-twice: nothing in this command ran. Run the nsit command on its own: one call with "
+           "no &&, ;, pipe, redirect or heredoc, and each value in single quotes (no $(...) or backticks inside "
+           "double quotes). Then it runs without a permission prompt, which nobody may be there to answer. "
+           "Run the rest as a separate command.")
+
+
+def chained_nsit(command):
+    """True when a command runs `nsit` together with something else, or in a form the shell expands.
+
+    Such a call needs a permission prompt, and a rule must never depend on someone answering one: the
+    PreToolUse hook refuses it at once with CHAINED, and Claude runs the `nsit` part plainly. Text that only
+    mentions nsit inside quotes (`git commit -m "nsit list; ls"`) is not a call.
+    """
+    if not command or only_nsit(command):
+        return False
+    bare = DOUBLE_QUOTED.sub('""', SINGLE_QUOTED.sub("''", command))
+    return bool(NSIT_RUN.search(bare))
 
 
 def own_call(command):

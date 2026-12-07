@@ -9,8 +9,11 @@
 
 PATH is the practice repo (or set NSIT_PRACTICE_REPO). Each try clones it into the temp folder,
 resets it to config.json's commit, removes its remote (nothing can be pushed), and sets git's user
-to the scenario person. Claude runs with only the tools in config.json, so a session can read the
-clone and run `nsit`, but cannot install packages or reach a database.
+to the scenario person. Nothing is approved in advance, the way Proxify runs a plugin (like ./try-plugin:
+the plugin plus the project's own settings, no auto-approve), so an `nsit` call the plugin's own hook doesn't
+let through is refused here too, and nothing can install packages or reach a database. Only a scenario
+whose task must write project files (its "creates") gets config.json's task_tools (Edit, Write), standing
+in for the person accepting the change; `nsit` is never approved in advance.
 
 Every session uses the Claude account `claude` is signed in with. Transcripts and the summary go
 to scenarios/results/STAMP/, which git ignores.
@@ -211,9 +214,13 @@ def clone(repo, commit, dest):
 
 
 def claude_session(w, prompt, config, model, transcript):
+    allowed = list(config.get("allowed_tools") or [])
+    if getattr(w, "creates", None) or getattr(w, "edits", False):
+        allowed += list(config.get("task_tools") or [])  # the task's own file changes, as the person accepts them
     cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--setting-sources", "project,local",
-           "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose",
-           "--allowedTools"] + list(config["allowed_tools"])
+           "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+    if allowed:
+        cmd += ["--allowedTools"] + allowed
     env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
     env.pop("CLAUDE_PROJECT_DIR", None)
     try:
@@ -340,6 +347,7 @@ def main(argv=None):
     def one_try(scenario, n):
         label = "%s-t%d" % (scenario["name"], n)
         w = clone(args.repo, config["practice_commit"], os.path.join(work, label))
+        w.creates = list(scenario.get("creates") or [])  # before the sessions: it decides the task's tools
         for step in scenario["setup"]:
             step(w)
         transcripts = []
