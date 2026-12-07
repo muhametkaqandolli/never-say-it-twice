@@ -124,10 +124,17 @@ Rejected:
   - In `hooks.py`'s PostToolUse, the same skip uses `own.own_call` too.
   - Add regression tests: a block-first rule must deny both `nsit list; supabase db reset` and `nsit list && supabase db reset`.
   - Known cost: `nsit add … --pattern 'db reset' && nsit list` now matches its own pattern and can be denied. Claude then reruns it as a plain call.
-- **Q3, questions for Proxify: A, B and C.** One message in #hackathon-2026, drafted in the grill and posted by the person:
-  - Which model and permission mode run the final round? Interactive or `claude -p`?
-  - Does the model that checks kept rules read `.claude/`, or only CLAUDE.md?
-  - Which secrets are planted, and does gitignored local state count as kept?
+- **Q3, questions for Proxify: A and B.** One message in #hackathon-2026, posted by the person. It asks about the setup and how scoring reads the result, never about the hidden tests:
+
+  > Hi! Two quick questions about the final round setup.
+  >
+  > (1) Which model and permission mode do you run plugins with (Sonnet or Opus; default, acceptEdits, auto or bypassPermissions)? Is it an interactive session or `claude -p`?
+  >
+  > (2) When scoring what a plugin kept, do you read files under `.claude/` (rule files, an index), or only CLAUDE.md?
+  >
+  > Thanks!
+
+  - Dropped after the grill (C, chosen first): which secrets are planted, and whether gitignored local state counts as kept. It asks for the hidden test, so it likely gets no answer and can read as tuning to the test. Its answer would change nothing: the plugin already assumes the strictest case, since every kept file, the gitignored `.state/` included, passes the secret filter, and the last prompt is deleted when its session ends.
   - Rejected: asking whether the project is a git repo with python3. The brief already requires git, and on macOS git comes with python3 3.9.
 - **Q4, the plugin's own calls: A.** Keep the auto-allow, because a `claude -p` run can't answer a prompt, but:
   - never allow in plan mode: read `permission_mode` from the hook input and return no decision when it is `plan`;
@@ -294,7 +301,7 @@ These would reopen if the deadline moved or Proxify answered that teams or branc
 - **Proxify's answers.** The message from Q3 was drafted but not yet posted. The answers could reopen:
   - Q4, if the final round runs in a mode where the auto-allow behaves differently;
   - Q14, if the model is confirmed;
-  - Q2, if planted secrets go beyond what's covered.
+  - where rules are kept, if scoring reads only CLAUDE.md.
 - **Two Claude Code behaviours to check in the hooks docs before building Q4:**
   - whether a PreToolUse `allow` overrides a deny rule in the person's settings;
   - exactly what plan mode does with a hook's `allow`.
