@@ -10,7 +10,9 @@ from tests.helpers import ROOT, Project
 from nsit import hooks
 
 PLUGIN = os.path.join(ROOT, "solution")
-EVENTS = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
+EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
+# Tool events that run only for the tools their handler works with (each hook is a fresh Python).
+MATCHERS = {"PostToolUse": "Bash|Write|NotebookEdit", "PostToolUseFailure": "Bash"}
 
 
 class HooksConfig(unittest.TestCase):
@@ -21,6 +23,7 @@ class HooksConfig(unittest.TestCase):
         self.assertEqual(sorted(config["hooks"]), sorted(EVENTS))
         for event, groups in config["hooks"].items():
             for group in groups:
+                self.assertEqual(group.get("matcher"), MATCHERS.get(event), event)
                 for h in group["hooks"]:
                     self.assertEqual(h["type"], "command")
                     self.assertEqual(h["command"], "sh")  # exec form: no shell quoting of the plugin path
@@ -32,6 +35,13 @@ class HooksConfig(unittest.TestCase):
         for rel in ("bin/nsit", "scripts/nsit-hook"):
             with open(os.path.join(PLUGIN, *rel.split("/")), "rb") as f:
                 self.assertNotIn(b"\r\n", f.read(), rel)
+
+    def test_each_matcher_covers_the_tools_its_handler_uses(self):
+        import re
+        for tool in ("Bash", "Write", "NotebookEdit"):
+            self.assertTrue(re.fullmatch(MATCHERS["PostToolUse"], tool))
+        for tool in ("Read", "Grep", "Glob", "Edit", "Task", "WebFetch"):
+            self.assertIsNone(re.fullmatch(MATCHERS["PostToolUse"], tool))
 
     def test_only_the_cli_is_on_claudes_path(self):
         # Claude Code puts a plugin's bin/ on the Bash tool's PATH (seen in the spike), so keep it to `nsit`.

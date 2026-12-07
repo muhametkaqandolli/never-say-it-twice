@@ -5,8 +5,6 @@ import datetime
 import hashlib
 import os
 import re
-import subprocess
-import tempfile
 
 # Everything the plugin keeps inside a project lives under these two folders.
 STATE_DIR = ".claude/never-say-it-twice"          # index, store, archive, local session state
@@ -29,6 +27,7 @@ def today():
 
 def git(args, cwd, timeout=5):
     """Run a local git command and return its stripped output, or None when it fails."""
+    import subprocess  # here, not at the top: a hook that runs no git doesn't pay for loading it
     try:
         out = subprocess.run(
             ["git"] + list(args), cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
@@ -92,6 +91,7 @@ def atomic_write(path, text):
         mode = os.stat(path).st_mode & 0o777
     except FileNotFoundError:
         mode = 0o644
+    import tempfile  # here, not at the top: a hook that writes nothing doesn't pay for loading it
     fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-tmp-")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:

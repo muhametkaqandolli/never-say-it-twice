@@ -240,8 +240,12 @@ class Ctx:
 
 # ---------- output ----------
 
-def _print_changes(ctx, head):
+def _print_changes(ctx, head, rule=None):
     print(head + (" (dry run: nothing written)" if ctx.args.dry_run else ""))
+    if not ctx.args.dry_run and any(not ch.path.endswith("index.json") for ch in ctx.changes):
+        from . import state
+        said = head + (': "%s"' % one_line(rule["text"]) if rule else "")
+        state.announce(ctx.root, ctx.redactor.text(said), ctx.redactor)  # the hook shows it to the person
     for ch in ctx.changes:
         if ch.path.endswith("index.json"):
             continue
@@ -359,7 +363,7 @@ def cmd_add(ctx, args):
                              "to move into folder rules or retire." % (rec["file"], n, T.LONG))
     ctx.index.put(rec)
     ctx.save()
-    _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]))
+    _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
     return EXIT_OK
 
 
@@ -406,7 +410,7 @@ def cmd_replace(ctx, args):
         head = "Replaced %s with %s (%s)" % (old["id"], rec["id"], R.scope_label(rec))
     ctx.index.put(rec)
     ctx.save()
-    _print_changes(ctx, head)
+    _print_changes(ctx, head, rule=rec)
     return EXIT_OK
 
 

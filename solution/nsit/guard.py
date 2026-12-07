@@ -8,7 +8,6 @@ listed as not checked. The index rewrites it on every save once it exists or a r
 """
 
 import os
-import pprint
 import re
 
 from .util import STATE_DIR, git, one_line, read_text
@@ -54,6 +53,7 @@ def split(rules):
 def render(rules):
     checked, skipped = split(rules)
     text = read_text(TEMPLATE)
+    import pprint
     fmt = lambda v: pprint.pformat(v, width=110, sort_dicts=False)
     text = text.replace("RULES = []  # filled in by nsit", "RULES = " + fmt(checked), 1)
     text = text.replace("SKIPPED = []  # filled in by nsit", "SKIPPED = " + fmt(skipped), 1)

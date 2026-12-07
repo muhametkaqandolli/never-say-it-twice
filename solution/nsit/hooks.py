@@ -5,17 +5,32 @@ Claude Code carries on as if the plugin were not there. Every handler works on l
 local git only, and stays well inside its timeout.
 """
 
+import importlib
 import json
 import os
 import re
 import sys
 
-from . import capture, ending, enforce, failures, own, stale, state, tidy, triggers
-from . import places as P
-from . import rules as R
-from . import similar as S
 from .redact import Redactor
-from .util import now_iso, project_root, session_key
+from .util import STATE_DIR, now_iso, project_root, session_key
+
+
+class _Lazy:
+    """A module imported the first time it is used. A hook runs in a fresh Python each time, and starting
+    and importing are most of its time, so each event loads only the modules it needs."""
+
+    def __init__(self, name):
+        self._name, self._module = name, None
+
+    def __getattr__(self, attr):  # only for names the proxy itself doesn't have
+        if self._module is None:
+            self._module = importlib.import_module("." + self._name, __package__)
+        return getattr(self._module, attr)
+
+
+capture, ending, enforce, failures, own, stale, state, tidy, triggers = (
+    _Lazy(n) for n in ("capture", "ending", "enforce", "failures", "own", "stale", "state", "tidy", "triggers"))
+P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 HANDLERS = {}
 
@@ -41,6 +56,7 @@ def session_start(data, root):
     Job 3: after a compaction, rules may come up again.
     """
     sid = data.get("session_id")
+    state.clear_last_prompt(root, sid, ending=False)  # an earlier session's prompt goes with it
     redactor = Redactor(root)
     if data.get("source") == "compact":
         triggers.forget_shown(root, sid, redactor)
@@ -68,19 +84,23 @@ def session_start(data, root):
     return out
 
 
-# What the session-start pass reports, and Stop checks was seen to: (scan, key, stop reason, state file, sessions).
-FINDINGS = {
-    "stale": (stale.scan, stale.key, stale.stop_reason, stale.REPORTED, stale.MAX_REPORTS),
-    "tidy": (lambda root, files, index: tidy.scan(root, files, index, everything=False),
-             tidy.key, tidy.stop_reason, tidy.REPORTED, tidy.MAX_REPORTS),
-}
+# What the session-start pass reports, and Stop checks was seen to.
+FINDINGS = ("stale", "tidy")
+
+
+def _finding(kind):
+    """(scan, key, stop reason, state file, sessions) for one kind of finding."""
+    if kind == "stale":
+        return stale.scan, stale.key, stale.stop_reason, stale.REPORTED, stale.MAX_REPORTS
+    return (lambda root, files, index: tidy.scan(root, files, index, everything=False),
+            tidy.key, tidy.stop_reason, tidy.REPORTED, tidy.MAX_REPORTS)
 
 
 def _for_session(kind, root, sid, files, index, redactor):
     """Findings not yet reported in this session; the ones to fix now are remembered for the Stop check."""
     if not P.instruction_files(root) and not index.active():
         return []
-    scan, key, _, where, most = FINDINGS[kind]
+    scan, key, _, where, most = _finding(kind)
     sess = state.session(root, sid)
     known = (sess.get(kind) or {}).get("keys") or []
     items = stale.fresh(root, sid, scan(root, files, index), redactor, already=known, where=where, keyfn=key, most=most)
@@ -98,10 +118,11 @@ def _stale_for_session(root, sid, files, index, redactor):
 def _left_as_they_were(sess, root, files, index):
     """Stop's check: findings reported for fixing now, untouched since, and still there. Asks once per session."""
     reasons = []
-    for kind, (scan, key, stop_reason, _, _) in FINDINGS.items():
+    for kind in FINDINGS:
         st = sess.get(kind) or {}
         if not st.get("keys") or st.get("asked"):
             continue
+        scan, key, stop_reason, _, _ = _finding(kind)
         st["asked"] = True
         if st.get("revision") != index.revision:
             continue  # something was kept, updated or retired since: Claude saw to it
@@ -110,6 +131,13 @@ def _left_as_they_were(sess, root, files, index):
         if left:
             reasons.append(stop_reason(left))
     return reasons
+
+
+@handler("SessionEnd")
+def session_end(data, root):
+    """The raw prompt never outlives its session: the last one, kept as the default source of a rule, goes now."""
+    state.clear_last_prompt(root, data.get("session_id"), ending=True)
+    return None
 
 
 @handler("UserPromptSubmit")
@@ -124,7 +152,7 @@ def user_prompt_submit(data, root):
     index = R.Index(root, files)
     sess = state.session(root, sid)
     if found["strength"] == "strong":
-        sess["pending"] = {"prompt": prompt[:300], "cue": found["cue"], "revision": index.revision, "when": now_iso()}
+        sess["pending"] = {"cue": found["cue"], "revision": index.revision, "when": now_iso()}  # never the prompt itself
     else:
         sess.pop("pending", None)
     state.save_session(root, sid, sess, redactor)
@@ -146,12 +174,14 @@ def pre_tool_use(data, root):
     """Jobs 3 and 6 below; and the plugin's own plain `nsit` call runs without a permission prompt.
 
     In a normal interactive session nothing is allowed in advance, so without this every rule Claude
-    keeps would wait at a prompt. A call that a rule holds or blocks stays held or blocked.
+    keeps would wait at a prompt. A call that a rule holds or blocks stays held or blocked, and in plan
+    mode, where nothing should be written, the call gets Claude Code's normal flow.
     """
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") == "Bash" else None
-    if command and spec.get("permissionDecision") != "deny" and own.own_call(command):
+    if command and data.get("permission_mode") != "plan" and spec.get("permissionDecision") != "deny" \
+            and own.own_call(command):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     return out
@@ -164,6 +194,8 @@ def rules_before(data, root):
     A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
     or a folder rule before a write) holds the call once instead.
     """
+    if not os.path.isfile(os.path.join(root, *STATE_DIR.split("/"), "index.json")):
+        return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     out = enforce.check(root, tool, tool_input)
     if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
@@ -200,8 +232,8 @@ def post_tool_use(data, root):
     sid, tool, tool_input = data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {}
     failures.record_success(root, sid, tool, tool_input)
     command = str(tool_input.get("command") or "") if tool == "Bash" and isinstance(tool_input, dict) else ""
-    if enforce.NSIT_CALL.match(command):
-        return None
+    if own.only_nsit(command):
+        return kept_message(root)
     may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
     if not may_end:
         return None
@@ -221,6 +253,16 @@ def post_tool_use(data, root):
     if retired:
         out["systemMessage"] = redactor.text(ending.retired_message(retired))
     return out
+
+
+def kept_message(root):
+    """After an `nsit` call that changed the rules, tell the person what changed, not only Claude: an own call
+    runs without a prompt, so this is where a rule nobody asked for (text Claude read, say) becomes visible."""
+    said = state.take_announcements(root)
+    if not said:
+        return None
+    lines = "; ".join(one.rstrip(".") for one in said)
+    return {"systemMessage": "never-say-it-twice: %s. `nsit retire <id> --reason '...'` takes a rule back." % lines}
 
 
 @handler("PostToolUseFailure")

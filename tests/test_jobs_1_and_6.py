@@ -6,6 +6,7 @@ import unittest
 from tests.helpers import Project, planted
 
 from nsit.capture import classify
+from nsit.util import session_key
 
 CLAUDE_MD = "# Demo\n\n- Always use npm for installs.\n- Dates are stored in UTC.\n"
 
@@ -57,6 +58,19 @@ class RememberJob1(unittest.TestCase):
         self.assertEqual(code, 0, err)
         rec = self.p.index()["rules"]["r1"]
         self.assertEqual(rec["source"], {"kind": "prompt", "text": "From now on dates are shown in the user's time zone."})
+
+    def test_the_prompt_never_outlives_its_session(self):
+        last = ".claude/never-say-it-twice/.state/last-prompt.json"
+        self.p.hook("UserPromptSubmit", session_id="s1", prompt="from now on always use pnpm, never npm")
+        sess = json.loads(self.p.read(".claude/never-say-it-twice/.state/sessions/%s.json" % session_key("s1")))
+        self.assertNotIn("prompt", sess["pending"])  # the Stop guard needs the cue, not the words
+        self.p.hook("SessionStart", session_id="s1", source="resume")
+        self.assertTrue(self.p.exists(last))  # the same session goes on
+        self.p.hook("SessionEnd", session_id="s1", reason="exit")
+        self.assertFalse(self.p.exists(last))
+        self.p.hook("UserPromptSubmit", session_id="s1", prompt="from now on always use pnpm, never npm")
+        self.p.hook("SessionStart", session_id="s2", source="startup")
+        self.assertFalse(self.p.exists(last))  # a session that ended without SessionEnd loses it at the next start
 
     def test_stop_guard_holds_the_turn_once_when_nothing_was_kept(self):
         self.p.hook("UserPromptSubmit", prompt="We always run the linter before committing.")
@@ -120,6 +134,24 @@ class BlockJob6(unittest.TestCase):
         self.assertEqual(own["permissionDecision"], "allow")  # never blocked; and no prompt for it
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "package.json"}))
         self.assertEqual(self.p.index()["rules"]["r1"]["breaks"], [])
+
+    def test_a_command_chained_to_nsit_is_still_checked(self):
+        self.p.run("add", "--force", "--rule", "Never run supabase db reset", "--why", "it wipes the shared database",
+                   "--pattern", r"supabase\s+db\s+reset", "--block-first")
+        for command in ("nsit list; supabase db reset", "nsit list && supabase db reset",
+                        "nsit retire r2 --reason 'no longer needed' && supabase db reset",
+                        "nsit list\nsupabase db reset"):
+            with self.subTest(command=command):
+                out = self.bash(command)
+                self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+                self.assertIn("Never run supabase db reset", out["hookSpecificOutput"]["permissionDecisionReason"])
+
+    def test_a_plain_nsit_call_that_quotes_a_pattern_is_not_a_break(self):
+        self.p.run("add", "--force", "--rule", "Never run supabase db reset", "--why", "it wipes the shared database",
+                   "--pattern", r"supabase\s+db\s+reset", "--block-first")
+        out = self.bash("nsit replace r2 --rule 'Never run supabase db reset on main' --why 'it wipes the shared database'")
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow")
+        self.assertEqual(self.p.index()["rules"]["r2"].get("blocked", 0), 0)
 
     def test_a_correction_counts_toward_the_block(self):
         self.p.run("break", "r1", "--what", "used npm", "--correction")

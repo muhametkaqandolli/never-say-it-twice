@@ -21,7 +21,8 @@ import re
 
 from . import ending
 from . import rules as R
-from .enforce import NSIT_CALL, subject, tool_matches
+from .enforce import subject, tool_matches
+from .own import only_nsit
 from .state import STATE, _path, _safe, read_json, write_json
 from .util import locked, now_iso
 
@@ -116,7 +117,7 @@ def for_prompt(root, files, sid, prompt):
 def for_tool(root, files, sid, tool, tool_input):
     """Store rules whose tool pattern this call matches and that were not shown this session: [(rec, trigger)]."""
     text = subject(tool, tool_input, root)
-    if not text or (tool == "Bash" and NSIT_CALL.match(text)):
+    if not text or (tool == "Bash" and only_nsit(text)):
         return []
     shown = _shown(root, sid)
     found = []
@@ -153,7 +154,7 @@ def _paths_in(tool, tool_input, root):
         return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
     if tool == "Bash":
         command = str(ti.get("command") or "")
-        if NSIT_CALL.match(command):
+        if only_nsit(command):
             return []
         return [_rel(t, root) for t in re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)]
     return []

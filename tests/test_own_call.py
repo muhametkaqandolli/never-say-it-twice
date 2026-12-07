@@ -77,6 +77,15 @@ class OwnCall(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(own.own_call(command))
 
+    def test_only_nsit_means_nothing_else_runs(self):
+        for command in ALLOWED + ["nsit --project /other/repo list", "nsit guard --install", "nsit --help"]:
+            with self.subTest(command=command):
+                self.assertTrue(own.only_nsit(command))
+        for command in ("nsit list; rm -rf build", "nsit list && git push", "nsit list | head", "nsit list\nls",
+                        "nsit add --rule \"$(supabase db reset)\" --why x", "./nsit list", "nsitx list", "ls"):
+            with self.subTest(command=command):
+                self.assertFalse(own.only_nsit(command))
+
     def test_a_line_continuation_is_joined_but_a_newline_splits(self):
         self.assertEqual(own.plain("nsit list \\\n  --all"), "nsit list   --all")
         self.assertIsNone(own.plain("nsit list\nls"))
@@ -117,6 +126,28 @@ class OwnCallHook(unittest.TestCase):
                                        "permissionDecisionReason": "a rule holds it"}}
         with mock.patch.object(hooks, "rules_before", return_value=deny):
             self.assertEqual(self.bash("nsit list"), deny)
+
+    def test_plan_mode_gets_the_normal_flow(self):
+        out = self.p.hook("PreToolUse", tool_name="Bash", permission_mode="plan",
+                          tool_input={"command": "nsit add --rule 'Use pnpm' --why 'lockfile'"})
+        self.assertIsNone(out)  # nothing is written in plan mode without the person's say
+        out = self.p.hook("PreToolUse", tool_name="Bash", permission_mode="default",
+                          tool_input={"command": "nsit list"})
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow")
+
+    def test_the_person_sees_each_rule_an_own_call_keeps(self):
+        command = "nsit add --rule 'Use pnpm, never npm' --why 'the lockfile is pnpm-lock.yaml'"
+        self.p.run("add", "--rule", "Use pnpm, never npm", "--why", "the lockfile is pnpm-lock.yaml")
+        out = self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": command})
+        self.assertIn('Added r1', out["systemMessage"])
+        self.assertIn('"Use pnpm, never npm."', out["systemMessage"])
+        self.assertIn("nsit retire", out["systemMessage"])
+        self.assertIsNone(self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": command}))  # shown once
+
+    def test_a_look_up_shows_nothing(self):
+        self.p.run("list")
+        self.p.run("--dry-run", "add", "--rule", "Use pnpm", "--why", "lockfile")
+        self.assertIsNone(self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": "nsit list"}))
 
     def test_a_kept_rule_still_blocks_a_command_that_is_not_nsit(self):
         self.p.run("add", "--force", "--rule", "Never run npm install", "--why", "the lockfile is pnpm",

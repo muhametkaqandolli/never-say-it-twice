@@ -53,6 +53,59 @@ class KnownShapes(unittest.TestCase):
                 self.assertEqual(hits, 0)
 
 
+class InlineSecrets(unittest.TestCase):
+    """Secrets typed in a prompt or passed inline in a command: no token shape, no .env file."""
+
+    def test_said_in_words_or_passed_as_a_flag(self):
+        pw = fake("", 9, seed=11) + "7!"
+        texts = [
+            "the staging db password is %s, never log it",
+            "The password is %s.",
+            "use token %s for staging",
+            "API key: %s",
+            "our secret = %s",
+            "mysql -u root -p%s shop",
+            "mysqldump -p%s shop > dump.sql",
+            "psql --password %s",
+            "deploy --api-key '%s' --env prod",
+            "sshpass -p '%s' ssh deploy",
+            "curl -u admin:%s https://api.example.com",
+            'curl --user "ops:%s" https://api.example.com',
+        ]
+        for text in texts:
+            with self.subTest(text):
+                out, hits = redact(text % pw)
+                self.assertNotIn(pw, out)
+                self.assertIn(PLACEHOLDER, out)
+                self.assertEqual(hits, 1)
+        self.assertEqual(redact("The password is %s." % pw)[0], "The password is %s." % PLACEHOLDER)
+
+    def test_a_number_said_as_a_password_is_a_secret(self):
+        self.assertEqual(redact("the door password is 98765432")[0], "the door password is " + PLACEHOLDER)
+
+    def test_ordinary_words_after_a_secret_word_are_left_alone(self):
+        texts = [
+            "the password is required for staging",
+            "Never commit secrets: use .env.local instead",
+            "secrets live in config/secrets.yml",
+            "docker login --password-stdin < pw.txt",
+            "mysql -u root -p shop",
+            "git push -u origin main",
+            "docker run -u 1000:1000 node",
+            "the token expires after 3600 seconds",
+            "pin react to 18.2.0; the api key is in the vault",
+            "Rotate the session key monthly.",
+            "use --token-file ./token.txt",
+            "token v2.3.1 is the current format",
+            "Store tokens in the keychain, never in the repo.",
+        ]
+        for t in texts:
+            with self.subTest(t):
+                out, hits = redact(t)
+                self.assertEqual(out, t)
+                self.assertEqual(hits, 0)
+
+
 class RandomLooking(unittest.TestCase):
     def test_random_strings_are_removed(self):
         for seed in range(20):

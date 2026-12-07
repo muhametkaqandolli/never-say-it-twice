@@ -1,0 +1,49 @@
+# The unit tests on the systems the README promises: macOS and Linux, python3 3.8 or newer.
+# The live scenarios (scenarios/) need a signed-in Claude Code and cost usage, so they run by hand.
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux, Python 3.8 (the oldest the README promises)
+            os: ubuntu-22.04
+            python: "3.8"
+          - name: Linux, Python 3.13
+            os: ubuntu-latest
+            python: "3.13"
+          - name: macOS, its own python3 (Xcode's 3.9)
+            os: macos-latest
+            python: ""
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # ./check reads the history
+      - uses: actions/setup-python@v5
+        if: matrix.python != ''
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Use macOS's own python3 first
+        if: matrix.python == ''
+        run: echo "/usr/bin" >> "$GITHUB_PATH"
+      - name: Git identity for the test repos
+        run: |
+          git config --global user.name "CI"
+          git config --global user.email "ci@localhost"
+          git config --global init.defaultBranch main
+      - run: python3 --version
+      - name: Unit tests
+        run: python3 -m unittest discover -s tests -t .
+      - name: The kit's hand-in check
+        run: ./check

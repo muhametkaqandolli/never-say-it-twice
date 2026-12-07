@@ -173,7 +173,8 @@ A store rule looks the same, with `triggers:` (`words: ["release"]` or `tools: [
 - `seen.json`: one line per session, newest 500;
 - `stale.json`, `tidy.json` and `judged.json`: which findings were already reported, so none comes up in every session;
 - `sessions/<id>.json`: per session, the rules already shown, open failures, and whether Stop already held;
-- `last-prompt.json`: the latest prompt (its first 1,000 characters), used as the source of the next rule;
+- `last-prompt.json`: the latest prompt (its first 1,000 characters), used as the source of the next rule. It never outlives its session: it's deleted when the session ends, or when the next one starts;
+- `announce.json`: what the last `nsit` call changed, until the hook has shown it to you;
 - `lock`: a lock file, so two hooks never write at once.
 
 Session ids are stored as a short hash, never as given.
@@ -186,11 +187,12 @@ Everything the plugin writes passes one filter first: rules, the index, the arch
 
 - any value found in the project's `.env` files;
 - known token shapes (Anthropic and OpenAI keys, GitHub, GitLab, npm, PyPI, AWS, Slack, Google, Stripe, SendGrid, JWTs, private key blocks), plus a user and password in a URL, `Bearer` and `Basic` credentials, and secret-named assignments (`API_KEY=...`, `"password": "..."`);
+- a secret said in words ("the staging password is …", "use token …", "API key: …") or passed in a command (`mysql -p…`, `--password …`, `--api-key …`, `curl -u user:…`, `sshpass -p …`). A word counts when it looks like a secret: 6 or more characters with a digit or a symbol, so "the password is required" stays as it is;
 - long random-looking strings.
 
 ## Model and network calls
 
-None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a 10 to 15 second timeout, and a normal run takes a fraction of a second.
+None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a 10 to 15 second timeout. A normal run takes about 35 ms on Linux, most of it Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, Write and NotebookEdit.
 
 ## Permissions
 
@@ -199,17 +201,18 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
   - no `--project`;
   - any file it names is a markdown file inside the project.
 
-  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, and `nsit retire` takes one back.
+  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, the hook then shows you what it changed as a message ("Added r5 … to CLAUDE.md"), and `nsit retire` takes one back. In plan mode, where nothing should be written, the call gets the normal prompt.
 - **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook. The plugin approves no other call. A call a rule blocks stays blocked.
 
 ## Hooks
 
 | Event | What it does |
 |---|---|
-| SessionStart | retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session |
+| SessionStart | retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
+| SessionEnd | deletes the session's last prompt |
 | UserPromptSubmit | the rule-like prompt note; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |
-| PostToolUse | remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
+| PostToolUse | after an `nsit` call, shows you what it changed; remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
 | PostToolUseFailure | saves a failed Bash command; notes when it keeps failing across sessions |
 | Stop | holds the turn once when something should have been kept or fixed: a rule-like prompt, a failure that found its fix, a command that keeps failing, a stale line, a contradiction or duplicate |
 
@@ -246,7 +249,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **212 unit tests** (Python's `unittest`) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **223 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`):
 
   | Scenario | Job | What it shows | Tries passed |

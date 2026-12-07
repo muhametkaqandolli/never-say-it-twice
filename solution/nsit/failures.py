@@ -18,6 +18,7 @@ what works instead, or else what not to do here and why.
 import os
 import re
 
+from .own import only_nsit
 from .state import STATE, read_json, write_json
 from .util import locked, now_iso, one_line
 
@@ -29,7 +30,6 @@ RELATED = 0.5            # how alike a later success must be to count as the fix
 REPEATS = 2              # sessions a command must fail in, the same way, before it "keeps failing"
 ALIKE_ERRORS = 0.6       # word overlap of two errors that say the same thing
 
-NSIT_CALL = re.compile(r"^\s*(?:\S*/)?nsit\b")
 CODE_FAILURE = re.compile("|".join([
     r"\b\d+ (?:failed|failing)\b", r"^\s*FAIL\b", r"\bTests?:\s.*\bfailed\b", r"AssertionError", r"\bassert(?:ion)?\b.*\bfailed\b",
     r"\berror TS\d{4}\b", r"\b\d+ problems? \(\d+ errors?", r"\bSyntaxError\b", r"\bTypeError\b", r"\bReferenceError\b",
@@ -172,7 +172,7 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
     (REPEATS sessions or more), and `covered_by`: a kept rule that already speaks to it.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool != "Bash" or not command.strip() or NSIT_CALL.match(command):
+    if tool != "Bash" or not command.strip() or only_nsit(command):
         return None
     with locked(root):
         data = _load(root)
@@ -226,7 +226,7 @@ def record_success(root, sid, tool, tool_input):
     This runs after every tool call, so it returns before doing any work when there is nothing open.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool != "Bash" or not command.strip() or NSIT_CALL.match(command):
+    if tool != "Bash" or not command.strip() or only_nsit(command):
         return
     sess = read_json(_session_path(root, sid))
     if not any(not f.get("asked") for f in sess.get("failures", [])):

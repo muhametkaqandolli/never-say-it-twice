@@ -11,11 +11,11 @@ import re
 
 from . import places as P
 from . import rules as R
+from .own import only_nsit
 from .redact import Redactor
 from .util import locked, now_iso, one_line, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
-NSIT_CALL = re.compile(r"^\s*(?:\S*/)?nsit\b")
 
 
 def tool_matches(rule_tool, tool):
@@ -97,8 +97,8 @@ def _where(rec):
 def check(root, tool, tool_input):
     """Return the PreToolUse hook output for this call, or None when it breaks no rule."""
     text = subject(tool, tool_input, root)
-    if not text or (tool == "Bash" and NSIT_CALL.match(text)):
-        return None  # the plugin's own command is never a break
+    if not text or (tool == "Bash" and only_nsit(text)):
+        return None  # the plugin's own command is never a break; anything chained to it is checked
     files = P.Files(root)
     active = R.Index(root, files).active()
     added = added_lines(root, tool, tool_input) if tool in EDIT_TOOLS and \

@@ -47,6 +47,26 @@ ASSIGNMENT = re.compile(
 )
 REFERENCE = re.compile(r"^(?:\$\{?[A-Za-z_]|<|%[A-Za-z_]|process\.env|os\.environ|env\(|\*{3}|\[secret)")
 
+# Secrets typed in words or passed inline, which no token shape catches. Each pattern has three groups:
+# what comes before the value (kept), the value, and its closing quote (kept).
+# Said in words: "the db password is X", "use token X", "API key: X", "secret = X". The value must also
+# look like a secret (_secretish), so "the password is required" stays as it is.
+SAID_WORD = (r"(?:pass(?:word|wd|phrase|code)|token|secret|credentials?"
+             r"|(?:api|access|secret|private|auth|signing|encryption|session)[ _\-]?key)")
+SAID = re.compile(r"(?i)(?P<pre>\b" + SAID_WORD + r"s?\b(?:\s+(?:is|was|=|:)|\s*[:=])?\s+(?P<q>[\"'`]?))"
+                  r"(?P<value>[^\s\"'`,;)}\]]+)(?P=q)")
+# A flag and its value: --password X, --api-key X, --token X (the = form is an assignment, caught below).
+FLAG_WORD = (r"(?:pass(?:word|wd|phrase)|pwd|token|secret|credentials?"
+             r"|(?:api|access|secret|private|auth|signing|encryption|session)[_\-]?key)")
+FLAG = re.compile(r"(?i)(?P<pre>--[A-Za-z0-9\-]*" + FLAG_WORD + r"\s+(?P<q>[\"']?))(?P<value>[^\s\"']+)(?P=q)")
+# Flags whose value is always a password: mysql -pX (attached, as those clients take it), sshpass -p X,
+# and the password half of curl -u user:X or --user user:X.
+MYSQL_P = re.compile(r"(?P<pre>\b(?:mysql\w*|mariadb\w*)\b[^\n;&|]*?\s-p(?P<q>[\"']?))(?P<value>[^\s\"']+)(?P=q)")
+SSHPASS = re.compile(r"(?P<pre>\bsshpass\s+-p\s*(?P<q>[\"']?))(?P<value>[^\s\"']+)(?P=q)")
+USER_PASS = re.compile(r"(?P<pre>(?:\s-u\s*|--user[=\s]\s*)(?P<q>[\"']?)[^\s:\"']+:)(?P<value>[^\s\"']+)(?P=q)")
+FILE_LIKE = re.compile(r"^[\w\-.]+\.[A-Za-z]{1,5}$")
+VERSION = re.compile(r"^v?\d+(?:\.\d+)+$")
+
 # Long runs of token characters; judged by _looks_random.
 CANDIDATE = re.compile(r"[A-Za-z0-9+/=_\-]{24,}")
 
@@ -115,6 +135,29 @@ def _boring(value):
     )
 
 
+def _secretish(value):
+    """A word after "password is" or --token that looks like a secret: 6+ characters with a digit or a symbol,
+    and not a path, a file name, a URL, a version or a following flag."""
+    v = value.rstrip(".")
+    if len(v) < 6 or v.startswith((".", "~", "-", "@")) or "/" in v or "\\" in v or ":/" in v:
+        return False
+    if v.lower() in BORING_VALUES or VERSION.match(v) or FILE_LIKE.match(v):  # "password is 98765432" stays a secret
+        return False
+    return re.search(r"[0-9!#$%^&*+=?~@]", v) is not None
+
+
+def _any_value(value):
+    return True
+
+
+def _not_a_number(value):
+    return not re.fullmatch(r"[\d.]+", value)
+
+
+# Applied in this order, each with the check its value must pass.
+INLINE = [(MYSQL_P, _any_value), (SSHPASS, _any_value), (USER_PASS, _not_a_number), (FLAG, _secretish), (SAID, _secretish)]
+
+
 def env_values(root, max_depth=3):
     """Every value set in the project's .env files (not the .example ones), longest first."""
     values = set()
@@ -179,6 +222,8 @@ class Redactor:
             out = self._sub(pattern, lambda m: PLACEHOLDER, out)
         out = self._sub(URL_CREDENTIALS, lambda m: m.group(1) + PLACEHOLDER + "@", out)
         out = self._sub(AUTH_SCHEME, lambda m: m.group(1) + m.group(2) + PLACEHOLDER, out)
+        for pattern, check in INLINE:
+            out = self._sub(pattern, lambda m, check=check: self._inline(m, check), out, count_hit=False)
         out = self._sub(ASSIGNMENT, self._assignment, out, count_hit=False)
         out = self._sub(CANDIDATE, self._candidate, out, count_hit=False)
         return out
@@ -189,6 +234,14 @@ class Redactor:
                 self.hits += 1
             return repl(m)
         return pattern.sub(wrapped, s)
+
+    def _inline(self, m, check):
+        value = m.group("value")
+        if PLACEHOLDER in value or REFERENCE.match(value) or not check(value):
+            return m.group(0)
+        self.hits += 1
+        end = "." if value.endswith(".") and len(value.rstrip(".")) >= 6 else ""  # the sentence's full stop
+        return m.group("pre") + PLACEHOLDER + end + m.group("q")
 
     def _assignment(self, m):
         value = m.group(3)

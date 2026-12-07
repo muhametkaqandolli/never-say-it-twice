@@ -4,6 +4,9 @@
     "SessionStart": [
       { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "SessionStart"], "timeout": 15 } ] }
     ],
+    "SessionEnd": [
+      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "SessionEnd"], "timeout": 5 } ] }
+    ],
     "UserPromptSubmit": [
       { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "UserPromptSubmit"], "timeout": 10 } ] }
     ],
@@ -11,10 +14,10 @@
       { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PreToolUse"], "timeout": 10 } ] }
     ],
     "PostToolUse": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUse"], "timeout": 10 } ] }
+      { "matcher": "Bash|Write|NotebookEdit", "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUse"], "timeout": 10 } ] }
     ],
     "PostToolUseFailure": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUseFailure"], "timeout": 10 } ] }
+      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUseFailure"], "timeout": 10 } ] }
     ],
     "Stop": [
       { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "Stop"], "timeout": 10 } ] }

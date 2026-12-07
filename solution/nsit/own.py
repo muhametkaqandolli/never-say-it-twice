@@ -64,16 +64,37 @@ def inside(path, suffix=""):
     return ".." not in p.split("/")
 
 
-def own_call(command):
-    """True when the whole command is one plain `nsit` call that stays in this project's rule files."""
-    text = plain(command or "")
+NSIT_START = re.compile(r"^\s*nsit\b")
+
+
+def _words(command):
+    """The words of a command that is one plain `nsit` call and nothing else, or None."""
+    if not NSIT_START.match(command or ""):
+        return None
+    text = plain(command)
     if text is None:
-        return False
+        return None
     try:
         words = shlex.split(text)
     except ValueError:
-        return False
-    if not words or words[0] != "nsit":
+        return None
+    return words if words and words[0] == "nsit" else None
+
+
+def only_nsit(command):
+    """True when nothing but one plain `nsit` call runs: no second command, pipe, redirect or substitution.
+
+    The hooks skip such a call when they look for rule breaks and failures, so an `nsit add` that quotes a
+    rule's own pattern isn't a break. Anything chained to it (`nsit list; supabase db reset`) is checked
+    like any other command.
+    """
+    return _words(command) is not None
+
+
+def own_call(command):
+    """True when the whole command is one plain `nsit` call that stays in this project's rule files."""
+    words = _words(command)
+    if words is None:
         return False
     from .cli import REF_LINE, build_parser  # the real parser, so its abbreviations count too
     sink = io.StringIO()

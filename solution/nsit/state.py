@@ -42,6 +42,46 @@ def save_last_prompt(root, prompt, session_id, redactor):
                {"prompt": prompt[:1000], "when": now_iso(), "session_id": session_id}, redactor)
 
 
+ANNOUNCE = "announce.json"
+
+
+def announce(root, line, redactor):
+    """Note a change `nsit` just made, so the PostToolUse hook can show it to the person, not only to Claude.
+    The CLI already holds the lock when it writes."""
+    import time
+    path = _path(root, ANNOUNCE)
+    items = read_json(path).get("items") or []
+    items.append({"at": time.time(), "text": line})
+    write_json(root, path, {"items": items[-10:]}, redactor)
+
+
+def take_announcements(root, max_age=600):
+    """The changes noted since the last call, newest last; the note is used up. Older ones are dropped."""
+    path = _path(root, ANNOUNCE)
+    if not os.path.exists(path):
+        return []
+    import time
+    from .util import remove_file
+    items = read_json(path).get("items") or []
+    remove_file(path)
+    now = time.time()
+    return [str(i.get("text") or "") for i in items if isinstance(i, dict) and now - float(i.get("at") or 0) <= max_age]
+
+
+def clear_last_prompt(root, session_id, ending):
+    """The raw prompt never outlives its session: it goes when its session ends (ending=True), or when another
+    session starts (ending=False; a resume or compaction of the same session keeps it)."""
+    path = _path(root, "last-prompt.json")
+    if not os.path.exists(path):
+        return False
+    owner = read_json(path).get("session_id")
+    if (owner == session_id) != ending:
+        return False
+    from .util import remove_file
+    remove_file(path)
+    return True
+
+
 SEEN = "seen.json"
 MAX_SEEN = 500
 
