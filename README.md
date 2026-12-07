@@ -254,7 +254,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **252 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **254 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded and nothing approved in advance (only a task that must write code gets Edit and Write, standing in for you accepting the change; `nsit` never), on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`). That run still approved `nsit`, file reads, Edit and Write in advance; the runner has approved nothing else since Mon 7 Dec, to match how Proxify runs a plugin:
 
   | Scenario | Job | What it shows | Tries passed |
