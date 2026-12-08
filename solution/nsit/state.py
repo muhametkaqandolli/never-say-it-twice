@@ -39,7 +39,7 @@ def write_json(root, path, data, redactor):
 
 def save_last_prompt(root, prompt, session_id, redactor):
     write_json(root, _path(root, "last-prompt.json"),
-               {"prompt": prompt[:1000], "when": now_iso(), "session_id": session_id}, redactor)
+               {"prompt": redactor.text(prompt)[:1000], "when": now_iso(), "session_id": session_id}, redactor)
 
 
 ANNOUNCE = "announce.json"

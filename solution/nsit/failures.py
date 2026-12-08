@@ -218,8 +218,8 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
         fid = "f%d" % data["next_id"]
         data["next_id"] += 1
         item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
-                "command": redactor.text(one_line(command)[:300]), "key": key(command),
-                "error": redactor.text(error_text(error)), "code": looks_like_code(error)}
+                "command": redactor.text(one_line(command))[:300], "key": key(command),
+                "error": error_text(redactor.text(str(error or ""))), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
         missing, instead = base_branch_instead(root, command, item["error"])
@@ -283,7 +283,7 @@ def record_success(root, sid, tool, tool_input):
         sess = read_json(_session_path(root, sid))
         sess["seq"] = int(sess.get("seq") or 0) + 1
         later = sess.get("later", [])
-        later.append({"seq": sess["seq"], "command": redactor.text(one_line(command)[:300])})
+        later.append({"seq": sess["seq"], "command": redactor.text(one_line(command))[:300]})
         sess["later"] = later[-MAX_LATER:]
         write_json(root, _session_path(root, sid), sess, redactor)
 

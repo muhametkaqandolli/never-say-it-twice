@@ -120,6 +120,40 @@ class FullPath(unittest.TestCase):
                 self.assertFalse(own.own_call(command))
 
 
+class LongCommand(unittest.TestCase):
+    """Haiku's failing health check was over 300 characters, with `-u 'deploy:PASSWORD'` across the cut: the
+    command was cut first, the cut left the quote open, and the filter, which looks for the closing quote,
+    let the password through."""
+
+    PASSWORD = "z1sN_rOwONAN=HEx"
+
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def kept(self):
+        found = []
+        for top, _, files in os.walk(self.p.path(".claude")):
+            for name in files:
+                with open(os.path.join(top, name), encoding="utf-8") as f:
+                    if self.PASSWORD[3:-3] in f.read():
+                        found.append(name)
+        return found
+
+    def test_a_password_across_the_cut_is_still_removed(self):
+        prefix = "echo checking now; " + "true; " * 41 + "curl -fsS -u 'deploy:"
+        command = prefix + "%s' https://staging.example.invalid/health" % self.PASSWORD
+        self.assertTrue(len(prefix) + 13 <= 300 < len(prefix) + 16)  # the 300-character cut falls in the password
+        self.p.hook("PostToolUseFailure", session_id="s", tool_name="Bash", tool_input={"command": command},
+                    error="curl: (6) Could not resolve host: staging.example.invalid -u deploy:" + self.PASSWORD)
+        self.p.hook("PostToolUse", session_id="s", tool_name="Bash", tool_input={"command": command},
+                    tool_response={"stdout": "", "stderr": "", "interrupted": False})
+        self.p.hook("UserPromptSubmit", session_id="s", prompt="x " * 495 + "curl -u 'deploy:%s'" % self.PASSWORD)
+        self.assertEqual(self.kept(), [])
+
+
 class OutOfScope(unittest.TestCase):
     def setUp(self):
         self.p = Project(claude_md=CLAUDE_MD, files={"src/pages/PublicBookingPage.tsx": "x\n",

@@ -125,7 +125,7 @@ def check(root, tool, tool_input):
                 rec["blocked"] = int(rec.get("blocked") or 0) + 1
                 denied.append(rec)
                 continue
-            rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(what)[:200]), "kind": "action"})
+            rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(what))[:200], "kind": "action"})
             if len(rec["breaks"]) >= 2:
                 e["since"] = now_iso()
                 denied.append(rec)
