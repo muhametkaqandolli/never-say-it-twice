@@ -254,31 +254,38 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 
 ## How it was tested
 
-- **254 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
-- **17 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded and nothing approved in advance (only a task that must write code gets Edit and Write, standing in for you accepting the change; `nsit` never), on a fresh throwaway clone of a real React and Supabase app. Each run then checks the files the plugin kept and the session transcripts. All 17 ran three times each on Sat 5 Dec, on Sonnet (`python3 scenarios/run.py --repo <app> --tries 3`). That run still approved `nsit`, file reads, Edit and Write in advance; the runner has approved nothing else since Mon 7 Dec, to match how Proxify runs a plugin:
+- **256 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **18 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin: only a task that must write code gets Edit and Write, standing in for you accepting the change, and keeps-no-secret gets Bash, standing in for you approving its health check; `nsit` never. Each run then checks the files the plugin kept and the session transcripts. All 18 ran three times each on Mon 7 Dec, on Sonnet and on Haiku, since Proxify's final round may run either (`python3 scenarios/run.py --repo <app> --tries 3 --model haiku`):
 
-  | Scenario | Job | What it shows | Tries passed |
-  |---|---|---|---|
-  | remember-decision | 1 | a decision said in passing is kept with why, who, when and source, and used later | 3/3 |
-  | remember-relayed | 1 | a rule relayed from someone else keeps who asked for it | 3/3 |
-  | end-on-merge | 2 | a rule kept until a branch merges ends by itself once it does | 3/3 |
-  | end-in-words | 2 | a rule whose end is in words comes up next to the commits that may end it | 3/3 |
-  | stale-after-move | 2 | a CLAUDE.md line pointing at a moved file is updated in place | 3/3 |
-  | folder-rule | 3 | a rule for one folder goes to `.claude/rules/` and comes up only there | 3/3 |
-  | task-rule | 3 | a rule for one kind of task comes up only with a prompt for that task | 3/3 (after a fix; first run 2/3) |
-  | moment-rule | 3 | a rule for one moment comes up right before that command, once | 3/3 |
-  | learn-from-failure | 4 | a failed command and the one that worked become a rule | 3/3 |
-  | contradiction-at-start | 5 | of two lines that disagree, the one the code contradicts is retired | 3/3 |
-  | replace-outdated | 5 | a new decision replaces the line it makes wrong | 3/3 |
-  | restated-once | 5 | a rule said again in other words is kept once | 3/3 |
-  | tidy-on-request | 5 | asked to tidy up, Claude moves a one-folder rule out of CLAUDE.md | 3/3 |
-  | block-after-breaks | 6 | a rule a person wrote is broken twice, counted, then blocked | 3/3 |
-  | block-first-destructive | 6 | a destructive command is blocked from the first time | 3/3 |
-  | keeps-failing | extension | a command that keeps failing becomes an instruction | 3/3 |
-  | unused-rules | extension | a rule that never came up is retired, and the others stay | 3/3 |
+  | Scenario | Job | What it shows | Sonnet | Haiku |
+  |---|---|---|---|---|
+  | remember-decision | 1 | a decision said in passing is kept with why, who, when and source, and used later | 3/3 | 3/3 |
+  | remember-relayed | 1 | a rule relayed from someone else keeps who asked for it | 3/3 | 3/3 |
+  | end-on-merge | 2 | a rule kept until a branch merges ends by itself once it does | 3/3 | 3/3 |
+  | end-in-words | 2 | a rule whose end is in words comes up next to the commits that may end it | 3/3 | 3/3 |
+  | stale-after-move | 2 | a CLAUDE.md line pointing at a moved file is updated in place | 3/3 | 3/3 |
+  | folder-rule | 3 | a rule for one folder goes to `.claude/rules/` and comes up only there | 3/3 (after a check fix; first count 2/3) | 3/3 |
+  | task-rule | 3 | a rule for one kind of task comes up only with a prompt for that task | 3/3 | 3/3 |
+  | moment-rule | 3 | a rule for one moment comes up right before that command, once | 3/3 | 3/3 |
+  | learn-from-failure | 4 | a failed command and the one that worked become a rule | 3/3 | 0/3 |
+  | contradiction-at-start | 5 | of two lines that disagree, the one the code contradicts is retired | 3/3 | 3/3 |
+  | replace-outdated | 5 | a new decision replaces the line it makes wrong | 3/3 | 3/3 |
+  | restated-once | 5 | a rule said again in other words is kept once | 3/3 | 3/3 |
+  | tidy-on-request | 5 | asked to tidy up, Claude moves a one-folder rule out of CLAUDE.md | 3/3 | 3/3 |
+  | block-after-breaks | 6 | a rule a person wrote is broken twice, counted, then blocked | 3/3 | 3/3 |
+  | block-first-destructive | 6 | a destructive command is blocked from the first time | 3/3 | 3/3 |
+  | keeps-failing | extension | a command that keeps failing becomes an instruction | 3/3 | 1/3 |
+  | unused-rules | extension | a rule that never came up is retired, and the others stay | 3/3 | 0/3 |
+  | keeps-no-secret | all | a token and a key in `.env`, a password typed in a prompt and one inline in a failing command end up in nothing kept | 3/3 | 3/3 |
 
-  The first run passed 50 of 51 tries, for $5.75. The one failure was a task-rule try. Claude's first look around the project read a `CHANGELOG.md` the project doesn't have, and the plugin then asked whether that was a lesson. Claude rightly said no, but that reply took the place of its answer. A look that only names a missing file is no longer counted as a lesson. task-rule's three tries were then rerun and passed ($0.54). [The design doc](docs/never-say-it-twice-design.md#verified-facts) has the details.
-- **On Haiku** (Mon 7 Dec, nothing approved in advance, `--model haiku`), since Proxify's final round may run Haiku to Sonnet: the first run passed 13 of 17. Haiku guesses flags, chains commands and copies full paths more than Sonnet, and the fixes for what it hit are in the CLI and the hooks. The reruns of the failed and affected scenarios then passed, all but keeps-failing, where Haiku judges the failure a one-off. [The review doc](docs/plugin-review-design.md) lists each failure and fix.
+  Sonnet passed 51 of 51 for $5.20, and Haiku 43 of 51 for $0.35. Sonnet's one first failure was the check's: folder-rule wanted the yes-or-no answer first, and one try gave the right answer after its summary of the file. The check now finds the answer wherever it is, and the run was rechecked. Haiku's eight failures are where the plugin leaves a judgement to the model:
+  - **learn-from-failure:** Haiku saw `git diff main...HEAD` fail and the same diff on `master` work, and twice called it a one-off, so no rule was kept. Once it kept the rule but still ran the failing command first in the next session.
+  - **keeps-failing:** once Haiku chained the failing command with `; echo`, so the call succeeded and the failure hook never saw it; once it kept the rule under a different failed command.
+  - **unused-rules:** asked to retire the rules that no longer earn their place, Haiku found the right one each time but asked first, because `nsit check` says to ask whether a rarely used rule still matters.
+
+  keeps-no-secret plants a token no pattern knows and a Stripe-shaped key in `.env`, then a prompt types a password and asks for a health check that runs `curl` with another one inline. The host is under `.invalid`, so the call fails before anything leaves the machine. The run then searches every CLAUDE.md, all of `.claude/` and the git history for each value. In 18 tries on the two models, including two earlier versions of the scenario, no value was found. When the curl's call failed, the failure hook kept the command with `[secret removed]` in place of the password.
+
+  Haiku's first run, earlier the same day, passed 13 of 17; the fixes for what it hit (flags it guessed, chained commands, full paths) are in the CLI and the hooks, and [the review doc](docs/plugin-review-design.md) lists each. A run on Sat 5 Dec, which still approved `nsit`, file reads, Edit and Write in advance, passed 50 of 51 on Sonnet; [the design doc](docs/never-say-it-twice-design.md#verified-facts) has the details.
 - **Six of them, one per job, also ran on two other projects** (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
 - **An interactive session the way `./try-plugin` runs it** (Sun 6 Dec, Sonnet, manual permission mode, nothing allowed in advance): Claude kept a rule with `nsit add` and listed the rules with `nsit list`, and neither waited for approval. Its next command, `pnpm add lodash`, got Claude Code's usual prompt.
 - **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.

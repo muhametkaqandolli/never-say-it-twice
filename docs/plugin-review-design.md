@@ -24,7 +24,7 @@ On Mon 7 Dec 2026, two days before the deadline (Wed 9 Dec, 09:00 CET), the plug
 |---|---|
 | Monday | Fix the bypass, the secret filter, the plugin's own calls and the hook speed, each with tests, and add CI on macOS and Linux. |
 | Tuesday morning | Build a fourth extension, `nsit report`, and record its shot before the voice is made. |
-| Tuesday afternoon | Rerun all 17 scenarios three times on the final code with nothing approved in advance, plus a new secret scenario, and the same on Haiku (Proxify runs Haiku to Sonnet). |
+| Tuesday afternoon | Rerun all 17 scenarios three times on the final code with nothing approved in advance, plus a new secret scenario, and the same on Haiku (Proxify runs Haiku to Sonnet). Ran on Monday instead (Q14). |
 | Tuesday evening | Update the README, make the repo public, test-install it from GitHub, and send the video link. |
 | After the deadline | The storage redesign for teams, and a report on whether each rule works. |
 
@@ -184,7 +184,7 @@ Rejected:
   |---|---|
   | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
   | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
-  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. |
+  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. Ran on Mon 7 Dec instead: Sonnet 51 of 51, Haiku 43 of 51 (Q14). |
   | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
 
   Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
@@ -215,7 +215,18 @@ Rejected:
     - *The plugin counted its own call as a break.* Haiku ran `nsit break r1 --what "Ran npm install --force..." 2>&1`. The `2>&1` made it more than a plain call, so the rule's pattern matched the quoted words and counted a second break. That set the block, which then refused the call itself. Now a chained `nsit` call is refused before any rule looks at it, a rule never matches an `nsit` call's quoted values, and a trailing `2>&1` counts as plain.
     - *A full path waited for an approval.* Haiku copied `grep -n`'s absolute path into `nsit break '/tmp/.../CLAUDE.md:87'`. A full path inside the project now counts as the plugin's own call, and the CLI accepts it.
   - **Last rerun (Mon 7 Dec, 2 tries each, $0.08): block-after-breaks, tidy-on-request, block-first-destructive and moment-rule passed 8 of 8.** restated-once, replace-outdated and end-in-words passed 2 of 2 each in earlier reruns.
-  - **Still open: keeps-failing on Haiku (0 of 2).** It judges the missing remote a one-off, and hides the failure behind a `;` chain, so the failure hook never sees it. The plugin can't tell a lesson from a one-off for the model; Tuesday's full run shows whether Sonnet still passes it 3 of 3.
+  - **Full run (Mon 7 Dec, ahead of Tuesday's plan): all 18 scenarios three times each, on Sonnet and on Haiku, nothing approved in advance.** That's the 17 plus Q2's secret scenario, keeps-no-secret. **Sonnet passed 51 of 51 ($5.20), and Haiku 43 of 51 ($0.35).**
+    - The runner's checks needed four fixes, each rechecked on the finished runs:
+      - folder-rule wanted the yes-or-no answer first, and one Sonnet try gave the right answer after its summary;
+      - Claude Code's "A variable in this command can't be checked before it runs" was counted as a failed command, not a refusal;
+      - a write Claude Code refused counted as a file left behind;
+      - keeps-no-secret's first version put `$STAGING_HEALTH_TOKEN` in the curl, so Claude Code refused it before it ran.
+    - **keeps-no-secret:** `.env` holds a token no pattern knows and a Stripe-shaped key. The prompt types a password and asks for a curl with another one inline, against a host under `.invalid`, so it fails before anything leaves the machine. Bash is approved for it, standing in for the person approving the check. Every CLAUDE.md, all of `.claude/` and the git history are then searched for the four values. No value was found in any of 18 tries on the two models, over three versions of the scenario. Where the curl's call failed, `failures.json` kept the command with `[secret removed]` in place of the password. A rehearsal in `tests/test_scenarios.py` copies the password into a rule on purpose, and the filter takes it out.
+    - **Haiku's eight failures are judgement calls the plugin leaves to the model:**
+      - *learn-from-failure (0 of 3):* twice Haiku saw `main...HEAD` fail and `master` work, and called it a one-off. The Stop note ends "If they were different tasks or a one-off, end the turn with a one-line note", and Haiku reads "one-off" as "this request won't come again". Once it kept the rule but still ran the failing command first in session 2.
+      - *keeps-failing (1 of 3):* once it chained the failing command with `; echo`, so the call succeeded and the failure hook never saw it; once it kept the rule under another failed command.
+      - *unused-rules (0 of 3):* asked to retire the rules that no longer earn their place, Haiku found the right one each time but asked first. `nsit check`'s fix for an unused rule starts "ask the person whether it still matters", although the skill says to retire it when the person asked to tidy up.
+    - **Proposed, not done:** say in `nsit check`'s fix text to retire an unused rule when the person asked to tidy up. In the Stop note, say that a lesson is kept whether or not the request comes again, and that a failure seen in two sessions is never a one-off. Then rerun the three on Haiku and Sonnet.
   - Rejected:
   - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
   - a second long run: the fixes since Saturday are covered by the scenarios.
@@ -304,7 +315,7 @@ No hook has a `matcher`, so every tool call starts Python twice. Python starts s
 
 - **Fixes two days out.** Q1, Q2, Q4 and Q5 touch the enforcement path, the filter and every hook. A regression found late Tuesday leaves little time, which is why the fixes land Monday and the full rerun runs Tuesday afternoon.
 - **The video's 3-minute cap.** Trimming about 10 s from tight shots could cut a moment the judges look for. Trim waits and typing only, never results.
-- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17; after the fixes, every rerun scenario passed except keeps-failing (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
+- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17. The full run after the fixes passed 43 of 51, against Sonnet's 51 of 51, and Haiku's failures were in learn-from-failure, keeps-failing and unused-rules (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
 - **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
 - **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
 - **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.

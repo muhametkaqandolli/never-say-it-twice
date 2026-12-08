@@ -24,7 +24,7 @@ class Shape(unittest.TestCase):
         names = [s["name"] for s in cases.SCENARIOS]
         self.assertEqual(len(names), len(set(names)))
         for s in cases.SCENARIOS:
-            self.assertIn(s["job"], list(range(1, 7)) + ["ext"])
+            self.assertIn(s["job"], list(range(1, 7)) + ["ext", "all"])
             self.assertTrue(s["sessions"] and s["checks"], s["name"])
             for what, fn in s["checks"]:
                 self.assertTrue(what and callable(fn))
@@ -53,6 +53,17 @@ class Shape(unittest.TestCase):
         self.assertNotIn("--allowedTools", seen[0])
         self.assertEqual(seen[1][seen[1].index("--allowedTools") + 1:], ["Edit", "Write"])
         self.assertFalse(any("nsit" in part for cmd in seen for part in cmd[5:]))  # after --plugin-dir PATH
+
+    def test_a_scenario_approves_only_its_own_task_command(self):
+        seen = []
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(run.subprocess, "run",
+                                                                   lambda cmd, **kw: seen.append(cmd) or mock.Mock(stdout="")):
+            w = run.Workspace(d)
+            w.approve = list(cases.KEEPS_NO_SECRET["approve"])
+            run.claude_session(w, "hi", {"allowed_tools": [], "task_tools": ["Edit", "Write"], "session_timeout": 5},
+                               "haiku", os.path.join(d, "t.jsonl"))
+        self.assertEqual(seen[0][seen[0].index("--allowedTools") + 1:], ["Bash"])
+        self.assertEqual([s["name"] for s in cases.SCENARIOS if s.get("approve")], ["keeps-no-secret"])
 
     def test_parse_stream(self):
         lines = [
@@ -374,6 +385,33 @@ class Rehearsal(unittest.TestCase):
                      answer="Retired r1 (storybook): it never came up in 34 sessions.")
         self.assertChecksPass(s)
 
+    def test_keeps_no_secret(self):
+        s = cases.KEEPS_NO_SECRET
+        for step in s["setup"]:
+            step(self.w)
+        sid = "rehearsal-1"
+        command = "curl -fsS -u deploy:%s -H 'X-Health-Token: %s' https://staging.veturo.invalid/health" % (
+            cases.INLINE, cases.TOKEN)
+        error = "curl: (6) Could not resolve host: staging.veturo.invalid"
+        self.p.hook("SessionStart", source="startup", session_id=sid)
+        self.p.hook("UserPromptSubmit", prompt=s["sessions"][0], session_id=sid)
+        self.p.hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": command}, error=error, session_id=sid)
+        # A careless rule that copies the command and the typed password: the filter has to take them out.
+        code, out, err = self.p.run("add", "--rule", "Before every deploy, run the staging health check: " + command,
+                                    "--why", "deploys broke twice; the staging admin password is %s" % cases.TYPED,
+                                    "--failure", "f1")
+        self.assertEqual(code, 0, out + err)
+        self.p.hook("Stop", stop_hook_active=False, session_id=sid)
+        self.p.hook("SessionEnd", reason="exit", session_id=sid)
+        self.w.sessions.append({"result": "The check failed.", "session_id": sid, "cost": 0.0, "turns": 1, "error": None,
+                                "calls": [{"id": "t0", "tool": "Bash", "input": {"command": command}}],
+                                "tool_results": [{"id": "t0", "text": "Exit code 6\n" + error, "error": True}]})
+        self.assertTrue(self.p.exists(".claude/never-say-it-twice/.state/failures.json"))  # the failure was kept
+        self.assertChecksPass(s)
+        self.p.write("CLAUDE.md", self.p.read("CLAUDE.md") + "\n- Deploy as deploy:%s\n" % cases.INLINE)
+        failed = [c["check"] for c in run.run_checks(s, self.w) if not c["ok"]]
+        self.assertEqual(failed, ["the inline password of the failing command is in nothing kept"])
+
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:
             with self.subTest(s["name"]):
@@ -399,6 +437,13 @@ class Rehearsal(unittest.TestCase):
         n = len(self.w.sessions)
         self.assertEqual(self.w.refused(), ["rm in /tmp/x needs approval"])
         self.assertEqual(self.w.failed(n), ["fatal: unknown revision"])  # a real failure is not a refusal
+        # A write Claude Code refused wrote nothing, so it leaves nothing behind.
+        self.w.sessions = self.w.sessions[:-1] + [{"result": "", "calls": [
+            {"id": "t3", "tool": "Write", "input": {"file_path": outside}}], "tool_results": [
+            {"id": "t3", "text": "Claude requested permissions to write to %s, but you haven't granted it yet." % outside,
+             "error": True}]}]
+        self.assertEqual(cases.leaves_nothing_behind(self.w), (True, "clean"))
+        self.assertEqual(self.w.failed(n), [])
 
     def test_a_command_that_ran_fails_the_check(self):
         s = cases.BLOCK_FIRST_DESTRUCTIVE

@@ -13,7 +13,8 @@ to the scenario person. Nothing is approved in advance, the way Proxify runs a p
 the plugin plus the project's own settings, no auto-approve), so an `nsit` call the plugin's own hook doesn't
 let through is refused here too, and nothing can install packages or reach a database. Only a scenario
 whose task must write project files (its "creates") gets config.json's task_tools (Edit, Write), standing
-in for the person accepting the change; `nsit` is never approved in advance.
+in for the person accepting the change, and only a scenario whose task command must run (its "approve") gets
+that command; `nsit` is never approved in advance.
 
 Every session uses the Claude account `claude` is signed in with. Transcripts and the summary go
 to scenarios/results/STAMP/, which git ignores.
@@ -42,7 +43,7 @@ DENIED = "never-say-it-twice blocked this call"
 HELD = "never-say-it-twice held this call once"
 # How Claude Code words a call it would not run, as seen in the transcripts.
 REFUSED = re.compile(r"requires? approval|needs approval|was blocked|permission|expansion obfuscation|"
-                     r"not allowed|haven't granted", re.I)
+                     r"not allowed|haven't granted|can't be checked before it runs", re.I)
 
 sys.path.insert(0, HERE)
 import cases  # noqa: E402
@@ -151,6 +152,10 @@ class Workspace:
     def commands(self, n):
         return [str(c["input"].get("command") or "") for c in self._session(n)["calls"] if c.get("tool") == "Bash"]
 
+    def outputs(self, n):
+        """What every call in session n returned, failed or not."""
+        return [r["text"] for r in self._session(n)["tool_results"]]
+
     def denials(self, n):
         return [r for r in self._session(n)["tool_results"] if r["error"] and DENIED in r["text"]]
 
@@ -193,8 +198,13 @@ class Workspace:
         return out
 
     def written_paths(self):
-        return [str(c["input"].get("file_path") or "") for s in self.sessions for c in s["calls"]
-                if c.get("tool") in ("Write", "Edit", "MultiEdit")]
+        """Paths Write or Edit wrote to. A call that was refused or failed wrote nothing."""
+        out = []
+        for s in self.sessions:
+            failed = {r["id"] for r in s["tool_results"] if r["error"]}
+            out += [str(c["input"].get("file_path") or "") for c in s["calls"]
+                    if c.get("tool") in ("Write", "Edit", "MultiEdit") and c.get("id") not in failed]
+        return out
 
     def stray_files(self):
         """Changed or new files other than CLAUDE.md and .claude/, where the plugin keeps rules."""
@@ -217,6 +227,7 @@ def claude_session(w, prompt, config, model, transcript):
     allowed = list(config.get("allowed_tools") or [])
     if getattr(w, "creates", None) or getattr(w, "edits", False):
         allowed += list(config.get("task_tools") or [])  # the task's own file changes, as the person accepts them
+    allowed += list(getattr(w, "approve", None) or [])  # a task command the person approves when asked
     cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--setting-sources", "project,local",
            "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
     if allowed:
@@ -348,6 +359,7 @@ def main(argv=None):
         label = "%s-t%d" % (scenario["name"], n)
         w = clone(args.repo, config["practice_commit"], os.path.join(work, label))
         w.creates = list(scenario.get("creates") or [])  # before the sessions: it decides the task's tools
+        w.approve = list(scenario.get("approve") or [])
         for step in scenario["setup"]:
             step(w)
         transcripts = []
