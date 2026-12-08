@@ -582,6 +582,15 @@ def cmd_similar(ctx, args):
         return EXIT_OK
     print("Related rules:")
     _print_similar(hits)
+    ref = hits[0][0]
+    rec = next((r for r in ctx.index.active() if r["id"] == ref), None)
+    # Haiku found the person's line this way and kept nothing, though the prompt gave the reason the line lacks.
+    print("If one of them already says this and still holds, add no second rule. %s keep it with that rule: "
+          "`nsit replace %s --why '...'` (or --paths, --words); it keeps its words and who wrote it."
+          % ("It has no reason kept with it, so if the person gave one," if not (rec and rec.get("why"))
+             else "If the person gave a reason or a scope it lacks,", ref))
+    print("If one of them says something that is now wrong, run `nsit replace <id or FILE:LINE> --rule '...'`. "
+          "If the new rule is different from all of them, run `nsit add`.")
     return EXIT_OK
 
 

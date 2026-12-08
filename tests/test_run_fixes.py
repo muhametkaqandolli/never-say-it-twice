@@ -133,6 +133,23 @@ class FullPath(unittest.TestCase):
                 self.assertFalse(own.own_call(command))
 
 
+class SimilarSaysWhatToDo(unittest.TestCase):
+    """Haiku ran `nsit similar`, found the person's shadcn line, and kept nothing, though the prompt gave the
+    reason the line lacks: `similar` listed the line and said no more."""
+
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD + "- `src/components/ui/` holds shadcn primitives; do not modify these.\n")
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_line_with_no_reason_points_at_replace_why(self):
+        _, out, _ = self.p.run("similar", "never edit the shadcn components under src/components/ui by hand")
+        self.assertIn("Related rules:", out)
+        self.assertIn("It has no reason kept with it", out)
+        self.assertRegex(out, r"`nsit replace CLAUDE\.md:\d+ --why '\.\.\.'`")
+
+
 class LongCommand(unittest.TestCase):
     """Haiku's failing health check was over 300 characters, with `-u 'deploy:PASSWORD'` across the cut: the
     command was cut first, the cut left the quote open, and the filter, which looks for the closing quote,
