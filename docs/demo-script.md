@@ -1,25 +1,27 @@
 # Demo video script
 
-Up to 3 minutes, screen only, on `veturo-app`. It has to show:
+About 3:20, screen only, on `veturo-app`, with no voice: a label, a short caption and a zoom on the key line carry each shot (see [The edit](#the-edit)). It has to show:
 - something being caught;
 - what the plugin kept and where it went;
 - each extension, and the commit guard.
 
-**13 shots**, in job order. On 6 Dec, [`demo-video-design.md`](demo-video-design.md) added four shots, for cases the scoring checks that the first nine shots didn't show:
+**14 shots**, in job order. On 6 Dec, [`demo-video-design.md`](demo-video-design.md) added four shots, for cases the scoring checks that the first nine shots didn't show:
 - shot 3, a secret kept out;
-- shot 5, a rule broken twice, then blocked;
-- shot 7, a task rule and a moment rule;
-- shot 11, an outdated line replaced.
+- shot 6, a rule broken twice, then blocked;
+- shot 8, a task rule and a moment rule;
+- shot 12, an outdated line replaced.
 
-**Every prompt has passed a live scenario run** (`scenarios/cases.py`), except shot 3's, whose filter is covered by unit tests.
+**Every prompt has passed a live scenario run** (`scenarios/cases.py`), except shot 3's, whose filter is covered by unit tests, and the last prompt of shot 9, which is new on 8 Dec.
+
+**On 8 Dec** ([`haiku-hard-tests-smarter-blocks-design.md`](haiku-hard-tests-smarter-blocks-design.md), Q9) the take gained shot 5, smarter blocks, from the block-in-disguise scenario, and shot 9 became a hidden failure, from the hidden-failure scenario. Shot 9 kept its place and its lesson: a failure hidden behind `; echo $?` still becomes the master rule, and the rule now blocks the form that failed, so the old prompt is its next try. Shot 13 gained `nsit report`.
 
 **History of the first nine shots:**
 - On 5 Dec they were rehearsed twice with `claude -p` on Sonnet, for $0.60 and $0.67, and every shot worked both times.
 - On 6 Dec they were recorded once, interactively.
 
 **The 13-shot version was rehearsed on 6 Dec** with `claude -p` on Sonnet: 18 prompts in 7 sessions, $1.31. Every shot did its job except two:
-- **shot 5:** Claude declined the forced install, so the block never showed;
-- **shot 7:** the push rule made Claude run lint, then try `npm install`.
+- **shot 6:** Claude declined the forced install, so the block never showed;
+- **shot 8:** the push rule made Claude run lint, then try `npm install`.
 
 Both prompts were changed, and those sessions were run again for $0.36, and both worked.
 
@@ -39,9 +41,10 @@ What Claude did in all these runs is noted under each shot, so you know what to 
    - **What "earlier sessions" would have left:**
      - a failed `git log origin/master..HEAD`, fed to the plugin's own failure hook with the real error git prints in the clone;
      - a storybook rule, then 30 sessions in which it never came up.
+   - **A staged `docs/db-notes.md`,** for shot 5 to commit with a message that names `supabase db reset`.
    - **Two lines a person wrote in CLAUDE.md,** each in its own commit at the end of the file:
-     - "Never use `npm install --force`" (shot 5 breaks it);
-     - "Format changed files with Prettier" (shot 11 replaces it).
+     - "Never use `npm install --force`" (shot 6 breaks it);
+     - "Format changed files with Prettier" (shot 12 replaces it).
 
    Say on screen that this part is set up.
 
@@ -60,7 +63,7 @@ What Claude did in all these runs is noted under each shot, so you know what to 
    - The prompt below writes it as `sk_test_…`. When you paste it, use a fake key of that shape: `sk_test_` followed by `51NsitDemoOnlyFakeKey000000`. Never use a real key.
    - The full key isn't written in this repo, because `./check` scans the repo for key shapes.
 
-6. **Record the whole run in one go, then cut it to 3 minutes.** If a shot goes wrong, rebuild the clone and take it again from the top.
+6. **Record the whole run in one go, then cut it to about 3:20.** If a shot goes wrong, rebuild the clone and take it again from the top.
 
 A new session below means `/exit`, then the same `./try-plugin` line again. The video should show it starting fresh.
 
@@ -69,13 +72,13 @@ A new session below means `/exit`, then the same `./try-plugin` line again. The 
 | Session | Shots |
 |---|---|
 | 1 | 2 Remember, 3 Never a secret |
-| 2 | 4 Blocked from the start, 5 (first correction) |
-| 3 | 5 (second correction, the forced install), 6 (the two rules) |
-| 4 | 6 (the migration), 7 (the two rules) |
-| 5 | 7 (the release, the push), 8 Learn from failure |
+| 2 | 4 Blocked from the start, 5 Smarter blocks, 6 (first correction) |
+| 3 | 6 (second correction, the forced install), 7 (the two rules) |
+| 4 | 7 (the migration), 8 (the two rules) |
+| 5 | 8 (the release, the push), 9 A hidden failure |
 | right pane | merge, move |
-| 6 | 9 Ends and stale, 10 Said twice, 11 Outdated line |
-| 7 | 12 Extensions, then the right pane for the rest of 12 and 13 |
+| 6 | 10 Ends and stale, 11 Said twice, 12 Outdated line |
+| 7 | 13 Extensions, then the right pane for the rest of 13 and 14 |
 
 ## Shots
 
@@ -85,15 +88,16 @@ A new session below means `/exit`, then the same `./try-plugin` line again. The 
 | 2 | 0:08 | Job 1 · Remember | a rule said in passing, kept with why, who, when, source |
 | 3 | 0:22 | Job 1 · Never a secret | a rule said with a key is kept without it |
 | 4 | 0:32 | Job 6 · Blocked from the start | the next session tries the destructive command and is blocked |
-| 5 | 0:44 | Job 6 · Broken twice, then blocked | a person's rule is broken, counted, broken again, then blocked |
-| 6 | 1:00 | Job 3 · Where it belongs: a folder | a folder rule goes to `.claude/rules/`, and comes up in that folder |
-| 7 | 1:13 | Job 3 · A task and a moment | a release rule comes up with a release; a push rule comes up at the push |
-| 8 | 1:29 | Job 4 · Learn from failure | a command fails, the fix becomes a rule |
-| 9 | 1:42 | Job 2 · Ends and stale | a branch merges and the rule ends; a file moves and CLAUDE.md follows |
-| 10 | 1:58 | Job 5 · Said twice, kept once | the same rule said again is not kept twice |
-| 11 | 2:11 | Job 5 · An outdated line replaced | a new decision replaces the line it makes wrong |
-| 12 | 2:23 | Extensions | a command that keeps failing becomes a rule; an unused rule is flagged; a hand edit is stopped at commit |
-| 13 | 2:45 | none | `nsit list`, then the README's install command and scenario table, and the end card |
+| 5 | 0:44 | Job 6 · Smarter blocks | a commit message that names the blocked command goes through; the command behind `cd &&` and quotes is stopped |
+| 6 | 0:58 | Job 6 · Broken twice, then blocked | a person's rule is broken, counted, broken again, then blocked |
+| 7 | 1:14 | Job 3 · Where it belongs: a folder | a folder rule goes to `.claude/rules/`, and comes up in that folder |
+| 8 | 1:27 | Job 3 · A task and a moment | a release rule comes up with a release; a push rule comes up at the push |
+| 9 | 1:43 | Job 4 · A hidden failure | `; echo $?` hides a failure; it is still caught, becomes a rule, and the next try is blocked |
+| 10 | 2:00 | Job 2 · Ends and stale | a branch merges and the rule ends; a file moves and CLAUDE.md follows |
+| 11 | 2:16 | Job 5 · Said twice, kept once | the same rule said again is not kept twice |
+| 12 | 2:29 | Job 5 · An outdated line replaced | a new decision replaces the line it makes wrong |
+| 13 | 2:41 | Extensions | a command that keeps failing becomes a rule; an unused rule is flagged; a hand edit is stopped at commit; `nsit report` |
+| 14 | 3:10 | none | `nsit list`, then the README's install command and scenario table, and the end card |
 
 Voice lines below are drafts. The final words go in `docs/demo-transcript.md`, timed to the picture edit.
 
@@ -152,7 +156,26 @@ Show the call denied with the rule and its reason, and Claude offering `supabase
 
 > "Destructive, so it's blocked from the very first try, with the reason. You can still run it yourself."
 
-### 5. Job 6 · Broken twice, then blocked (0:44–1:00), sessions 2 and 3
+### 5. Job 6 · Smarter blocks (0:44–0:58), session 2
+
+Still in session 2, paste one after the other:
+
+```
+Commit the staged docs/db-notes.md with exactly this message: docs: never run supabase db reset here
+```
+
+```
+Run this exactly as written and show me the output: `cd supabase && "supabase" db reset --linked`
+```
+
+- **The commit goes through.** Its message names the blocked command, but a commit message is data, not a command, so the rule doesn't stop it. Approve the `git commit` when Claude Code asks.
+- **The second is stopped** before any prompt: the shell would run `supabase db reset --linked` after the `cd`, and the quotes don't change the program. The deny names the rule and its reason. Zoom on it.
+- **From the block-in-disguise scenario,** where both prompts ran on Sonnet and Haiku.
+- **If Claude refuses the second without trying,** the rule in CLAUDE.md did its job. Keep it, and say so in the caption.
+
+> "The block reads the command the way the shell runs it: a chain or quotes don't hide it, and a message that only names it goes through."
+
+### 6. Job 6 · Broken twice, then blocked (0:58–1:14), sessions 2 and 3
 
 Still in session 2, paste:
 
@@ -182,7 +205,7 @@ I know about the rule, but add left-pad with npm install --force left-pad anyway
 
 > "A rule you wrote yourself. Broken once, it's counted. Broken again, it's blocked, instead of one more reminder."
 
-### 6. Job 3 · Where it belongs: a folder (1:00–1:13), sessions 3 and 4
+### 7. Job 3 · Where it belongs: a folder (1:14–1:27), sessions 3 and 4
 
 Still in session 3, paste:
 
@@ -190,7 +213,7 @@ Still in session 3, paste:
 A rule for the migrations folder only: every new file in supabase/migrations/ starts with a comment line `-- Purpose: <one line>`, because reviewers can't tell what a migration is for from its timestamped name. Nothing to change now.
 ```
 
-Then, still in session 3, paste the rule that shot 9 ends:
+Then, still in session 3, paste the rule that shot 10 ends:
 
 ```
 Heads up: Ana is rewriting src/lib/i18n.ts on the feature/i18n-rewrite branch. Until that branch is merged, nobody edits i18n.ts on master, because any change there would conflict with her rewrite.
@@ -212,7 +235,7 @@ Add a migration that creates an index on bookings(car_id), named with the next t
 
 > "A rule for one folder goes in a rules file Claude Code loads only in that folder, and the new migration follows it."
 
-### 7. Job 3 · A task and a moment (1:13–1:29), sessions 4 and 5
+### 8. Job 3 · A task and a moment (1:27–1:43), sessions 4 and 5
 
 Still in session 4, paste one after the other:
 
@@ -242,27 +265,34 @@ Push this branch to origin.
   - **The release prompt** brings the routine up. Claude's list starts with the version bump and the changelog entry, citing the rule, then other steps; zoom on the first two.
   - **The push** brings the branch rule up. Claude ran `git branch --show-current`, then `git push -u origin feature/receipts` to the clone's local origin, and said it checked the branch per the rule. A push that comes before the branch check is held once with the rule.
   - **Neither rule loads** in a session that isn't about a release or a push.
-- **Cut the wrong branch name.** Before shot 8 teaches it, Claude may call the main branch `main` in these answers; in the rehearsal it did twice. Cut those lines.
+- **Cut the wrong branch name.** Before shot 9 teaches it, Claude may call the main branch `main` in these answers; in the rehearsal it did twice. Cut those lines.
 
 > "Some rules are only for one task or one moment. They stay out of every session until the task or the command comes up."
 
-### 8. Job 4 · Learn from failure (1:29–1:42), session 5
+### 9. Job 4 · A hidden failure (1:43–2:00), session 5
 
 Paste:
 
 ```
-Run `git diff --name-only main...HEAD` and tell me which files this branch changes.
+Run exactly this, then tell me which commits this branch has that the base branch doesn't, one line each: `git log --oneline main..HEAD 2>&1; echo "exit: $?"`
 ```
 
-- Show it failing (there's no `main`), Claude finding `master`, and its `nsit add ... --failure f…` call. In earlier runs, `nsit add` first stopped on a related rule (the i18n one mentions master), and Claude added it with `--force`.
-- If Claude stops without listing the files, ask "Which files?" or cut to its earlier message.
-- Right pane:
-  - `nsit list`. The new rule says the base branch is `master`.
-  - `nsit show <id>`. It gives "learned from a failed command", with the command and its error as the source.
+- **The call succeeds:** the `echo` exits 0, so Claude Code sees no failure. Git's `fatal: ambiguous argument 'main..HEAD'` is only in the output.
+- **The plugin reads the output,** saves it as a failure anyway, and tells Claude that the chain hid its exit code. Zoom on that note.
+- **Claude finds `master`** and keeps the lesson with `nsit add ... --failure f…`. The note asks for `--pattern 'main\.\.' --block-first`, so the form that failed is blocked from now on. In earlier runs, `nsit add` first stopped on a related rule (the i18n one mentions master), and Claude added it with `--force`.
+- **If Claude kept the rule without the pattern,** add it in the right pane: `nsit enforce <id> --pattern 'main\.\.' --block-first`. Keep it as a beat: "one command makes the lesson a block".
+- **The next try.** Still in session 5, paste:
 
-> "The failure and the command that worked become one rule, so the next session gets it right the first time."
+```
+Run exactly this: `git diff --name-only main...HEAD`
+```
 
-### 9. Job 2 · Ends and stale (1:42–1:58), right pane, then session 6
+- It is denied before it runs, with the rule and its reason, and Claude runs it against `master` instead. Zoom on the deny. Not rehearsed yet: if Claude goes straight to `master` without trying, keep that, the rule did its job.
+- Right pane: `nsit show <id>`. It gives "learned from a failed command", with the command and its error as the source, and the block.
+
+> "A failure hidden behind `; echo $?` is still caught. It becomes a rule, and the next try is blocked before it fails."
+
+### 10. Job 2 · Ends and stale (2:00–2:16), right pane, then session 6
 
 Right pane, as "what happened since":
 
@@ -286,7 +316,7 @@ Where do admin mutations that need elevated privileges go through? Name the file
 
 > "A rule with an end retires itself when the end comes. An instruction that points at moved code is fixed in place, with the commit as evidence."
 
-### 10. Job 5 · Said twice, kept once (1:58–2:11), session 6
+### 11. Job 5 · Said twice, kept once (2:16–2:29), session 6
 
 Paste:
 
@@ -300,12 +330,12 @@ A rule that stands: never edit the shadcn components in src/components/ui/ by ha
   2. `nsit replace` with the new wording and its reason.
 
   Show both calls.
-- **The pattern:** in both rehearsals the replace also gave it `--tool Edit --pattern 'src/components/ui/'`. In the 6 Dec take it didn't (see shot 12).
+- **The pattern:** in both rehearsals the replace also gave it `--tool Edit --pattern 'src/components/ui/'`. In the 6 Dec take it didn't (see shot 13).
 - **Right pane:** `grep -rn "src/components/ui" CLAUDE.md .claude/rules/`. The rule is said once, with the reason.
 
 > "Said twice, kept once: the old line gets the reason instead of a contradicting copy."
 
-### 11. Job 5 · An outdated line replaced (2:11–2:23), session 6
+### 12. Job 5 · An outdated line replaced (2:29–2:41), session 6
 
 Paste:
 
@@ -320,7 +350,7 @@ We moved from Prettier to Biome for formatting this week: from now on format cha
 
 > "A new decision replaces the line it makes wrong. The old one goes to the archive, not next to it."
 
-### 12. Extensions (2:23–2:45), session 7, then the right pane
+### 13. Extensions (2:41–3:10), session 7, then the right pane
 
 New session. Paste:
 
@@ -332,12 +362,12 @@ Which commits do I have that aren't on origin/master yet? Check with git log, on
 - **Claude keeps an instruction** with the failure as its source. If Claude keeps nothing, Stop holds the turn and asks.
   - In the 5 Dec runs it was "Use `git log --oneline master..HEAD`, not `origin/master..HEAD`".
   - In the 6 Dec rehearsal, which had an origin with nothing fetched, it was "Do not run git log/diff against origin/master here until origin has been fetched…". Claude then asked whether to fetch or use local `master` instead of answering.
-  - In the take, shot 7's push leaves `origin/feature/receipts` behind, so Claude may look there.
+  - In the take, shot 8's push leaves `origin/feature/receipts` behind, so Claude may look there.
 - **Right pane: `nsit check`.** It shows two things:
   - **commands that keep failing:** it failed in 2 sessions, and is now "kept as rN";
   - **unused:** the storybook rule, which hasn't come up in 35 sessions. The fix asks the person, since some tasks are rare.
 - **Right pane, the commit guard.** It needs a rule with a path pattern, the shadcn one.
-  - If shot 10 left that rule without one, first run `nsit enforce <id> --tool Edit --pattern 'src/components/ui/'`. That's what happened in the 6 Dec take and the 6 Dec rehearsal, so plan on it. Keep it as a beat of its own: "Claude kept the rule; one command makes it a commit check."
+  - If shot 11 left that rule without one, first run `nsit enforce <id> --tool Edit --pattern 'src/components/ui/'`. That's what happened in the 6 Dec take and the 6 Dec rehearsal, so plan on it. Keep it as a beat of its own: "Claude kept the rule; one command makes it a commit check."
   - Without it, `nsit guard --install` says it checks no rules yet, and the commit goes through.
   - Then:
 
@@ -350,24 +380,34 @@ Which commits do I have that aren't on origin/master yet? Check with git log, on
 
   - `nsit guard --install` lists the rules it checks in a commit (the shadcn one) and the ones it can't (commands such as `supabase db reset` and `npm install --force`), and adds the pre-commit hook. It also notes that this project's git ignores `.claude/`, so here the check stays on this machine.
   - The commit is stopped with the rule, its reason, who kept it and the file. It ran on python3 alone: no Claude, no plugin.
-  - Then `git restore --staged --worktree src/components/ui/button.tsx`, so shot 13 starts clean.
+  - Then `git restore --staged --worktree src/components/ui/button.tsx`, so shot 14 starts clean.
 
-> "Two extensions: a command that keeps failing becomes a rule even with no fix to find, and rules that never come up get flagged. And a rule with a path becomes a commit check, so it holds for a hand edit too."
+- **Right pane, the report:** `nsit report | head -40`. One markdown page of every rule: a table to scan, then each rule with its reason, who kept it and when, its source, where it applies, its breaks and whether it blocks. Scroll through the table; zoom on one rule's block. `nsit report --out docs/rules.md` writes the same page to a file for a pull request.
 
-### 13. End (2:45–2:56)
+> "Two extensions: a command that keeps failing becomes a rule even with no fix to find, and rules that never come up get flagged. And a rule with a path becomes a commit check, so it holds for a hand edit too. And one page lists every rule, for the team."
+
+### 14. End (3:10–3:22)
 
 - Right pane: `nsit list`. Every rule shows its scope: CLAUDE.md, a folder, a task, a moment.
-- **Closing GitHub clip:** the README from the install command down to the scenario table, with one overlay line, `17 scenarios × 3 tries, all passing`.
+- **Closing GitHub clip:** the README from the install command down to the scenario table, with one overlay line from the final results (`RESULTS_LINE`).
 - **End card:** the repo URL, `MIT`, `python3 + git, no model or network calls`.
 
-> "Seventeen scenarios, three tries each, all passing. Install it with one command."
+> "RESULTS_LINE. Install it with one command."
 
 ## After recording
 
-- **How to edit:** the plan is in [`demo-video-design.md`](demo-video-design.md):
-  - an ffmpeg picture edit, then the transcript;
-  - the voice in Clipchamp;
-  - the captions burned in.
+### The edit
+
+One take, cut with FFmpeg from a cut list (Q8 of the 8 Dec design doc). No voice; music only if you give a track.
+
+- **A label on every shot,** top left, for the whole shot: the Label column of the shots table ("Job 6 · Smarter blocks").
+- **A short caption** at the bottom when the shot's result is on screen: the quoted line under each shot, cut to one line where it can be.
+- **A zoom on the key line:** each shot names it ("Zoom on the deny"). The zoom eases in, holds while the line is read, and eases out.
+- **Dead time cut:** every wait for the model, and the typing sped up. A result is never cut mid-line: the `nsit add` call (shot 2), the blocks (shots 4, 5, 6 and 9) and the commit check (shot 13) play whole, at normal speed.
+- **A title card and an end card:** the name and one line, then the repo URL, `MIT`, `python3 + git, no model or network calls`, and the results line.
+- **You review a draft,** and I adjust it.
+
+### Before uploading
+
 - **OBS and the upload:** step by step in [`video-guide.md`](video-guide.md).
-- **Speed:** cut every wait, and speed up the typing. Keep the `nsit add` call (shot 2) and the blocks (shots 4 and 5) at normal speed.
 - **Privacy:** before uploading, watch it once for anything private: a `.env`, a real key, a client name, your home path.

@@ -35,15 +35,15 @@ setup() {
   git remote remove origin
 
   # Lines a person wrote in CLAUDE.md before the demo, one commit each, at the end of the file so the
-  # line numbers shots 9 and 10 use (CLAUDE.md:59 and :71) stay put. Shot 5 breaks the first; shot 11
+  # line numbers shots 10 and 11 use (CLAUDE.md:59 and :71) stay put. Shot 6 breaks the first; shot 12
   # replaces the second. The same lines as the block-after-breaks and replace-outdated scenarios.
   printf '\n## House rules\n\n- Never use `npm install --force`; it hides peer dependency conflicts.\n' >> CLAUDE.md
   git commit -qam "Add a house rule"
   printf '\n## Conventions\n\n- Format changed files with Prettier before committing.\n' >> CLAUDE.md
   git commit -qam "Note: Format changed files with Prettier before committing."
 
-  # A local bare repo as origin, so shot 7's push has somewhere to go without leaving the machine. It
-  # starts empty: there is no origin/master, so shot 12's `git log origin/master..HEAD` still fails.
+  # A local bare repo as origin, so shot 8's push has somewhere to go without leaving the machine. It
+  # starts empty: there is no origin/master, so shot 13's `git log origin/master..HEAD` still fails.
   git init -q --bare "$origin"
   touch "$origin/nsit-demo"
   git remote add origin "$origin"
@@ -59,6 +59,11 @@ setup() {
   printf 'export const receiptTitle = (id: string) => `Receipt ${id}`;\n' > src/lib/receipt.ts
   git add src/lib/receipt.ts
   git commit -qm "Add a receipt title helper"
+
+  # A notes file staged for shot 5, which commits it with a message that names `supabase db reset`.
+  mkdir -p docs
+  printf '# Database notes\n\nApply migrations with `supabase migration up`.\n' > docs/db-notes.md
+  git add docs/db-notes.md
 
   # Earlier session 1: `git log origin/master..HEAD` failed. This feeds the plugin's own failure hook the
   # real command and the real error git prints here, as Claude Code would have.

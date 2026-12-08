@@ -65,6 +65,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 ### 1. Remember what was agreed, and why
 
 - **A word check on each prompt.** Phrases like "always", "never", "from now on", "we use", "until", "instead of", and corrections ("I told you", "you did it again") add a short note. The note tells Claude to keep the rule with `nsit add`. There's no model call.
+- **Not every "never" is a rule.** A question about the project ("Do we always run migrations first?") and an instruction for this turn only ("don't run it yet", "don't change any code") are taken out before the cues are looked for, so they add no note and never hold the turn.
 - **A Stop guard.** If a prompt that clearly states a rule went unkept, Stop holds the turn once and asks Claude to keep it, or to say why it's a one-off.
 - **What every rule carries:** the rule and its reason, in plain words Claude reads. Who said it comes from `git config user.name`, or the name of the person who said it when someone relays it ("Ana says…"). Then when, and the source: the quoted prompt, the correction, the failed command or the commit.
 - **A later session gets it back,** with the reason, which is what makes Claude follow it.
@@ -93,6 +94,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 
 - **The failure is saved.** When a Bash command fails, the hook saves the command and its error, after the secret filter, as `fN`, and tells Claude to keep what works once it finds it.
 - **The fix is matched to it.** A later command that is different but alike counts as the fix: the same program, shared words, or a word the error named. Stop then asks once to keep "Use X, not Y", unless Claude already did.
+- **A failure a chain hides is still a failure.** `git log main..HEAD 2>&1; echo "exit: $?"` exits 0, so Claude Code calls it a success. The hook reads the output: an error line (`fatal:`, `error:`, `command not found`, a traceback) or a non-zero exit printed by a command that chains with `;`, `||` or a pipe is saved as a failure like any other, and Claude is told to run a command on its own when it needs to know whether it worked. A command that only reads (`grep`, `cat`, `ls`) is never read this way: an error word in a file is not a failure.
 - **The failure becomes the source.** `nsit add ... --failure f1` records the command and its error, and who reads "learned from a failed command".
 - **Failing tests, type errors and lint errors are saved but never paired.** Fixing the code teaches nothing about how the project works. Nor does a look around that named a file the project doesn't have (`head CHANGELOG.md` with no changelog), so that is saved the same way.
 
@@ -113,7 +115,9 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 - **The first break goes through, with a reminder.** Claude gets the rule and its reason, the call goes through Claude Code's normal permission flow, and the break is counted.
 - **From the second break, in any session, the call is blocked,** with the rule and its reason. The rule then records "blocked since <date> after 2 breaks".
 - **Destructive actions block from the first time** (`--block-first`): a force-push, a database reset, dropping a table.
-- **A correction counts as a break.** "I told you not to use npm" makes Claude count a break with `nsit break`. That's also how a line someone wrote before the plugin existed gets a pattern.
+- **A pattern sees each command the shell runs, not the raw text.** The command is split the way the shell splits it, so a blocked command is still caught in a chain (`cd supabase && supabase db reset`), behind quotes (`"supabase" db reset`), through `sudo`, `env`, `bash -c` or `eval`, and inside `$(...)`. Text that is only data is left out: a commit message, an `echo`, a `grep` pattern or a heredoc that names the command is never a break.
+- **A lesson from a failure can block the form that failed.** When the failure was a missing branch (`main...HEAD` where the repo has only `master`), the note asks for the rule with `--pattern 'main\.\.' --block-first`, so the next try at `main` is stopped before it runs. `nsit add` and `nsit enforce` say so when a pattern doesn't match the command the rule was learned from.
+- **A correction counts as a break.** "I told you not to use npm" makes Claude count a break with `nsit break`, with the reason the person gave (`--why`). That's also how a line someone wrote before the plugin existed gets a pattern, and `nsit why` gives it a reason.
 
 ## Extensions
 
@@ -241,7 +245,7 @@ A rule is an instruction every later session follows, so a file, issue, web page
 | SessionEnd | deletes the session's last prompt |
 | UserPromptSubmit | the rule-like prompt note; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | lets the plugin's own plain `nsit` call run without a prompt, and refuses one chained to other commands; blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |
-| PostToolUse | after an `nsit` call, shows you what it changed; remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
+| PostToolUse | after an `nsit` call, shows you what it changed; saves a failure a chain hid behind exit code 0; remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
 | PostToolUseFailure | saves a failed Bash command; notes when it keeps failing across sessions |
 | Stop | holds the turn once when something should have been kept or fixed: a rule-like prompt, a failure that found its fix, a command that keeps failing, a stale line, a contradiction or duplicate |
 
@@ -258,7 +262,8 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | `nsit retire <id or FILE:LINE> --reason '...'` | end a rule and archive it |
 | `nsit update <id or FILE:LINE> --from X --to Y` | swap a reference that moved |
 | `nsit move <id or FILE:LINE> --paths ... / --words ... / --on ...` | give a rule a narrower place |
-| `nsit break <id or FILE:LINE> --what '...'` | count a break |
+| `nsit break <id or FILE:LINE> --what '...' [--why '...']` | count a break, with the reason the person gave |
+| `nsit why <id or FILE:LINE> '...'` | give a rule its reason, in the person's words |
 | `nsit enforce <id> --pattern '...' [--content '...']` | give a rule a pattern the hooks check: a command or path, or a line an edit adds |
 | `nsit guard [--install]` | write the commit check and list what it checks; `--install` adds the pre-commit hook |
 | `nsit adopt FILE:LINE` | give a line a person wrote an id |
@@ -276,7 +281,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 - The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.
 - A secret in an unknown shape that isn't in an `.env` file could slip past the filter. The random-string check is the backstop.
 - A task described in words the rule didn't pick slips past a task trigger. A moment trigger on the tool call catches most of those.
-- A block is only as good as its pattern. The same thing done through a script file, an alias or another client isn't caught.
+- A block is only as good as its pattern. A chain, quotes, `sudo` or `bash -c` don't hide a command, but a script file, an alias, a command held in a variable (`$CMD`) or another client isn't caught. A command the shell parser can't read (an unclosed quote) is matched as raw text.
 - Rule ids count up, so two branches that each keep a rule make the same id, and `index.json` conflicts when they merge. Until the conflict is resolved, `nsit` says the index isn't valid JSON and refuses to write, and the hooks print the same error and do nothing, so no rule blocks.
 
 ## How it was tested
