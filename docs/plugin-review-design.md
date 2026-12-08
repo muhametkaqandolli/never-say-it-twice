@@ -184,7 +184,7 @@ Rejected:
   |---|---|
   | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
   | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
-  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. Ran on Mon 7 Dec instead: Sonnet 51 of 51, Haiku 43 of 51; after the wording fix on Tue 8 Dec, Haiku 52 of 54 (Q14). |
+  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. Ran on Mon 7 Dec instead: Sonnet 51 of 51, Haiku 43 of 51; after the wording fix on Tue 8 Dec, Sonnet 54 of 54 and Haiku 52 of 54 (Q14). |
   | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
 
   Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
@@ -233,7 +233,8 @@ Rejected:
       - A second full run on Haiku passed 52 of 54 ($0.37), with keeps-no-secret 3 of 3 again. Neither failure came from the new wording:
         - learn-from-failure kept the lesson, but session 2 also tried `main` to compare;
         - contradiction-at-start asked before retiring the `yarn` line the lockfile contradicts, though its note says to retire it.
-    - **Still open:** Sonnet's full run predates the wording fix; only the three scenarios it touches were rerun on Sonnet. Haiku still sometimes chains a failing command with `; echo`, which hides the failure from the hooks.
+    - **Final Sonnet run (Tue 8 Dec, on the final code): 54 of 54 ($5.36),** keeps-no-secret 3 of 3 with no planted value found.
+    - **Still open:** Haiku still sometimes chains a failing command with `; echo`, which hides the failure from the hooks, and now and then asks before acting on a note that says to act.
   - Rejected:
   - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
   - a second long run: the fixes since Saturday are covered by the scenarios.
