@@ -231,6 +231,12 @@ def rules_before(data, root):
     if not os.path.isfile(os.path.join(root, *STATE_DIR.split("/"), "index.json")):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
+    command = tool_input.get("command") if tool == "Bash" else None
+    if command and not own.only_nsit(command):
+        known = failures.missing_base(root, R.Index(root, P.Files(root)).active(), command)
+        if known:  # a range on a base branch a kept rule says this repo doesn't have: it can only fail
+            return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                           "permissionDecisionReason": failures.missing_base_reason(*known)}}
     out = enforce.check(root, tool, tool_input)
     if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
         return out  # a blocked call never runs, so its other rules can wait for the next one

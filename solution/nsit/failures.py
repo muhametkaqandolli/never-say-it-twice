@@ -424,10 +424,20 @@ RANGE = re.compile(r"(?:^|\s)([\w./-]+?)\.\.\.?HEAD\b")
 BASES = ("main", "master", "trunk", "develop")
 
 
+def failed_range(command, error):
+    """The `name..HEAD` range in a command that its error names, else its first one. In
+    `git log master..HEAD; git log main..HEAD` only main..HEAD failed: Haiku was told to block master.."""
+    found = list(RANGE.finditer(command or ""))
+    for m in found:
+        if re.search(r"['`\"]%s\.\.\.?HEAD['`\"]" % re.escape(m.group(1)), error or ""):
+            return m
+    return found[0] if found else None
+
+
 def base_branch_instead(root, command, error):
     """(missing, base) when a range names a base branch this repo doesn't have and exactly one other base branch
     exists: `main..HEAD` in a repo whose only base is `master`. The lesson is then known before any fix is tried."""
-    m = RANGE.search(command or "")
+    m = failed_range(command, error)
     if not m or "unknown revision" not in (error or "") or m.group(1) not in BASES:
         return None, None
     have = []
@@ -442,9 +452,42 @@ def base_branch_instead(root, command, error):
     return (m.group(1), have[0]) if m.group(1) not in have and len(have) == 1 else (None, None)
 
 
+def _has_branch(root, name):
+    try:
+        return subprocess.run(["git", "-C", root, "rev-parse", "--verify", "-q", "refs/heads/" + name],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return True  # can't tell: never stop a command on a guess
+
+
+def missing_base(root, active, command):
+    """(rule, missing, base) when a kept rule was learned from a range on a base branch this repo doesn't have,
+    and this command uses that branch again while it is still missing: such a command can only fail.
+
+    Haiku kept "Use master, not main" in CLAUDE.md, cited it the next session, and still ran main..HEAD beside
+    master..HEAD to compare. Stopping it costs nothing: it could not have worked."""
+    names = {m.group(1) for m in RANGE.finditer(unquoted(command or ""))}
+    if not names & set(BASES):
+        return None
+    learned = {f["id"]: f["instead"] for f in all_failures(root) if f.get("instead")}
+    for rec in active:
+        instead = learned.get((rec.get("source") or {}).get("failure"))
+        if instead and instead["missing"] in names and not _has_branch(root, instead["missing"]) \
+                and _has_branch(root, instead["base"]):
+            return rec, instead["missing"], instead["base"]
+    return None
+
+
+def missing_base_reason(rec, missing, base):
+    return ('never-say-it-twice blocked this call: rule %s ("%s") was learned when a range on `%s` failed here. '
+            "This repo has no `%s` branch, and `%s` is its only base branch, so `%s..HEAD` can only fail. Nothing in "
+            "this command ran: run it with `%s` instead." % (rec["id"], one_line(rec["text"])[:120], missing, missing,
+                                                             base, missing, base))
+
+
 def block_hint(item):
     """Ask for a block on the form that failed, when it names something this repo doesn't have."""
-    m = RANGE.search(item.get("command") or "")
+    m = failed_range(item.get("command"), item.get("error"))
     if not m or "unknown revision" not in (item.get("error") or ""):
         return ""
     form = re.escape(m.group(1)) + r"\.\."

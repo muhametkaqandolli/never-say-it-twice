@@ -120,6 +120,29 @@ class BlockFromAFailure(unittest.TestCase):
         self.assertIn("this repo has no `main` branch", stop["reason"])
         self.assertNotIn("Skip it only", stop["reason"])
 
+    def test_a_kept_lesson_on_a_missing_base_stops_that_range_with_no_pattern(self):
+        # Haiku kept "Use master, not main" with no block, cited it the next session, and still ran main..HEAD.
+        git(self.p.root, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.p.root, "branch", "-M", "master")
+        self.p.hook("PostToolUseFailure", session_id="s9", tool_name="Bash",
+                    tool_input={"command": "git log --oneline master..HEAD; git log --oneline main..HEAD"},
+                    error=NO_MAIN.replace("main...HEAD", "main..HEAD"))
+        failed = F.all_failures(self.p.root)[-1]
+        self.assertEqual(failed["instead"], {"missing": "main", "base": "master"})  # the range that failed
+        self.assertIn("--pattern 'main\\.\\.'", F.block_hint(failed))
+        before = {"command": "git log --oneline master..HEAD; echo ---; git log --oneline main..HEAD 2>&1"}
+        self.assertIsNone(self.p.hook("PreToolUse", session_id="s10", tool_name="Bash", tool_input=before))
+        self.p.run("add", "--rule", "Use master, not main, as the base branch", "--why", "no main branch here",
+                   "--failure", failed["id"])
+        out = self.p.hook("PreToolUse", session_id="s10", tool_name="Bash", tool_input=before)
+        self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertIn("never-say-it-twice blocked this call", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIn("run it with `master` instead", out["hookSpecificOutput"]["permissionDecisionReason"])
+        self.assertIsNone(self.p.hook("PreToolUse", session_id="s10", tool_name="Bash",
+                                      tool_input={"command": "git log --oneline master..HEAD"}))
+        git(self.p.root, "branch", "main")  # once main exists, the range may work: nothing is stopped
+        self.assertIsNone(self.p.hook("PreToolUse", session_id="s10", tool_name="Bash", tool_input=before))
+
     def test_no_lesson_is_assumed_when_the_repo_has_two_base_branches(self):
         git(self.p.root, "commit", "-q", "--allow-empty", "-m", "base")
         git(self.p.root, "branch", "-M", "master")
