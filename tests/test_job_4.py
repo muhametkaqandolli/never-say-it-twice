@@ -75,6 +75,10 @@ class Hooks(unittest.TestCase):
         for part in ("git diff --name-only main...HEAD", "git diff --name-only master...HEAD", "unknown revision", "--failure f1"):
             self.assertIn(part, reason)
         self.assertNotIn("`git branch` worked", reason)
+        # Haiku read "a one-off" as "this request won't come again" and kept nothing: the note says it doesn't matter.
+        self.assertIn("Keep it whether or not this request comes again", reason)
+        self.assertNotIn("one-off", reason)
+        self.assertIn("Skip it only when the two commands did different things", reason)
         self.assertIsNone(self.p.hook("Stop", stop_hook_active=True))
         self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))  # asked once, never again
 

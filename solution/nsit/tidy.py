@@ -324,8 +324,10 @@ def _unused(root, index):
                 evidence += "; no file in the repo matches %s" % ", ".join("`%s`" % g for g in scope["paths"])
         out.append({"kind": "unused", "refs": [rec["id"]], "texts": [rec["text"]], "fix_now": False,
                     "evidence": evidence + ': "%s"' % one_line(rec["text"])[:100],
-                    "fix": "ask the person whether it still matters (some tasks are rare, like a release); if not, "
-                           "`nsit retire %s --reason 'did not come up in %d sessions'`" % (rec["id"], n)})
+                    # Retiring comes first: a smaller model, asked to tidy up, still asked before it retired.
+                    "fix": "if the person asked you to tidy up or to retire what no longer earns its place, retire it: "
+                           "`nsit retire %s --reason 'did not come up in %d sessions'`; otherwise ask them whether "
+                           "it still matters (some tasks are rare, like a release)" % (rec["id"], n)})
     return out[:PER_KIND]
 
 

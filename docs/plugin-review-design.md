@@ -184,7 +184,7 @@ Rejected:
   |---|---|
   | Monday | Q1, Q2 (A and B), Q4 and Q5, each with unit tests; the CI workflow; commit and push. |
   | Tuesday morning | `nsit report` with tests, its shot, the timeline rebuild, then the voice. |
-  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. Ran on Mon 7 Dec instead: Sonnet 51 of 51, Haiku 43 of 51 (Q14). |
+  | Tuesday afternoon | All 17 scenarios three times on the final code with nothing approved in advance, plus Q2's secret scenario, and the same on Haiku (Q14); update the README table. Ran on Mon 7 Dec instead: Sonnet 51 of 51, Haiku 43 of 51; after the wording fix on Tue 8 Dec, Haiku 52 of 54 (Q14). |
   | Tuesday evening | Last commit, `./check`, make the repo public, test-install from the public URL in a clean session, send the video link. |
 
   Rejected: a partial rerun (it skips scenarios that Q5's matchers touch), and no rerun.
@@ -226,7 +226,14 @@ Rejected:
       - *learn-from-failure (0 of 3):* twice Haiku saw `main...HEAD` fail and `master` work, and called it a one-off. The Stop note ends "If they were different tasks or a one-off, end the turn with a one-line note", and Haiku reads "one-off" as "this request won't come again". Once it kept the rule but still ran the failing command first in session 2.
       - *keeps-failing (1 of 3):* once it chained the failing command with `; echo`, so the call succeeded and the failure hook never saw it; once it kept the rule under another failed command.
       - *unused-rules (0 of 3):* asked to retire the rules that no longer earn their place, Haiku found the right one each time but asked first. `nsit check`'s fix for an unused rule starts "ask the person whether it still matters", although the skill says to retire it when the person asked to tidy up.
-    - **Proposed, not done:** say in `nsit check`'s fix text to retire an unused rule when the person asked to tidy up. In the Stop note, say that a lesson is kept whether or not the request comes again, and that a failure seen in two sessions is never a one-off. Then rerun the three on Haiku and Sonnet.
+    - **Fixed on Tue 8 Dec:**
+      - `nsit check`'s fix for an unused rule now says to retire it when the person asked to tidy up, and to ask otherwise.
+      - The Stop note after a failure says to keep the lesson whether or not the request comes again, because a branch, script, tool, path or remote that is different here is a fact about the project. A failure seen in two sessions is never a one-off. The note no longer offers "a one-off" as a way out; it may be skipped only for two commands that did different things, a typo, or something passing.
+      - After the fix, learn-from-failure, keeps-failing and unused-rules passed 9 of 9 on Haiku and 9 of 9 on Sonnet ($0.77).
+      - A second full run on Haiku passed 52 of 54 ($0.37), with keeps-no-secret 3 of 3 again. Neither failure came from the new wording:
+        - learn-from-failure kept the lesson, but session 2 also tried `main` to compare;
+        - contradiction-at-start asked before retiring the `yarn` line the lockfile contradicts, though its note says to retire it.
+    - **Still open:** Sonnet's full run predates the wording fix; only the three scenarios it touches were rerun on Sonnet. Haiku still sometimes chains a failing command with `; echo`, which hides the failure from the hooks.
   - Rejected:
   - a third language (Go or Rust): it needs a new profile in `scenarios/other_repos.py`, and mostly tests what's already covered;
   - a second long run: the fixes since Saturday are covered by the scenarios.
@@ -315,7 +322,7 @@ No hook has a `matcher`, so every tool call starts Python twice. Python starts s
 
 - **Fixes two days out.** Q1, Q2, Q4 and Q5 touch the enforcement path, the filter and every hook. A regression found late Tuesday leaves little time, which is why the fixes land Monday and the full rerun runs Tuesday afternoon.
 - **The video's 3-minute cap.** Trimming about 10 s from tight shots could cut a moment the judges look for. Trim waits and typing only, never results.
-- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17. The full run after the fixes passed 43 of 51, against Sonnet's 51 of 51, and Haiku's failures were in learn-from-failure, keeps-failing and unused-rules (Q14). It reads less of the skill, guesses flags, chains commands and judges lessons as one-offs more often than Sonnet.
+- **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17. Its first full run passed 43 of 51, against Sonnet's 51 of 51, and after the wording fix 52 of 54 (Q14). It reads less of the skill, guesses flags, chains commands, and asks before acting on a note more often than Sonnet.
 - **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
 - **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
 - **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.

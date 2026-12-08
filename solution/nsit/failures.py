@@ -298,19 +298,31 @@ def _nth(n):
 
 def stop_reason(found):
     lines = []
+    repeated = False
     for f, fixes in found:
         if fixes:
             lines.append("`%s` failed earlier in this session (%s: %s), and later `%s` worked."
                          % (f["command"][:160], f["id"], f["error"][:200] or "no error text", fixes[0][:160]))
         else:
+            repeated = True
             lines.append("`%s` keeps failing: it failed in this session (%s: %s) as it did before (%s), and nothing "
                          "kept says how to do it here." % (f["command"][:160], f["id"], f["error"][:200] or "no error text",
                                                            ", ".join(f.get("repeats") or [])))
-    return ("never-say-it-twice: %s If that shows how this project really works, keep it so the next session does "
-            "not fail the same way: `nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s`, "
-            "or, when nothing works, what not to do: `nsit add --rule 'Do not run ... here; ...' --failure %s` "
-            "(or `nsit replace` if a kept rule says otherwise). If they were different tasks or a one-off, end the "
-            "turn with a one-line note saying so." % (" ".join(lines), found[0][0]["id"], found[0][0]["id"]))
+    fid = found[0][0]["id"]
+    # Whether the request comes again doesn't matter: the next session that needs the same thing runs the same
+    # command. A smaller model read "a one-off" as "this request won't come again" and kept nothing.
+    why = ("Keep it whether or not this request comes again: a branch, script, tool, path or remote that is "
+           "different here is a fact about this project, and the next session will run the same command.")
+    if repeated:
+        why += " A command that failed the same way in an earlier session is never a one-off."
+        skip = ""
+    else:
+        skip = (" Skip it only when the two commands did different things, or the failure came from a typo or something "
+                "passing (a network error, a busy port), and end the turn with a one-line note saying which.")
+    return ("never-say-it-twice: %s Keep what it taught, so the next session does not fail the same way: "
+            "`nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s`, or, when nothing works, "
+            "what not to do: `nsit add --rule 'Do not run ... here; ...' --failure %s` (or `nsit replace` if a kept "
+            "rule says otherwise). %s%s" % (" ".join(lines), fid, fid, why, skip))
 
 
 def source_of(item):

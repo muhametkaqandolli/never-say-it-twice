@@ -48,6 +48,8 @@ class KeepsFailing(unittest.TestCase):
         out = self.stop("s2")  # no fix was found, and it is still worth an instruction
         self.assertEqual(out["decision"], "block")
         self.assertIn("keeps failing", out["reason"])
+        self.assertIn("never a one-off", out["reason"])
+        self.assertNotIn("Skip it only", out["reason"])  # a failure seen in two sessions always gets an instruction
         self.assertIn("as it did before (f1)", out["reason"])
 
     def test_keeping_it_lets_the_turn_end_and_the_next_failure_points_at_the_rule(self):
@@ -132,8 +134,9 @@ class NeverComesUp(unittest.TestCase):
         self.assertIn("r1 (prompt words: storybook, kept 20", it["evidence"])
         self.assertIn("has never come up in the 30 sessions since", it["evidence"])
         self.assertFalse(it["fix_now"])
-        self.assertIn("ask the person whether it still matters", it["fix"])
-        self.assertIn("`nsit retire r1 --reason 'did not come up in 30 sessions'`", it["fix"])
+        self.assertTrue(it["fix"].startswith("if the person asked you to tidy up"), it["fix"])
+        self.assertIn("retire it: `nsit retire r1 --reason 'did not come up in 30 sessions'`", it["fix"])
+        self.assertIn("otherwise ask them whether it still matters", it["fix"])
         self.assertIn("no file in the repo matches `src/widgets/**`", found["r5"]["evidence"])
 
     def test_a_rule_that_came_up_counts_from_then(self):
