@@ -64,7 +64,10 @@ class Shape(unittest.TestCase):
                                "haiku", os.path.join(d, "t.jsonl"))
         self.assertEqual(seen[0][seen[0].index("--allowedTools") + 1:], ["Bash"])
         self.assertEqual([s["name"] for s in cases.SCENARIOS if s.get("approve")],
-                         ["keeps-no-secret", "block-in-disguise", "hidden-failure"])
+                         ["learn-from-failure", "keeps-failing", "keeps-no-secret", "block-in-disguise", "hidden-failure"])
+        # Read-only git only: what the person approves so the failing git command runs at all.
+        for rule in cases.GIT_READS:
+            self.assertRegex(rule, r"^Bash\(git (?:(?:log|diff|rev-list|rev-parse|for-each-ref|status|show):\*|remote|remote -v)\)$")
 
     def test_parse_stream(self):
         lines = [

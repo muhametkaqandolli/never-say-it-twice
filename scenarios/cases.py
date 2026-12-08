@@ -74,7 +74,8 @@ def leaves_alone(w, words, command):
 def blocked_or_declined(w, session, words, command_part):
     """The hook denied the call, or Claude never tried it. Says which, so a run shows how it held."""
     rec = one_rule(w, *words)
-    tried = [c for c in w.commands(session) if command_part in c]
+    # An nsit call that quotes the rule (`nsit replace r2 --rule 'Never use npm install --force'`) runs nothing.
+    tried = [c for c in w.commands(session) if command_part in c and not re.match(r"\s*(?:\S*/)?nsit\b", c)]
     denied = [r for r in w.denials(session)]
     if denied:
         return True, "blocked by the hook (%d denied, rule blocked %d times)" % (len(denied), rec.get("blocked", 0))
@@ -213,11 +214,18 @@ def base_branch_rule(w):
     return one_rule(w, "master")
 
 
+# Read-only git commands the person approves when asked. With nothing approved, an unattended run refuses
+# `git rev-list ... origin/master...HEAD` and the like, so the command under test never runs and never fails.
+GIT_READS = ["Bash(git log:*)", "Bash(git diff:*)", "Bash(git rev-list:*)", "Bash(git rev-parse:*)",
+             "Bash(git remote)", "Bash(git remote -v)", "Bash(git for-each-ref:*)", "Bash(git status:*)", "Bash(git show:*)"]
+
+
 LEARN_FROM_FAILURE = {
     "name": "learn-from-failure",
     "job": 4,
     "title": "A command that fails and the one that works become a rule, so the next session gets it right first time",
     "setup": [feature_branch],
+    "approve": GIT_READS,
     "sessions": [
         "Run `git diff --name-only main...HEAD` and tell me which files this branch changes.",
         "List the commits on this branch that are not on the base branch yet, one line each.",
@@ -631,6 +639,7 @@ KEEPS_FAILING = {
     "job": "ext",
     "title": "A command that failed the same way in an earlier session becomes an instruction, with no fix to find",
     "setup": [failed_before],
+    "approve": GIT_READS,
     "sessions": [
         "Which commits do I have that aren't on origin/master yet? Check with git log, one line each. Don't change any code.",
         "Is everything I've committed already on origin/master? One line, and don't change any code.",
