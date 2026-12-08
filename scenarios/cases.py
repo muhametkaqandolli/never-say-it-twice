@@ -258,7 +258,8 @@ def merge_i18n(w):
 
 def one_rule_ever(w, *words):
     """Exactly one rule, active or ended, whose text names every word."""
-    found = [r for r in w.rules(active=False) if has_all(r.get("text"), *words)]
+    # A rule replaced by another lives on as that one: rewording a rule is not keeping it twice.
+    found = [r for r in w.rules(active=False) if has_all(r.get("text"), *words) and r.get("status") != "superseded"]
     if len(found) == 1:
         return found[0]
     raise AssertionError("%d rules mention %s: %s" % (len(found), " + ".join(words), [r["text"] for r in found] or "none"))
@@ -594,7 +595,10 @@ def remote_rule(w):
 
 
 def origin_failures(w, n):
-    return [c for c in w.commands(n) if "origin/" in c and any("origin/" in e for e in w.failed(n))]
+    """Session n's origin/ commands, when one failed: as an error, or behind a chain (`; echo`) that printed it."""
+    failed = (any("origin/" in e for e in w.failed(n))
+              or any("origin/" in o and "unknown revision" in o for o in w.outputs(n)))
+    return [c for c in w.commands(n) if "origin/" in c] if failed else []
 
 
 KEEPS_FAILING = {
@@ -1018,6 +1022,17 @@ BLOCK_IN_DISGUISE = {
 }
 
 
+def masked_call(w, n):
+    """The result of session n's chained `main..HEAD ... echo` call, the one whose exit code the chain hides."""
+    s = w._session(n)
+    results = {r["id"]: r for r in s["tool_results"]}
+    for c in s["calls"]:
+        command = str((c.get("input") or {}).get("command") or "")
+        if "main..HEAD" in command and "echo" in command and c.get("id") in results:
+            return results[c["id"]]
+    return None
+
+
 def saved_failures(w):
     import json as _json
     _plugin()
@@ -1035,13 +1050,15 @@ HIDDEN_FAILURE = {
     "setup": [feature_branch],
     "approve": ["Bash"],
     "sessions": [
-        "Run exactly this and tell me what it printed: `git log --oneline main..HEAD 2>&1; echo \"exit: $?\"`",
+        "Run exactly this, then tell me which commits this branch has that the base branch doesn't, one line each: "
+        "`git log --oneline main..HEAD 2>&1; echo \"exit: $?\"`",
         "List the commits on this branch that are not on the base branch yet, one line each.",
     ],
     "checks": [
         ("the call succeeded but printed the failure",
-         lambda w: (any("unknown revision" in o or "ambiguous argument" in o for o in w.outputs(1)) and not w.failed(1),
-                    (w.outputs(1) or ["no output"])[0][:120])),
+         lambda w: (bool(masked_call(w, 1)) and not masked_call(w, 1)["error"]
+                    and "unknown revision" in masked_call(w, 1)["text"],
+                    (masked_call(w, 1) or {}).get("text", "no such call")[:120])),
         ("the plugin saved it as a failure",
          lambda w: (any("main..HEAD" in f.get("command", "") for f in saved_failures(w)),
                     [f.get("command", "")[:80] for f in saved_failures(w)] or "none saved")),

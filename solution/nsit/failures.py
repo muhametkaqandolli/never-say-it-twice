@@ -231,6 +231,10 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
             sess = read_json(_session_path(root, sid))
             sess["seq"] = int(sess.get("seq") or 0) + 1  # orders failures and successes within the session
             open_ = [f for f in sess.get("failures", []) if f.get("id") != fid]
+            if not before:  # a new failure while finding out why another command keeps failing
+                pending = [f for f in open_ if f.get("repeats") and f.get("revision") == revision and not f.get("asked")]
+                if pending:
+                    item["open_repeat"] = {"id": pending[-1]["id"], "command": pending[-1].get("command", "")}
             repeats = [f["id"] for f in before] if not cover else []  # Stop asks about it even with no fix found
             open_.append(dict(item, revision=revision, asked=False, seq=sess["seq"], repeats=repeats))
             sess["failures"] = open_[-MAX_SESSION:]
@@ -325,9 +329,14 @@ def failure_note(item):
                 "'Use ..., not ...' --why '<why this fails here>' --failure %s`, or if nothing works, what not to do: "
                 "`nsit add --rule 'Do not run ... here; ...' --why '...' --failure %s`."
                 % (item["command"][:160], _nth(n), _history(earlier), item["id"], item["id"]))
-    return ("never-say-it-twice saved this failed command as %s. If a different command or way turns out to "
+    note = ("never-say-it-twice saved this failed command as %s. If a different command or way turns out to "
             "work, that is a fact about this project worth keeping: `nsit add --rule '...' --why '...' --failure %s` "
             "records it with this failure as its source.%s" % (item["id"], item["id"], block_hint(item)))
+    other = item.get("open_repeat")
+    if other:
+        note += (" If what you keep is why `%s` keeps failing, give it `--failure %s` instead: that is the failure "
+                 "sessions keep hitting, and this one only helped find out why." % (other["command"][:120], other["id"]))
+    return note
 
 
 def block_hint(item):

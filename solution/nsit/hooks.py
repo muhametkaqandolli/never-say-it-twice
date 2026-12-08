@@ -161,6 +161,8 @@ def user_prompt_submit(data, root):
     if task_rules:
         triggers.mark(root, sid, [rec for rec, _ in task_rules], "prompt", redactor)
         notes.append(triggers.prompt_note(task_rules))
+    if capture.asks_tidy(prompt):
+        notes.append(capture.TIDY_NOTE)
     if found["strength"]:
         related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
         notes.append(capture.nudge(redactor.text(found["cue"]), found["correction"], related))
@@ -326,7 +328,7 @@ def stop(data, root):
             'never-say-it-twice: the last prompt read like a lasting rule or decision (it says "%s"), and nothing '
             "was kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "
             "`nsit break --correction` for a correction), then finish. If it was a one-off request, end the turn "
-            "with a one-line note saying so." % pending.get("cue", ""))
+            "with a one-line note saying so. %s" % (pending.get("cue", ""), capture.FILTERED))
     if found:
         reasons.append(failures.stop_reason(found))
     reasons += left

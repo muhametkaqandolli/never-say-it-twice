@@ -1,0 +1,100 @@
+"""What the full runs of Tue 8 Dec afternoon found, on Sonnet and Haiku, with the harder scenarios:
+- "Never mind the dev server" and the plugin's own name ("tidy with never-say-it-twice") held turns as rules;
+- asked to tidy CLAUDE.md, Haiku edited it by hand instead of running `nsit check`;
+- Haiku would not keep a prompt that held passwords, not knowing the secret filter runs first;
+- a rule on one file never came up when Claude searched the folder it is in;
+- a rule learned while finding out why a command keeps failing cited the last failure, not the repeated one."""
+
+import unittest
+
+from tests.helpers import Project
+
+from nsit import capture
+
+CLAUDE_MD = "# Demo\n\n## Rules\n\n- Supabase migrations live in `supabase/migrations/`.\n"
+NO_ORIGIN = ("fatal: ambiguous argument 'origin/master..HEAD': unknown revision or path not in the working tree.\n"
+             "Use '--' to separate paths from revisions")
+
+
+def context(out):
+    return ((out or {}).get("hookSpecificOutput") or {}).get("additionalContext") or ""
+
+
+class NotACue(unittest.TestCase):
+    def test_never_mind_and_the_plugins_name_are_no_rule(self):
+        for prompt in ("Never mind the dev server. What does the test script run? One line, and don't change anything.",
+                       "Nevermind, just tell me which branch I'm on.",
+                       "Could you tidy CLAUDE.md with never-say-it-twice? Fix duplicates and stale lines."):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(capture.classify(prompt)["strength"])
+        self.assertEqual(capture.classify("Never mind that. We never use npm here.")["strength"], "strong")
+
+    def test_a_tidy_request_is_seen(self):
+        for prompt in ("Please tidy up CLAUDE.md with the plugin: fix anything said twice or out of date.",
+                       "CLAUDE.md has got messy. Use the plugin to clean it.",
+                       "Could you tidy CLAUDE.md with never-say-it-twice?", "Clean up the instructions, please."):
+            with self.subTest(prompt=prompt):
+                self.assertTrue(capture.asks_tidy(prompt))
+        for prompt in ("Never use npm here.", "Tidy up src/lib/money.ts, it's messy.", "Run the cleanup script."):
+            with self.subTest(prompt=prompt):
+                self.assertFalse(capture.asks_tidy(prompt))
+
+
+class Hooks(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_tidy_request_points_at_nsit_check(self):
+        note = context(self.p.hook("UserPromptSubmit", prompt="Could you tidy CLAUDE.md with never-say-it-twice?"))
+        self.assertIn("start with `nsit check`", note)
+        self.assertNotIn("reads like a lasting project rule", note)
+
+    def test_the_notes_say_the_prompt_passes_the_secret_filter(self):
+        prompt = "From now on run the health check with the deploy password before every release."
+        self.assertIn("[secret removed]", context(self.p.hook("UserPromptSubmit", prompt=prompt)))
+        out = self.p.hook("Stop", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("secret filter", out["reason"])
+
+    def test_searching_the_folder_a_rule_is_in_brings_it_up(self):
+        code, out, err = self.p.run("add", "--rule", "Show every date a customer sees as dd.MM.yyyy", "--why",
+                                    "customers misread return dates", "--paths", "src/pages/PublicBookingPage.tsx")
+        self.assertEqual(code, 0, out + err)
+        note = context(self.p.hook("PreToolUse", tool_name="Bash",
+                                   tool_input={"command": 'grep -rniE "pickup|format\\(" src/pages src/components 2>/dev/null'}))
+        self.assertIn("dd.MM.yyyy", note)
+        self.assertNotIn("dd.MM.yyyy", context(self.p.hook("PreToolUse", session_id="s2", tool_name="Bash",
+                                                           tool_input={"command": "ls supabase/migrations"})))
+
+
+class KeepsFailing(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+        command = {"command": "git log origin/master..HEAD --oneline"}
+        self.p.hook("PostToolUseFailure", session_id="earlier", tool_name="Bash", tool_input=command, error=NO_ORIGIN)
+        self.repeat = context(self.p.hook("PostToolUseFailure", session_id="now", tool_name="Bash", tool_input=command,
+                                          error=NO_ORIGIN))
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_failure_while_finding_out_why_points_back_to_the_repeated_one(self):
+        self.assertIn("keeps failing", self.repeat)
+        note = context(self.p.hook("PostToolUseFailure", session_id="now", tool_name="Bash",
+                                   tool_input={"command": "git rev-parse --abbrev-ref master@{upstream}"},
+                                   error="fatal: no upstream configured for branch 'master'"))
+        self.assertIn("saved this failed command as f3", note)
+        self.assertIn("give it `--failure f2` instead", note)
+
+    def test_another_session_gets_no_such_line(self):
+        note = context(self.p.hook("PostToolUseFailure", session_id="other", tool_name="Bash",
+                                   tool_input={"command": "git rev-parse --abbrev-ref master@{upstream}"},
+                                   error="fatal: no upstream configured for branch 'master'"))
+        self.assertNotIn("instead", note)
+
+
+if __name__ == "__main__":
+    unittest.main()

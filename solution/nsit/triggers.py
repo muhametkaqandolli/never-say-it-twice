@@ -170,11 +170,14 @@ def _glob(path, pattern):
 
 
 def _covers(path, pattern, strict):
-    """A write must fall under the glob; looking at the glob's folder itself is enough to bring the rule up."""
+    """A write must fall under the glob. Looking at the glob's folder, or searching a folder it is in
+    (`grep -rn ... src/pages` for a rule on `src/pages/PublicBookingPage.tsx`), is enough to bring the rule up."""
     if _glob(path, pattern):
         return True
     base = re.split(r"[*?\[]", _strip_dot(pattern))[0].rstrip("/")
-    return not strict and bool(base) and (path.rstrip("/") == base or path.startswith(base + "/"))
+    looked = path.rstrip("/")
+    return not strict and bool(base) and bool(looked) and (
+        looked == base or looked.startswith(base + "/") or base.startswith(looked + "/"))
 
 
 def for_folder(root, files, sid, tool, tool_input):

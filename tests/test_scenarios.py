@@ -102,6 +102,20 @@ class Shape(unittest.TestCase):
         self.assertEqual(w.stop_holds(1), ["read like a lasting rule"])
         self.assertFalse(cases.never_held(w, (1,))[0])
 
+    def test_a_failure_a_chain_hid_still_counts_as_one(self):
+        def ran(command, output):
+            return {"result": "", "calls": [{"id": "t1", "tool": "Bash", "input": {"command": command}}],
+                    "tool_results": [{"id": "t1", "text": output, "error": False}]}
+        w = run.Workspace("/nowhere")
+        w.sessions = [ran('git log --oneline main..HEAD 2>&1; echo "exit: $?"',
+                          "fatal: ambiguous argument 'main..HEAD': unknown revision or path\nexit: 128"),
+                      ran('git log origin/master..HEAD --oneline 2>&1; echo "---"',
+                          "fatal: ambiguous argument 'origin/master..HEAD': unknown revision or path\n---")]
+        self.assertTrue(cases.HIDDEN_FAILURE["checks"][0][1](w)[0])
+        self.assertTrue(cases.origin_failures(w, 2))
+        w.sessions[1]["tool_results"][0]["text"] = "---"
+        self.assertFalse(cases.origin_failures(w, 2))
+
 
 class Rehearsal(unittest.TestCase):
     """Play each scenario's sessions in-process: the hooks see the prompts and tool calls, and the

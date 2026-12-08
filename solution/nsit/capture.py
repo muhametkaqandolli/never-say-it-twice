@@ -30,6 +30,22 @@ THIS_TURN = re.compile(
     r"\b(?:don'?t|do not)\s+(?:actually\s+|just\s+)?(?:run|execute|commit|push|apply|install|deploy|merge|change|start)"
     r"\s+(?:it|them|that|this|anything|any code|yet)(?:\s+yet)?\b", re.I)
 
+# Words that look like a cue and aren't: "never mind", and the plugin's own name ("tidy with never-say-it-twice").
+NOT_A_CUE = re.compile(r"\bnever\s?mind\b|\bnever-say-it-twice\b", re.I)
+
+# A request to tidy the instructions: the note points at `nsit check`, which lists what to fix with which command.
+TIDY = re.compile(r"\b(?:tidy|clean)(?:\s|-)?(?:up)?\b[^.?!\n]{0,40}\b(?:CLAUDE\.md|instructions|rules)\b|"
+                  r"\b(?:CLAUDE\.md|instructions)\b[^.?!\n]{0,40}\b(?:messy|untidy|tidy|clean)", re.I)
+TIDY_NOTE = ("never-say-it-twice: to tidy the project's instructions, start with `nsit check`. It lists lines said "
+             "twice, lines that are out of date and rules that matter in one folder only, each with the `nsit` command "
+             "that fixes it (`nsit replace`, `nsit update`, `nsit move`, `nsit retire`). Those commands keep each "
+             "rule's reason, who, when and source, and run without a permission prompt. Edit an instruction file by "
+             "hand only for what `nsit check` doesn't list.")
+
+# What a prompt saved as a rule's source goes through first. Said wherever Claude is asked to keep a prompt.
+FILTERED = ("The prompt passes the secret filter before it is saved: a password, key or token in it is saved as "
+            "[secret removed], so a prompt that holds one can still be kept.")
+
 # A question that asks about the project, not a polite request ("can you always..." stays a request).
 QUESTION = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:do|does|did|is|are|was|were|what|which|how|why|when|where|who|"
                       r"has|have|if|should (?:i|we))\b[^.!?\n]*\?", re.I)
@@ -52,7 +68,7 @@ def classify(prompt):
     text = prompt or ""
     if text.lstrip().startswith("/"):  # a slash command, not a statement
         return {"strength": None, "cue": None, "correction": False}
-    text = THIS_TURN.sub(" ", text)
+    text = NOT_A_CUE.sub(" ", THIS_TURN.sub(" ", text))
     correction = _first(_CORRECTION, text)
     said = QUESTION.sub(" ", text)  # "do we always run migrations first?" asks; it doesn't decide
     strong = _first(_STRONG, said)
@@ -62,6 +78,10 @@ def classify(prompt):
     return {"strength": "weak" if weak else None, "cue": weak, "correction": False}
 
 
+def asks_tidy(prompt):
+    return bool(TIDY.search(prompt or ""))
+
+
 def nudge(cue, correction, related):
     """The note added to a rule-like prompt. Written as project facts, not orders."""
     lines = [
@@ -69,6 +89,7 @@ def nudge(cue, correction, related):
         "This project keeps its rules with the `nsit` command, which is on PATH. "
         "`nsit add` keeps a new rule with its reason and where it applies, and `nsit replace <id or FILE:LINE>` "
         "changes an existing one instead of adding a contradicting line. The prompt is saved as the rule's source. "
+        + FILTERED + " "
         "The never-say-it-twice:keep-rules skill has the details. A one-off request needs nothing kept.",
     ]
     if correction:
