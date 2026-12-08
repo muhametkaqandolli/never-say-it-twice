@@ -454,9 +454,11 @@ def block_hint(item):
         known = (" This repo has no `%(missing)s` branch, and `%(base)s` is its only base branch, so the lesson is "
                  "already known: keep `Use %(base)s, not %(missing)s, as the base branch` now, before you answer, "
                  "and use `%(base)s` for the request." % instead)
-    return (known + " A ref this repo doesn't have can never work here, so add `--pattern '%s' --block-first` to the "
-            "same command: a later session is stopped before it runs it, and told the rule. Match only that form, never "
-            "a bare word other commands use." % form)
+    # Haiku once read the block as the whole step, decided it was more than it had been asked for, and kept nothing.
+    return (known + " Keep the rule either way; a block is a choice on top of it. A ref this repo doesn't have can "
+            "never work here, so `--pattern '%s' --block-first` on the same command stops a later session before it "
+            "runs that form, and tells it the rule. Match only that form, never a bare word other commands use."
+            % form)
 
 
 def _nth(n):
@@ -482,7 +484,9 @@ def stop_reason(found):
     # Whether the request comes again doesn't matter: the next session that needs the same thing runs the same
     # command. A smaller model read "a one-off" as "this request won't come again" and kept nothing.
     why = ("Keep it whether or not this request comes again: a branch, script, tool, path or remote that is "
-           "different here is a fact about this project, and the next session will run the same command.")
+           "different here is a fact about this project, and the next session will run the same command. It needs "
+           "no separate go-ahead: keeping what a session learned is what this project has the plugin for, and "
+           "`nsit retire` takes a rule back.")
     if repeated:
         why += " A command that failed the same way in an earlier session is never a one-off."
         skip = ""
