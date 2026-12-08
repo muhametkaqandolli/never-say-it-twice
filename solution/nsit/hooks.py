@@ -238,10 +238,14 @@ def post_tool_use(data, root):
     Job 2: after a command or write that could end a rule or move what an instruction points at, check again.
     """
     sid, tool, tool_input = data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {}
-    failures.record_success(root, sid, tool, tool_input)
     command = str(tool_input.get("command") or "") if tool == "Bash" and isinstance(tool_input, dict) else ""
     if own.only_nsit(command):
+        failures.record_success(root, sid, tool, tool_input)
         return kept_message(root)
+    hidden = failures.masked_error(command, data.get("tool_response")) if command else None
+    if hidden:  # it failed, but the chain made it look like success: the same as a failure, never a fix
+        return _failure_note(data, root, hidden, "PostToolUse", MASKED)
+    failures.record_success(root, sid, tool, tool_input)
     may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
     if not may_end:
         return None
@@ -278,14 +282,22 @@ def post_tool_use_failure(data, root):
     """Job 4: save the failed command and its error, through the secret filter, so its fix can become a rule."""
     if data.get("is_interrupt"):
         return None
+    return _failure_note(data, root, data.get("error") or "", "PostToolUseFailure")
+
+
+MASKED = (" It looked like success because the chain hid its exit code (`; echo`, `|| true`, or a pipe into `head`): "
+          "run a command on its own when you need to know whether it failed.")
+
+
+def _failure_note(data, root, error, event, extra=""):
     index = R.Index(root, P.Files(root))
     redactor = Redactor(root)
     item = failures.record_failure(root, data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {},
-                                   data.get("error") or "", index.revision, redactor, index=index)
+                                   error, index.revision, redactor, index=index)
     if not item or failures.no_lesson(item):
         return None
-    return {"hookSpecificOutput": {"hookEventName": "PostToolUseFailure",
-                                   "additionalContext": redactor.text(failures.failure_note(item))}}
+    return {"hookSpecificOutput": {"hookEventName": event,
+                                   "additionalContext": redactor.text(failures.failure_note(item) + extra)}}
 
 
 @handler("Stop")

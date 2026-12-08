@@ -14,7 +14,7 @@ Run each `nsit` command on its own, with its text in single quotes. One plain `n
 
 A rule changes how future work is done here ("we use pnpm", "never edit generated files", "freeze the API until v2 ships"). A one-off request ("don't change this test in this PR") needs nothing kept.
 
-A failed command teaches one too, when a different way works and would work next time: the base branch is `master`, not `main`; the tests run with `npx vitest run`, not `npm test`. Keep it as "Use X, not Y" with what fails as the why. A failing test fixed by changing the code is not one.
+A failed command teaches one too, when a different way works and would work next time: the base branch is `master`, not `main`; the tests run with `npx vitest run`, not `npm test`. Keep it as "Use X, not Y" with what fails as the why. A failing test fixed by changing the code is not one. Run a command on its own when you need to know whether it worked: `; echo $?`, `|| true` or a pipe into `head` hide its exit code.
 
 When a note says a command **keeps failing** (it failed the same way in an earlier session), keep an instruction even if you find no fix: what works if you find it, or else what not to do here and why ("This repo has no `origin` remote; compare with the local `master`"). Then the next session doesn't run it a third time.
 

@@ -18,7 +18,7 @@ what works instead, or else what not to do here and why.
 import os
 import re
 
-from .own import only_nsit
+from .own import only_nsit, unquoted
 from .state import STATE, read_json, write_json
 from .util import locked, now_iso, one_line
 
@@ -66,6 +66,44 @@ def key(command):
             plain = [os.path.basename(tokens[0])] + [t for t in tokens[1:] if not t.startswith("-")]
             return " ".join(plain[:3]).lower()
     return ""
+
+
+# ---- a failure a chain hid: `git diff main...HEAD 2>&1; echo "exit: $?"` exits 0, so no failure hook runs ----
+
+# Programs that print what they read: an error line in their output is the file's text, not a failure.
+READERS = {"cat", "grep", "egrep", "rg", "ag", "less", "more", "head", "tail", "sed", "awk", "jq", "find", "ls",
+           "echo", "printf", "wc", "sort", "diff", "tree", "file", "stat", "bat", "nl"}
+ERROR_LINE = re.compile(
+    r"^\s*(?:fatal|error|Error|ERROR)(?:\[[\w-]+\])?:\s|^npm ERR!|: command not found\s*$|"
+    r": No such file or directory\s*$|^Traceback \(most recent call last\):|\bunknown revision\b|^E: ")
+EXIT_SHOWN = re.compile(r"^\W*(?:exit(?:\s*code|\s*status)?|status|code|rc|returned)\W{0,3}([1-9]\d{0,2})\W*$", re.I)
+
+
+def _output_of(response):
+    """What a Bash call printed, whatever shape Claude Code hands it over in."""
+    if isinstance(response, dict):
+        return "\n".join(str(response.get(k) or "") for k in ("stdout", "stderr", "output", "content"))
+    if isinstance(response, list):
+        return "\n".join(str(b.get("text") or "") if isinstance(b, dict) else str(b) for b in response)
+    return str(response or "")
+
+
+def masked_error(command, response):
+    """The error lines of a command that failed while a chain made it look like success, or None.
+
+    It needs both: a chain that can hide an exit code (`;`, `||`, or a pipe into `head`), and a clear error line
+    in the output, or an exit code the command echoed. A command that only reads files is never one.
+    """
+    shell = unquoted(command or "")
+    if not re.search(r";|\|\||(?<![|>&])\|(?!\|)", shell):
+        return None
+    if key(shell).split(" ")[0] in READERS:
+        return None
+    out = _output_of(response)
+    lines = [l.strip() for l in out.splitlines() if ERROR_LINE.search(l)]
+    if "$?" in command:
+        lines += [l.strip() for l in out.splitlines() if EXIT_SHOWN.match(l.strip())]
+    return "\n".join(lines[:4]) or None
 
 
 def error_text(error):
