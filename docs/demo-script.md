@@ -389,10 +389,10 @@ Which commits do I have that aren't on origin/master yet? Check with `git log --
 ### 14. End (3:10–3:22)
 
 - Right pane: `nsit list`. Every rule shows its scope: CLAUDE.md, a folder, a task, a moment.
-- **Closing GitHub clip:** the README from the install command down to the scenario table, with one overlay line from the final results (`RESULTS_LINE`).
+- **Closing GitHub clip:** the README from the install command down to the scenario table, with one overlay line from the final results: "22 live scenarios, 3 tries each: Sonnet 66 of 66, Haiku 65 of 66".
 - **End card:** the repo URL, `MIT`, `python3 + git, no model or network calls`.
 
-> "RESULTS_LINE. Install it with one command."
+> "22 live scenarios, 3 tries each: Sonnet 66 of 66, Haiku 65 of 66. Install it with one command."
 
 ## After recording
 
