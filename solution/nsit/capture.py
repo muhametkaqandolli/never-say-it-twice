@@ -121,8 +121,22 @@ def nudge(cue, correction, related):
     if related:
         lines.append("Rules already kept that look related: " + "; ".join(
             "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
-        lines.append(SAME_LINE % {"ref": related[0][0]})
+        if not correction:  # a correction is counted with `nsit break`, said above; a replace would lose the person's line
+            lines.append(SAME_LINE % {"ref": related[0][0]})
     return "\n".join(lines)
+
+
+REASON_WORD = re.compile(r"\b(?:because|since|so that|otherwise|due to|the reason|which means|or else)\b|,\s*so\b", re.I)
+
+
+def gives_reason(prompt):
+    """True when a rule-like prompt seems to say why: a reason word, or two full sentences ("customers misread the
+    dates. From now on dates are dd.MM.yyyy."). "We use pnpm, not npm." gives none, so it is not asked for one."""
+    text = THIS_TURN.sub(" ", prompt or "")
+    if REASON_WORD.search(text):
+        return True
+    sentences = [s for s in re.split(r"[.!?]+(?:\s+|$)|:\s+", text) if len(s.split()) >= 5]
+    return len(sentences) >= 2
 
 
 SAME_LINE = ("If `%(ref)s` already says this, keep it once: a reason or a scope the prompt gives that it lacks goes "

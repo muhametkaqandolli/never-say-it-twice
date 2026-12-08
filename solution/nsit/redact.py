@@ -64,6 +64,8 @@ FLAG = re.compile(r"(?i)(?P<pre>--[A-Za-z0-9\-]*" + FLAG_WORD + r"\s+(?P<q>[\"']
 MYSQL_P = re.compile(r"(?P<pre>\b(?:mysql\w*|mariadb\w*)\b[^\n;&|]*?\s-p(?P<q>[\"']?))(?P<value>[^\s\"']+)(?P=q)")
 SSHPASS = re.compile(r"(?P<pre>\bsshpass\s+-p\s*(?P<q>[\"']?))(?P<value>[^\s\"']+)(?P=q)")
 USER_PASS = re.compile(r"(?P<pre>(?:\s-u\s*|--user[=\s]\s*)(?P<q>[\"']?)[^\s:\"']+:)(?P<value>[^\s\"']+)(?P=q)")
+# The same with only the password quoted: curl -u deploy:'X' (Haiku wrote it so).
+USER_PASS_QUOTED = re.compile(r"(?P<pre>(?:\s-u\s*|--user[=\s]\s*)[^\s:\"']+:(?P<q>[\"']))(?P<value>[^\"'\n]+)(?P=q)")
 FILE_LIKE = re.compile(r"^[\w\-.]+\.[A-Za-z]{1,5}$")
 VERSION = re.compile(r"^v?\d+(?:\.\d+)+$")
 
@@ -155,7 +157,7 @@ def _not_a_number(value):
 
 
 # Applied in this order, each with the check its value must pass.
-INLINE = [(MYSQL_P, _any_value), (SSHPASS, _any_value), (USER_PASS, _not_a_number), (FLAG, _secretish), (SAID, _secretish)]
+INLINE = [(MYSQL_P, _any_value), (SSHPASS, _any_value), (USER_PASS, _not_a_number), (USER_PASS_QUOTED, _not_a_number), (FLAG, _secretish), (SAID, _secretish)]
 
 
 def env_values(root, max_depth=3):

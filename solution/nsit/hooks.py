@@ -145,6 +145,15 @@ def session_end(data, root):
     return None
 
 
+def _number(rid):
+    return int(rid[1:]) if re.match(r"^r\d+$", rid or "") else 0
+
+
+def _last_id(index):
+    """The highest rule number so far: a rule above it was kept after this prompt."""
+    return max([_number(rid) for rid in index.rules] or [0])
+
+
 @handler("UserPromptSubmit")
 def user_prompt_submit(data, root):
     """Job 1: save the prompt as the default source, and note a rule-like prompt so Claude keeps it."""
@@ -160,8 +169,9 @@ def user_prompt_submit(data, root):
     if found["strength"]:
         related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
     if found["strength"] == "strong":
-        sess["pending"] = {"cue": found["cue"], "revision": index.revision, "when": now_iso()}  # never the prompt itself
-        if related:
+        sess["pending"] = {"cue": found["cue"], "revision": index.revision, "when": now_iso(),  # never the prompt itself
+                           "reason": capture.gives_reason(prompt), "last_id": _last_id(index)}
+        if related and not found["correction"]:
             sess["pending"]["related"] = related[0][0]  # its ref only: the Stop hold names the line to keep it with
     else:
         sess.pop("pending", None)
@@ -353,6 +363,16 @@ def stop(data, root):
         if pending.get("related"):
             # Haiku saw the person's line said it already and kept nothing, afraid a replace would change its words.
             reasons.append(capture.SAME_LINE % {"ref": pending["related"]})
+    elif pending and pending.get("reason"):
+        # Haiku kept Ana's date rule with no --why and passed over nsit's "no reason given" note, though the prompt
+        # said why (customers misread the dates). A rule kept with its reason is followed better.
+        bare = [rec["id"] for rec in index.active() if not rec.get("why") and rec.get("origin") != "person"
+                and _number(rec["id"]) > pending.get("last_id", 10 ** 9)]
+        if bare:
+            reasons.append(
+                "never-say-it-twice: %s was kept this turn with no reason. If the person said why, in any words, keep "
+                "it with the rule: `nsit replace %s --why '<their reason, as they put it>'`. If they gave none, finish."
+                % (", ".join(bare), bare[0]))
     if found:
         reasons.append(failures.stop_reason(found))
     reasons += left

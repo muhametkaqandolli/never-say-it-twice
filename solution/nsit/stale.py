@@ -457,8 +457,10 @@ def _drift(files, rec):
     if li is None:
         return []
     now = P.strip_mark(lines[li])
-    kept = rec["text"] if rec.get("origin") == "person" else P.strip_mark(P.rule_line(rec))
-    if one_line(now) == one_line(kept):
+    written = P.strip_mark(P.rule_line(rec))
+    kept = rec["text"] if rec.get("origin") == "person" else written
+    # A person's line kept with --why gets " Why: ..." from the plugin itself: that is no edit by hand.
+    if one_line(now) in (one_line(kept), one_line(written)):
         return []
     rule, _, why = now.partition(" Why: ")
     fix = "nsit replace %s --rule %s%s" % (rec["id"], _q(rule.strip()), (" --why " + _q(why.strip())) if why.strip() else "")

@@ -82,6 +82,20 @@ class Hooks(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
+    def test_a_rule_kept_with_no_reason_holds_the_turn_once(self):
+        prompt = ("Ana from design messaged me: customers misread return dates all the time. From now on dates "
+                  "customers see are written dd.MM.yyyy with dots.")
+        self.p.hook("UserPromptSubmit", session_id="s", prompt=prompt)
+        self.p.run("add", "--rule", "Dates customers see are written dd.MM.yyyy with dots", "--who", "Ana", "--force")
+        out = self.p.hook("Stop", session_id="s", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("r1 was kept this turn with no reason", out["reason"])
+        self.assertIn("`nsit replace r1 --why '", out["reason"])
+
+        self.p.hook("UserPromptSubmit", session_id="t", prompt="From now on never push on Fridays, because deploys run.")
+        self.p.run("add", "--rule", "Never push on Fridays", "--why", "deploys run", "--force")
+        self.assertIsNone(self.p.hook("Stop", session_id="t", stop_hook_active=False))
+
     def test_a_tidy_request_points_at_nsit_check(self):
         note = context(self.p.hook("UserPromptSubmit", prompt="Could you tidy CLAUDE.md with never-say-it-twice?"))
         self.assertIn("start with `nsit check`", note)
@@ -177,6 +191,21 @@ class OnlyLooked(unittest.TestCase):
                 self.assertFalse(failures.only_looked(command))
 
 
+class NoFalseHandEdit(unittest.TestCase):
+    """A person's line kept with `nsit replace REF --why` gets " Why: ..." from the plugin; the next session
+    start called that an edit by hand, and Haiku replaced the rule a second time."""
+
+    def test_the_plugins_own_why_on_a_persons_line_is_no_hand_edit(self):
+        p = Project(claude_md="# Demo\n\n## House rules\n\n- Never use `npm install --force`; it hides peer conflicts.\n")
+        try:
+            p.run("break", "CLAUDE.md:5", "--correction", "--what", "ran it")
+            p.run("replace", "r1", "--why", "it hides the peer dependency conflicts we need to see")
+            self.assertIn("Why: it hides the peer dependency conflicts", p.read("CLAUDE.md"))
+            self.assertNotIn("edited by hand", context(p.hook("SessionStart", source="startup", session_id="s3")))
+        finally:
+            p.cleanup()
+
+
 class SimilarSaysWhatToDo(unittest.TestCase):
     """Haiku ran `nsit similar`, found the person's shadcn line, and kept nothing, though the prompt gave the
     reason the line lacks: `similar` listed the line and said no more."""
@@ -226,6 +255,12 @@ class LongCommand(unittest.TestCase):
                     if self.PASSWORD[3:-3] in f.read():
                         found.append(name)
         return found
+
+    def test_a_password_quoted_after_the_user_is_removed(self):
+        from nsit.redact import redact
+        # Haiku wrote `curl -u deploy:'PASSWORD'`: only the password in quotes.
+        self.assertEqual(redact("curl -fsS -u deploy:'%s' https://x.invalid" % self.PASSWORD)[0],
+                         "curl -fsS -u deploy:'[secret removed]' https://x.invalid")
 
     def test_a_password_across_the_cut_is_still_removed(self):
         prefix = "echo checking now; " + "true; " * 41 + "curl -fsS -u 'deploy:"

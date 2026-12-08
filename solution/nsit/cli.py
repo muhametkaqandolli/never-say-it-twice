@@ -740,6 +740,13 @@ def cmd_list(ctx, args):
         print("      %s" % R.scope_label(rec) + ("; " + R.enforce_label(rec) if rec.get("enforce") else ""))
     if not shown:
         print("No rules kept yet." if not ctx.index.rules else "No active rules; --all shows ended ones.")
+    lines = sum(1 for _ in P.human_lines(ctx.root, ctx.files))
+    if lines:
+        # Haiku read "No rules kept yet", ran add --force, and kept a second copy of a CLAUDE.md house rule.
+        print("The instruction files also hold %d line%s a person wrote, which nsit has no record of until one is "
+              "used: `nsit similar '<rule>'` finds the one a new rule repeats, and `nsit break FILE:LINE --correction`, "
+              "`nsit replace FILE:LINE --why '...'` or `nsit enforce FILE:LINE` keep it once, as the person wrote it."
+              % (lines, "" if lines == 1 else "s"))
     return EXIT_OK
 
 
