@@ -5,6 +5,7 @@
 - a rule on one file never came up when Claude searched the folder it is in;
 - a rule learned while finding out why a command keeps failing cited the last failure, not the repeated one."""
 
+import os
 import unittest
 
 from tests.helpers import Project
@@ -95,6 +96,28 @@ class Hooks(unittest.TestCase):
         self.assertIn("dd.MM.yyyy", note)  # a bare folder name that exists is a path too
         self.assertNotIn("dd.MM.yyyy", context(self.p.hook("PreToolUse", session_id="s4", tool_name="Bash",
                                                            tool_input={"command": "grep -rn pages README.md"})))
+
+
+class FullPath(unittest.TestCase):
+    """Haiku ran the plugin's nsit by its full path, and Claude Code stopped to ask for permission."""
+
+    def test_the_plugins_own_nsit_by_its_full_path_is_an_own_call(self):
+        from nsit import own
+        for command in (own.OWN_BIN + " retire r1 --reason 'no longer true'",
+                        "sh " + own.OWN_BIN + " list",
+                        os.path.dirname(own.OWN_BIN) + "/../bin/nsit list 2>&1"):
+            with self.subTest(command=command):
+                self.assertTrue(own.only_nsit(command))
+                self.assertTrue(own.own_call(command))
+
+    def test_another_program_or_a_path_the_shell_expands_is_not(self):
+        from nsit import own
+        here = os.path.dirname(own.OWN_BIN)
+        for command in ("/usr/local/bin/nsit list", "./nsit list",
+                        "/$(touch x)/.." + own.OWN_BIN + " list", here + "/*/../nsit list",
+                        own.OWN_BIN + " list; rm -rf build"):
+            with self.subTest(command=command):
+                self.assertFalse(own.own_call(command))
 
 
 class OutOfScope(unittest.TestCase):

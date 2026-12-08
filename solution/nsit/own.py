@@ -79,8 +79,27 @@ NSIT_START = re.compile(r"^\s*nsit\b")
 STDERR_TO_STDOUT = re.compile(r"\s+2>&1\s*$")  # a model adds it out of habit; it only merges the two outputs
 
 
+OWN_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "nsit")
+# Only letters, digits and . _ + - / in the path: nothing the shell would expand before the file is found.
+OWN_PATH = re.compile(r"^\s*(?:(?:sh|bash)\s+)?([\w.+/-]*/nsit)(?=\s|$)")
+
+
+def _by_name(command):
+    """`/path/to/the/plugin/bin/nsit retire ...` (or `sh` it) is the plugin's own nsit: read it as `nsit retire ...`.
+    Only this plugin's own file counts, after links are followed; another program named nsit is just a command."""
+    m = OWN_PATH.match(command or "")
+    if not m:
+        return command
+    try:
+        same = os.path.realpath(m.group(1)) == os.path.realpath(OWN_BIN)
+    except (OSError, ValueError):
+        same = False
+    return "nsit" + command[m.end(1):] if same else command
+
+
 def _words(command):
     """The words of a command that is one plain `nsit` call and nothing else, or None."""
+    command = _by_name(command)
     if not NSIT_START.match(command or ""):
         return None
     text = plain(STDERR_TO_STDOUT.sub("", command))
