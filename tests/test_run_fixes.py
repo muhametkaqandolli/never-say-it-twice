@@ -133,6 +133,37 @@ class FullPath(unittest.TestCase):
                 self.assertFalse(own.own_call(command))
 
 
+class OnlyLooked(unittest.TestCase):
+    """Asked a question, Haiku looked around with `ls ...; cat .npmrc 2>/dev/null`, which failed because .npmrc
+    isn't there. The Stop hook paired it with a later grep and held the turn, and Haiku kept a rule about it."""
+
+    LOOKED = ("ls -la && echo --- && cat package.json | head -80; echo --- && ls .npmrc .github 2>/dev/null; "
+              "cat .npmrc 2>/dev/null")
+
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD)
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_look_around_that_found_nothing_is_no_lesson(self):
+        note = self.p.hook("PostToolUseFailure", session_id="s", tool_name="Bash", tool_input={"command": self.LOOKED},
+                           error="Exit code 1\ntotal 412\n-rw-r--r-- 1 me me 384 Dec  8 19:51 .gitignore")
+        self.assertIsNone(note)
+        self.p.hook("PostToolUse", session_id="s", tool_name="Bash",
+                    tool_input={"command": "grep -nE 'npm|pnpm' README.md CLAUDE.md; ls .claude"},
+                    tool_response={"stdout": "README.md:8: npm", "stderr": "", "interrupted": False})
+        out = self.p.hook("Stop", session_id="s", stop_hook_active=False)
+        self.assertFalse(out and out.get("decision") == "block", out)
+
+    def test_a_command_that_runs_something_is_still_one(self):
+        from nsit import failures
+        for command in ("npm test", "git log origin/master..HEAD", "for f in a b; do npm test $f; done",
+                        "TOKEN=$(grep x .env) && curl -u a:b http://x"):
+            with self.subTest(command=command):
+                self.assertFalse(failures.only_looked(command))
+
+
 class SimilarSaysWhatToDo(unittest.TestCase):
     """Haiku ran `nsit similar`, found the person's shadcn line, and kept nothing, though the prompt gave the
     reason the line lacks: `similar` listed the line and said no more."""
@@ -226,6 +257,14 @@ class KeepsFailing(unittest.TestCase):
                                    error="fatal: no upstream configured for branch 'master'"))
         self.assertIn("saved this failed command as f3", note)
         self.assertIn("give it `--failure f2` instead", note)
+
+    def test_the_same_failure_inside_a_chain_still_keeps_failing(self):
+        # Haiku's chain began with `git branch -vv`, so the failure was keyed on git branch and never matched.
+        note = context(self.p.hook(
+            "PostToolUseFailure", session_id="third", tool_name="Bash",
+            tool_input={"command": 'git branch -vv; echo "---"; git log origin/master..HEAD --oneline 2>&1'},
+            error="* master 5dbc12c Merge pull request #20\n---\n" + NO_ORIGIN))
+        self.assertIn("keeps failing", note)
 
     def test_another_session_gets_no_such_line(self):
         note = context(self.p.hook("PostToolUseFailure", session_id="other", tool_name="Bash",

@@ -59,14 +59,34 @@ def program(command):
     return ""
 
 
-def key(command):
-    """A short signature, so the same command failing in two sessions can be told apart from a new one."""
+def key(command, error=""):
+    """A short signature, so the same command failing in two sessions can be told apart from a new one.
+
+    In a chain it is the step the error points at, when one does: `git branch -vv; git log origin/master..HEAD`
+    failed on the git log, whose argument git quotes back. Keyed on the first step, Haiku's chain never matched
+    the same git log failing in an earlier session, so no session was told it keeps failing."""
+    steps = []
     for part in re.split(r"&&|\|\||;|\|", command or ""):
         tokens = [t for t in part.split() if not re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", t) and t != "sudo"]
         if tokens and tokens[0] != "cd":
             plain = [os.path.basename(tokens[0])] + [t for t in tokens[1:] if not t.startswith("-")]
-            return " ".join(plain[:3]).lower()
-    return ""
+            steps.append((plain, " ".join(plain[:3]).lower()))
+    if not steps:
+        return ""
+    text = str(error or "")
+    best, score = steps[0][1], 0
+    for plain, signature in steps if len(steps) > 1 and text else ():
+        if plain[0] in PRINTS_ONLY:
+            continue
+        args = [t.strip("'\"") for t in plain[1:]]
+        points = sum(2 for a in args if len(a) >= 3 and re.search(r"['`\"]%s['`\"]" % re.escape(a), text))
+        points += sum(1 for a in args[1:] if len(a) >= 4 and a in text)
+        if points > score:
+            best, score = signature, points
+    return best
+
+
+PRINTS_ONLY = {"echo", "printf", "true", ":"}
 
 
 # ---- a failure a chain hid: `git diff main...HEAD 2>&1; echo "exit: $?"` exits 0, so no failure hook runs ----
@@ -124,8 +144,30 @@ def looks_like_missing_file(error):
 
 
 def no_lesson(item):
-    """A failure that says nothing about how the project runs: the code is wrong, or a file isn't there."""
-    return bool(item.get("code") or item.get("missing"))
+    """A failure that says nothing about how the project runs: the code is wrong, a file isn't there, or a
+    command that only looked around (ls, cat, grep) found nothing."""
+    return bool(item.get("code") or item.get("missing") or item.get("looked"))
+
+
+# Words that start a step of an `if` or a loop, and what only tests or moves around: none of them runs the project.
+KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
+LOOKS = READERS | {"cd", "pwd", "test", "[", "[[", "true", "which", "type", "x", "fi", "done", "}", "esac"}
+
+
+def only_looked(command):
+    """True when every command in it only reads or prints (`ls a; cat .npmrc`, `grep -r foo src`): when such a
+    command fails, a file or a match wasn't there. Haiku kept "don't ls files that don't exist" from one."""
+    from .shell import simple_commands  # a command inside $(...) is listed on its own; "x" stands in for it
+    found = simple_commands(command or "")
+    if not found:
+        return False
+    for step in found:
+        words = step.split()
+        while words and words[0] in KEYWORDS:
+            words = words[1:]
+        if words and os.path.basename(words[0]) not in LOOKS:
+            return False
+    return True
 
 
 def alike(failed, worked, error=""):
@@ -218,10 +260,12 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
         fid = "f%d" % data["next_id"]
         data["next_id"] += 1
         item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
-                "command": redactor.text(one_line(command))[:300], "key": key(command),
+                "command": redactor.text(one_line(command))[:300], "key": key(command, error),
                 "error": error_text(redactor.text(str(error or ""))), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
+        elif not item["code"] and only_looked(command):
+            item["looked"] = True
         missing, instead = base_branch_instead(root, command, item["error"])
         if instead:
             item["instead"] = {"missing": missing, "base": instead}
