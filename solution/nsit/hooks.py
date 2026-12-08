@@ -12,7 +12,7 @@ import re
 import sys
 
 from .redact import Redactor
-from .util import STATE_DIR, now_iso, project_root, session_key
+from .util import STATE_DIR, now_iso, one_line, project_root, session_key
 
 
 class _Lazy:
@@ -372,13 +372,18 @@ def stop(data, root):
     elif pending and pending.get("reason"):
         # Haiku kept Ana's date rule with no --why and passed over nsit's "no reason given" note, though the prompt
         # said why (customers misread the dates). A rule kept with its reason is followed better.
-        bare = [rec["id"] for rec in index.active() if not rec.get("why") and rec.get("origin") != "person"
+        bare = [rec for rec in index.active() if not rec.get("why") and rec.get("origin") != "person"
                 and _number(rec["id"]) > pending.get("last_id", 10 ** 9)]
         if bare:
+            # Held once, Haiku answered "you didn't give a reason": it took the cause, a sentence of its own, for
+            # background. So the hold quotes the prompt (saved as the rule's source, through the secret filter).
+            said = (bare[0].get("source") or {}).get("text") or ""
             reasons.append(
-                "never-say-it-twice: %s was kept this turn with no reason. If the person said why, in any words, keep "
-                "it with the rule: `nsit replace %s --why '<their reason, as they put it>'`. If they gave none, finish."
-                % (", ".join(bare), bare[0]))
+                "never-say-it-twice: %s was kept this turn with no reason.%s A reason is often a sentence of its own, "
+                "with no \"because\": the problem the rule prevents (\"customers misread the dates\", \"the build broke\"). "
+                "If the person said one, keep it with the rule in their words: `nsit replace %s --why '...'`. If they "
+                "gave none, finish." % (", ".join(r["id"] for r in bare),
+                                        (" It came from: %s." % one_line(said)[:400]) if said else "", bare[0]["id"]))
     if found:
         reasons.append(failures.stop_reason(found))
     reasons += left

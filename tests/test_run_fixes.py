@@ -90,6 +90,7 @@ class Hooks(unittest.TestCase):
         out = self.p.hook("Stop", session_id="s", stop_hook_active=False)
         self.assertEqual(out["decision"], "block")
         self.assertIn("r1 was kept this turn with no reason", out["reason"])
+        self.assertIn("customers misread return dates", out["reason"])  # the prompt, quoted back
         self.assertIn("`nsit replace r1 --why '", out["reason"])
 
         self.p.hook("UserPromptSubmit", session_id="t", prompt="From now on never push on Fridays, because deploys run.")
