@@ -4,7 +4,7 @@ echo, a grep pattern, a heredoc) is never a break. A lesson from a failure can b
 
 import unittest
 
-from tests.helpers import Project
+from tests.helpers import Project, git
 
 from nsit import failures as F
 from nsit import shell as S
@@ -104,6 +104,30 @@ class BlockFromAFailure(unittest.TestCase):
             "command": "git log --oneline master..HEAD; echo ---; git log --oneline main..HEAD 2>&1"})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": "cat src/main.tsx"}))
+
+    def test_a_missing_base_branch_is_a_known_lesson_when_the_repo_has_one_other(self):
+        git(self.p.root, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.p.root, "branch", "-M", "master")
+        out = self.p.hook("PostToolUse", session_id="s9", tool_name="Bash",
+                          tool_input={"command": 'git log --oneline main..HEAD 2>&1; echo "exit: $?"'},
+                          tool_response={"stdout": NO_MAIN.replace("main...HEAD", "main..HEAD") + "\nexit: 128",
+                                         "stderr": "", "interrupted": False})
+        note = out["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("`master` is its only base branch", note)
+        self.assertIn("keep `Use master, not main, as the base branch` now", note)
+        stop = self.p.hook("Stop", session_id="s9", stop_hook_active=False)  # no fix was tried: still held
+        self.assertEqual(stop["decision"], "block")
+        self.assertIn("this repo has no `main` branch", stop["reason"])
+        self.assertNotIn("Skip it only", stop["reason"])
+
+    def test_no_lesson_is_assumed_when_the_repo_has_two_base_branches(self):
+        git(self.p.root, "commit", "-q", "--allow-empty", "-m", "base")
+        git(self.p.root, "branch", "-M", "master")
+        git(self.p.root, "branch", "develop")
+        out = self.p.hook("PostToolUseFailure", session_id="s9", tool_name="Bash",
+                          tool_input={"command": "git log --oneline main..HEAD"}, error=NO_MAIN)
+        self.assertNotIn("only base branch", out["hookSpecificOutput"]["additionalContext"])
+        self.assertIsNone(self.p.hook("Stop", session_id="s9", stop_hook_active=False))
 
     def test_a_pattern_that_misses_the_failed_command_is_pointed_out(self):
         code, out, err = self.p.run("add", "--rule", "Use master, not main, as the base branch", "--why",

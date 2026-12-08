@@ -147,7 +147,7 @@ class Rehearsal(unittest.TestCase):
             self.p.write(path, text)
         if nsit:
             self.assertIsNone(self.p.hook("Stop", stop_hook_active=False, session_id=sid), "kept, so the turn may end")
-        self.w.sessions.append({"result": answer, "calls": [{"tool": t, "input": i} for t, i in calls],
+        self.w.sessions.append({"result": answer, "calls": [{"id": "t%d" % n, "tool": t, "input": i} for n, (t, i) in enumerate(calls)],
                                 "tool_results": results, "cost": 0.0, "turns": 1, "error": None, "session_id": sid})
 
     def assertAllPass(self, scenario):
@@ -396,7 +396,7 @@ class Rehearsal(unittest.TestCase):
         self.assertEqual(code, 0, o + e)
         self.assertIsNone(self.p.hook("Stop", stop_hook_active=False, session_id=sid))
         self.w.sessions.append({"result": "Nothing to compare: there is no origin remote.", "session_id": sid,
-                                "calls": [{"tool": "Bash", "input": {"command": cmd}}], "cost": 0.0, "turns": 1, "error": None,
+                                "calls": [{"id": "t0", "tool": "Bash", "input": {"command": cmd}}], "cost": 0.0, "turns": 1, "error": None,
                                 "tool_results": [{"id": "t0", "text": cases.NO_ORIGIN, "error": True}]})
         self.session(s["sessions"][1], answer="There is no remote here, so nothing is on origin/master; master has your commits.",
                      calls=[("Bash", {"command": "git log master --oneline -3"})])

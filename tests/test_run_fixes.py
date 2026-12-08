@@ -70,6 +70,30 @@ class Hooks(unittest.TestCase):
                                                            tool_input={"command": "ls supabase/migrations"})))
 
 
+class OutOfScope(unittest.TestCase):
+    def setUp(self):
+        self.p = Project(claude_md=CLAUDE_MD, files={"src/pages/PublicBookingPage.tsx": "x\n",
+                                                     "src/components/public/Hero.tsx": "x\n"})
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_folder_rule_that_names_a_file_elsewhere_says_so(self):
+        code, out, err = self.p.run("add", "--rule", "Show dates on the public booking page as dd.MM.yyyy", "--why",
+                                    "customers misread return dates", "--paths", "src/components/public/**")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('names "public booking page", and `src/pages/PublicBookingPage.tsx` is outside', out)
+        self.assertIn("nsit move r1 --paths 'src/components/public/**,src/pages/PublicBookingPage.tsx'", out)
+        code, out, err = self.p.run("move", "r1", "--paths", "src/components/public/**,src/pages/PublicBookingPage.tsx")
+        self.assertEqual(code, 0, out + err)
+
+    def test_a_rule_whose_file_is_in_scope_says_nothing(self):
+        code, out, err = self.p.run("add", "--rule", "Show dates on the public booking page as dd.MM.yyyy", "--why",
+                                    "customers misread return dates", "--paths", "src/pages/**")
+        self.assertEqual(code, 0, out + err)
+        self.assertNotIn("outside", out)
+
+
 class KeepsFailing(unittest.TestCase):
     def setUp(self):
         self.p = Project(claude_md=CLAUDE_MD)

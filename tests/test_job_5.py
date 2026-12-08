@@ -117,7 +117,8 @@ class OneFolder(unittest.TestCase):
     def test_only_a_rule_about_a_folder_is_a_candidate(self):
         items = scan(self.p)
         self.assertEqual([(it["kind"], it["refs"]) for it in items], [("one folder", ["CLAUDE.md:5"])])
-        self.assertEqual(items[0]["fix"], "nsit move CLAUDE.md:5 --paths 'src/components/ui/**'")
+        self.assertEqual(items[0]["fix"], "nsit move CLAUDE.md:5 --paths 'src/components/ui/**' "
+                                          "--leave '`src/components/ui/` holds the shadcn primitives'")
         self.assertFalse(items[0]["fix_now"])
 
     def test_session_start_raises_it_only_when_claude_md_is_too_long(self):

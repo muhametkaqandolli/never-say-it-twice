@@ -66,7 +66,8 @@ class Hook(unittest.TestCase):
         self.run_ok("git diff main...HEAD 2>&1 | head", NO_MAIN)
         self.run_ok("git diff master...HEAD 2>&1 | head", NO_MAIN.replace("main", "origin/main"))  # fails too
         self.assertEqual(len(self.saved()), 2)
-        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))  # two failures and no fix: nothing to ask
+        # Neither is the other's fix. (Stop may still ask for the lesson: this repo's only base branch is master.)
+        self.assertNotIn("worked", (self.p.hook("Stop", stop_hook_active=False) or {}).get("reason", ""))
 
     def test_a_chain_that_worked_says_nothing(self):
         self.assertIsNone(self.run_ok("npm run build 2>&1 | tail -3", "built in 2s"))

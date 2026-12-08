@@ -284,10 +284,26 @@ def _one_folder(root, files):
             continue
         folder = _folder_of(paths)
         if folder:
+            fix = "nsit move %s --paths %s" % (ref, _q(folder + "/**"))
+            said = _described(text)
+            if said:  # "`ui/` — the shadcn primitives; do not modify these": the description stays in CLAUDE.md
+                fix += " --leave %s" % _q(said)
             out.append({"kind": "one folder", "refs": [ref], "texts": [text], "fix_now": False,
                         "evidence": "%s is a rule only for `%s/`, but CLAUDE.md loads it in every session" % (ref, folder),
-                        "fix": "nsit move %s --paths %s" % (ref, _q(folder + "/**"))})
+                        "fix": fix})
     return out[:3]
+
+
+def _described(text):
+    """The part of a line that describes the project, ahead of the rule in it, or "" when the whole line is a rule."""
+    body = re.sub(r"^\s*[-*+]\s+", "", text or "").strip()
+    clauses = re.split(r"\s*;\s+|(?<=[^.\s]\.)\s+", body)
+    lead = []
+    for clause in clauses:
+        if DIRECTIVE.search(clause):
+            break
+        lead.append(clause.rstrip(" .;"))
+    return "; ".join(c for c in lead if c) if 0 < len(lead) < len(clauses) else ""
 
 
 def _long(root, files):

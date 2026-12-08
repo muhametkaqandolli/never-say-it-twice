@@ -17,6 +17,7 @@ what works instead, or else what not to do here and why.
 
 import os
 import re
+import subprocess
 
 from .own import only_nsit, unquoted
 from .state import STATE, read_json, write_json
@@ -221,6 +222,9 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
                 "error": redactor.text(error_text(error)), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
+        missing, instead = base_branch_instead(root, command, item["error"])
+        if instead:
+            item["instead"] = {"missing": missing, "base": instead}
         before = [f for f in data["items"] if f.get("session") != sid and same_failure(f, item)]
         if len({f.get("session") for f in before}) + 1 < REPEATS:
             before = []
@@ -298,7 +302,9 @@ def pairs(sess, revision):
         fixes = sorted(((alike(f["command"], l["command"], f.get("error")), l["command"]) for l in later
                         if int(l.get("seq") or 0) > int(f.get("seq") or 0)), reverse=True)
         fixes = [cmd for score, cmd in fixes if score >= RELATED]
-        if fixes or f.get("repeats"):  # a command that keeps failing is worth an instruction even with no fix
+        # A command that keeps failing is worth an instruction even with no fix, and so is a missing base branch
+        # when the repo has exactly one other: the lesson is known without trying it.
+        if fixes or f.get("repeats") or f.get("instead"):
             found.append((f, fixes[:2]))
     return found
 
@@ -339,15 +345,43 @@ def failure_note(item):
     return note
 
 
+RANGE = re.compile(r"(?:^|\s)([\w./-]+?)\.\.\.?HEAD\b")
+BASES = ("main", "master", "trunk", "develop")
+
+
+def base_branch_instead(root, command, error):
+    """(missing, base) when a range names a base branch this repo doesn't have and exactly one other base branch
+    exists: `main..HEAD` in a repo whose only base is `master`. The lesson is then known before any fix is tried."""
+    m = RANGE.search(command or "")
+    if not m or "unknown revision" not in (error or "") or m.group(1) not in BASES:
+        return None, None
+    have = []
+    for b in BASES:
+        try:
+            ok = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "-q", "refs/heads/" + b],
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return None, None
+        if ok:
+            have.append(b)
+    return (m.group(1), have[0]) if m.group(1) not in have and len(have) == 1 else (None, None)
+
+
 def block_hint(item):
     """Ask for a block on the form that failed, when it names something this repo doesn't have."""
-    m = re.search(r"(?:^|\s)([\w./-]+?)\.\.\.?HEAD\b", item.get("command") or "")
+    m = RANGE.search(item.get("command") or "")
     if not m or "unknown revision" not in (item.get("error") or ""):
         return ""
     form = re.escape(m.group(1)) + r"\.\."
-    return (" A ref this repo doesn't have can never work here, so add `--pattern '%s' --block-first` to the same "
-            "command: a later session is stopped before it runs it, and told the rule. Match only that form, never a "
-            "bare word other commands use." % form)
+    known = ""
+    instead = item.get("instead")
+    if instead:
+        known = (" This repo has no `%(missing)s` branch, and `%(base)s` is its only base branch, so the lesson is "
+                 "already known: keep `Use %(base)s, not %(missing)s, as the base branch` now, before you answer, "
+                 "and use `%(base)s` for the request." % instead)
+    return (known + " A ref this repo doesn't have can never work here, so add `--pattern '%s' --block-first` to the "
+            "same command: a later session is stopped before it runs it, and told the rule. Match only that form, never "
+            "a bare word other commands use." % form)
 
 
 def _nth(n):
@@ -361,6 +395,9 @@ def stop_reason(found):
         if fixes:
             lines.append("`%s` failed earlier in this session (%s: %s), and later `%s` worked."
                          % (f["command"][:160], f["id"], f["error"][:200] or "no error text", fixes[0][:160]))
+        elif f.get("instead") and not f.get("repeats"):
+            lines.append("`%s` failed in this session (%s): this repo has no `%s` branch, and `%s` is its only base "
+                         "branch." % (f["command"][:160], f["id"], f["instead"]["missing"], f["instead"]["base"]))
         else:
             repeated = True
             lines.append("`%s` keeps failing: it failed in this session (%s: %s) as it did before (%s), and nothing "
@@ -373,6 +410,8 @@ def stop_reason(found):
            "different here is a fact about this project, and the next session will run the same command.")
     if repeated:
         why += " A command that failed the same way in an earlier session is never a one-off."
+        skip = ""
+    elif not any(fixes for _, fixes in found):  # a missing base branch: nothing to tell apart
         skip = ""
     else:
         skip = (" Skip it only when the two commands did different things, or the failure came from a typo or something "

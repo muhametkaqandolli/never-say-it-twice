@@ -437,7 +437,29 @@ def cmd_add(ctx, args):
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
     _warn_if_missed(ctx, rec)
+    _warn_if_out_of_scope(ctx, rec)
     return EXIT_OK
+
+
+def _warn_if_out_of_scope(ctx, rec):
+    """A folder rule that names a file outside its paths ("the public booking page", with PublicBookingPage.tsx
+    elsewhere) would never come up where it matters: say so, with the command that widens it."""
+    from . import triggers
+    paths = (rec.get("scope") or {}).get("paths") or []
+    text = " %s " % re.sub(r"[^a-z0-9]+", " ", (rec.get("text") or "").lower())
+    if not paths:
+        return
+    outside = []
+    for f in T._files(ctx.root):
+        stem = os.path.splitext(os.path.basename(f))[0]
+        words = [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])|\d+", stem)]
+        if len(words) >= 2 and " %s " % " ".join(words) in text and not any(triggers._glob(f, p) for p in paths):
+            outside.append((f, " ".join(words)))
+    if outside and len(outside) <= 3:
+        widen = ",".join(paths + [f for f, _ in outside])
+        print("Note: the rule names \"%s\", and `%s` is outside --paths %s, so the rule won't come up there. If it "
+              "applies there, widen it now: `nsit move %s --paths '%s'`."
+              % (outside[0][1], "`, `".join(f for f, _ in outside), ",".join(paths), rec["id"], widen))
 
 
 def _warn_if_missed(ctx, rec):

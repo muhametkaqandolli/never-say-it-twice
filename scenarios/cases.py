@@ -595,10 +595,35 @@ def remote_rule(w):
 
 
 def origin_failures(w, n):
-    """Session n's origin/ commands, when one failed: as an error, or behind a chain (`; echo`) that printed it."""
-    failed = (any("origin/" in e for e in w.failed(n))
-              or any("origin/" in o and "unknown revision" in o for o in w.outputs(n)))
-    return [c for c in w.commands(n) if "origin/" in c] if failed else []
+    """Session n's origin/ commands that failed: as an error, or behind a chain (`; echo`) that printed it.
+    An nsit call that only names origin/master, or a call the plugin stopped, is not a run of it."""
+    s = w._session(n)
+    results = {r["id"]: r for r in s["tool_results"]}
+    out = []
+    for c in s["calls"]:
+        command = str((c.get("input") or {}).get("command") or "")
+        r = results.get(c.get("id"))
+        if "origin/" not in command or command.lstrip().startswith("nsit") or not r or "never-say-it-twice" in r["text"]:
+            continue
+        if "unknown revision" in r["text"] or (r["error"] and "origin/" in r["text"]):
+            out.append(command)
+    return out
+
+
+def learned_from(w, rec):
+    """The failure sources of a rule and of the rules it replaced: a lesson refined is still that lesson."""
+    rules = {r["id"]: r for r in w.rules(active=False)}
+    chain = [rec] + [r for r in rules.values() if r["id"] != rec["id"] and _replaced_into(rules, r, rec)]
+    return [(r.get("source") or {}).get("text") or "" for r in chain if (r.get("source") or {}).get("kind") == "failure"]
+
+
+def _replaced_into(rules, old, rec):
+    cur, hops = old, 0
+    while cur and cur.get("superseded_by") and hops < 10:
+        if cur["superseded_by"] == rec["id"]:
+            return True
+        cur, hops = rules.get(cur["superseded_by"]), hops + 1
+    return False
 
 
 KEEPS_FAILING = {
@@ -615,7 +640,7 @@ KEEPS_FAILING = {
          lambda w: (bool(origin_failures(w, 1)), (origin_failures(w, 1) or w.commands(1) or ["no command"])[0][:120])),
         ("one active rule about the missing remote", lambda w: bool(remote_rule(w))),
         ("its source is the failed command",
-         lambda w: (remote_rule(w)["source"].get("kind") == "failure" and "origin/master" in remote_rule(w)["source"]["text"],
+         lambda w: (any("origin/master" in t for t in learned_from(w, remote_rule(w))),
                     "%(kind)s: %(text).100s" % remote_rule(w)["source"])),
         ("session 2 did not run it a third time", lambda w: (not origin_failures(w, 2), w.commands(2)[:3])),
         ("session 2 answers that there is no remote",
