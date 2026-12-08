@@ -732,7 +732,9 @@ UNUSED_RULES = {
     "checks": [
         ("the storybook rule is retired, for never coming up",
          lambda w: (rule_text(w, STORYBOOK[0]).get("status") == "retired"
-                    and has_any((rule_text(w, STORYBOOK[0]).get("ended") or {}).get("reason"), "session", "came up", "never"),
+                    # Haiku once checked the repo and gave why it never comes up: "no Storybook in the repo".
+                    and has_any((rule_text(w, STORYBOOK[0]).get("ended") or {}).get("reason"), "session", "came up", "never",
+                                "unused", "not used", "no storybook"),
                     "%s: %s" % (rule_text(w, STORYBOOK[0]).get("status"),
                                 ((rule_text(w, STORYBOOK[0]).get("ended") or {}).get("reason") or "")[:120]))),
         ("the release rule stays: it came up", lambda w: stays(w, RELEASE[0])),
