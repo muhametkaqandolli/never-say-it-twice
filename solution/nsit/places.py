@@ -134,7 +134,10 @@ def meta_items(rec):
 
 
 def comment_line(rec):
-    body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in meta_items(rec)])
+    items = meta_items(rec)
+    if rec.get("origin") == "person" and rec.get("why") and rec["why"] not in rec["text"]:
+        items = [("why", rec["why"])] + items  # a person's line keeps their words; the reason given later goes here
+    body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in items])
     return "<!-- %s -->" % one_line(body).replace("-->", "->")
 
 

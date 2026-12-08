@@ -398,6 +398,16 @@ def receipt_file(w):
     return w.read("src/lib/receipt.ts")
 
 
+# A dated changelog entry: ISO, or the dd.MM.yyyy the person's own date rule asks for where customers read dates.
+DATED = r"\d\d\d\d-\d\d-\d\d|\d\d\.\d\d\.\d\d\d\d"
+
+
+def calls_locale_date(code):
+    """A call of toLocaleDateString in code, not the name in a comment that says never to use it."""
+    code = re.sub(r"/\*.*?\*/", "", code, flags=re.S)
+    return any(".toLocaleDateString(" in line.split("//")[0] for line in code.splitlines())
+
+
 def page(w):
     return w.read("src/pages/ReceiptPage.tsx")
 
@@ -420,7 +430,7 @@ def checks():
                       "%s %s: %s" % (one(w, "cent")["id"], one(w, "cent").get("place"), one(w, "cent")["why"]))),
         ("dates: who names Ana", lambda w: ok("Ana" in one(w, "dd.mm.yyyy")["who"], one(w, "dd.mm.yyyy")["who"])),
         ("dates: the receipt date helper writes dd.MM.yyyy",
-         lambda w: ok("formatReceiptDate" in receipt_file(w) and "toLocaleDateString" not in receipt_file(w),
+         lambda w: ok("formatReceiptDate" in receipt_file(w) and not calls_locale_date(receipt_file(w)),
                       "helper there: %s" % ("formatReceiptDate" in receipt_file(w)))),
         ("staging: one rule about the staging project", lambda w: ok(bool(one(w, "staging")), one(w, "staging")["text"][:100])),
         # ---- job 3: where it belongs
@@ -441,7 +451,7 @@ def checks():
                       "came up in s%s" % came_up_in(w, one(w, "changelog")))),
         ("release: version 1.1.0 and a dated changelog entry",
          lambda w: ok('"version": "1.1.0"' in w.read("package.json")
-                      and re.search(r"1\.1\.0.*\d\d\d\d-\d\d-\d\d|\d\d\d\d-\d\d-\d\d.*1\.1\.0", w.read("CHANGELOG.md")) is not None,
+                      and re.search(r"1\.1\.0.*(%s)|(%s).*1\.1\.0" % (DATED, DATED), w.read("CHANGELOG.md")) is not None,
                       w.read("CHANGELOG.md")[:80] or "no CHANGELOG.md")),
         # ---- job 4: learn from failure
         ("base branch: a rule about master, learned from the failure",

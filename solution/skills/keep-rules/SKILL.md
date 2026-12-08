@@ -67,7 +67,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 
 ## 5. Other commands
 
-- `nsit break <id or FILE:LINE> --correction --what "used npm install"`: the person corrected something done against a rule. When the break shows in a command or a path, add `--tool` and `--pattern` in the same call, without asking first, so the hooks block the next one. A line a person wrote gets an id first; point at the rule's own line (`grep -n` finds it), never a heading.
+- `nsit break <id or FILE:LINE> --correction --what "used npm install" --why "<the reason they gave>"`: the person corrected something done against a rule. A rule without a reason takes it from `--why`. `nsit why <id or FILE:LINE> '<reason>'` gives one to a rule kept without it. When the break shows in a command or a path, add `--tool` and `--pattern` in the same call, without asking first, so the hooks block the next one. A line a person wrote gets an id first; point at the rule's own line (`grep -n` finds it), never a heading.
 - `nsit enforce r3 --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
 - `nsit guard --install`: only when the person asks for a commit or CI check. It writes `.claude/never-say-it-twice/guard.py` from the rules' path and content patterns, and a git pre-commit hook that runs it. The plugin keeps the script up to date as rules change.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.

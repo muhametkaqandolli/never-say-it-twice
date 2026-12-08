@@ -258,6 +258,15 @@ def _folder_of(paths):
     return common or None
 
 
+def _names_command(text):
+    """True when a backticked span is a command (`supabase db reset`, `npm install`), not a path."""
+    for tick in re.findall(r"`([^`\n]+)`", text):
+        words = tick.split()
+        if len(words) > 1 and "/" not in words[0] and not words[0].startswith("."):
+            return True
+    return False
+
+
 def _one_folder(root, files):
     code = ST.Code(root)
     out = []
@@ -266,6 +275,8 @@ def _one_folder(root, files):
             continue  # a nested CLAUDE.md or a rules file is already scoped to its folder
         if not DIRECTIVE.search(text):
             continue  # a fact for orientation belongs where every session reads it
+        if _names_command(text):
+            continue  # "apply migrations with `supabase migration up`" is about running a command, anywhere
         paths = [v for k, v in ST.refs_in(text) if k == "path" and code.exists(v)]
         # A line that names a file ("calls go through `src/lib/api.ts`") says what to use everywhere; only a
         # line about a folder ("never edit `src/components/ui/`") is a rule for working in that folder.

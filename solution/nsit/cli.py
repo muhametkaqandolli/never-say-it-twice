@@ -144,7 +144,43 @@ def _source(args, root):
         return {"kind": "conversation", "text": "said in the session; no quote was given"}
     if kind == "commit":
         text = re.sub(r"\b([0-9a-f]{12})[0-9a-f]{28}\b", r"\1", text)  # a short hash is enough
+    if kind in (None, "prompt", "correction"):
+        last = R.load_last_prompt(root)
+        rule = clean_text(getattr(args, "rule", None)) or ""
+        if last and _DESCRIBES.search(text) and not _quoted_from(text, last) and _shares_words(rule, last):
+            # "the user's instruction (secret omitted)" describes the prompt instead of quoting it. The person's
+            # own words are the source; the secret filter takes the secret out, as it does for every source.
+            return {"kind": kind or "prompt", "text": clean_text(last)}
     return {"kind": kind or "prompt", "text": text}
+
+
+_WORD = re.compile(r"[a-z][a-z0-9_.-]{2,}")
+_COMMON = {"the", "and", "for", "with", "not", "never", "always", "use", "this", "that", "from", "into", "are",
+           "any", "every", "before", "after", "our", "its", "you", "your", "all", "but", "only", "when", "here"}
+_QUOTES = re.compile("[\"'`“”‘’]")
+# Words that describe a prompt rather than quote it: "the user's instruction in this session (secret omitted)".
+_DESCRIBES = re.compile(r"\b(?:user|person|instruction|omitted|redacted|removed|session|request|prompt|asked|said)\b",
+                        re.I)
+
+
+def _squash(text):
+    return re.sub(r"\s+", " ", _QUOTES.sub("", text)).strip().lower()
+
+
+def _quoted_from(text, prompt):
+    """True when every piece of text between ellipses is the person's own words, give or take spacing and case."""
+    whole = _squash(prompt)
+    pieces = [p for p in (_squash(x) for x in re.split("\\.\\.\\.|…", text)) if len(p) >= 8]
+    return bool(pieces) and all(p in whole for p in pieces)
+
+
+def _shares_words(rule, prompt):
+    """True when the rule plainly came from this prompt: at least half its words are in it."""
+    words = {w for w in _WORD.findall(rule.lower()) if w not in _COMMON}
+    if len(words) < 3:
+        return False
+    said = set(_WORD.findall(prompt.lower()))
+    return len(words & said) * 2 >= len(words)
 
 
 def _anchors(root, text, given):
@@ -520,9 +556,12 @@ def _adopt_if_line(ctx, rec, line):
 
 def cmd_break(ctx, args):
     rec, line = ctx.resolve(args.ref)
+    why = clean_text(getattr(args, "why", None))
     rec = _adopt_if_line(ctx, rec, line)
     if rec.get("status") != "active":
         raise Fail("%s is %s; nothing to break" % (rec["id"], rec["status"]))
+    if why and why.lower() != "not given":
+        rec["why"] = ctx.redactor.text(why)
     what = clean_text(args.what) or "not described"
     rec.setdefault("breaks", []).append({
         "when": now_iso(), "what": ctx.redactor.text(what), "kind": "correction" if args.correction else "action"})
@@ -548,12 +587,34 @@ def cmd_break(ctx, args):
                   "--content '<regex>')" % rec["id"])
     _print_changes(ctx, "Counted break %d of %s: %s" % (n, rec["id"], rec["text"]))
     print(status)
+    if not rec.get("why"):
+        print("%s has no reason, so a reader can't tell why it holds. If the person gave one (a correction usually "
+              "does), add it now: nsit why %s '<the reason, in their words>'" % (rec["id"], rec["id"]))
+    return EXIT_OK
+
+
+def cmd_why(ctx, args):
+    """Give a rule its reason: a line a person wrote, or a rule kept before the reason was known."""
+    rec, line = ctx.resolve(args.ref)
+    rec = _adopt_if_line(ctx, rec, line)
+    if rec.get("status") != "active":
+        raise Fail("%s is %s" % (rec["id"], rec["status"]))
+    why = clean_text(args.reason)
+    if not why:
+        raise Fail("give the reason, in the person's words")
+    rec["why"] = ctx.redactor.text(why)
+    ctx.changes += P.refresh(ctx.files, rec)
+    ctx.save()
+    _print_changes(ctx, "%s now says why: %s" % (rec["id"], rec["why"]))
     return EXIT_OK
 
 
 def cmd_enforce(ctx, args):
     rec, line = ctx.resolve(args.ref)
+    why = clean_text(getattr(args, "why", None))
     rec = _adopt_if_line(ctx, rec, line)
+    if why and not rec.get("why"):
+        rec["why"] = ctx.redactor.text(why)
     if not (args.pattern or args.content):
         raise Fail("--pattern (a command or path) or --content (a line an edit adds) is required")
     enforce = _enforce_from(args)
@@ -1037,6 +1098,7 @@ def build_parser():
     p.add_argument("ref", help="rule id or FILE:LINE (a line a person wrote is adopted first)")
     p.add_argument("--what", help="what was done against the rule")
     p.add_argument("--correction", action="store_true", help="the person corrected Claude")
+    p.add_argument("--why", help="the reason the person gave; a rule kept without one gets it")
     p.add_argument("--tool")
     p.add_argument("--pattern")
     p.add_argument("--content")
@@ -1044,12 +1106,18 @@ def build_parser():
     p.add_argument("--json")
     p.set_defaults(func=cmd_break)
 
+    p = sub.add_parser("why", help="give a rule its reason, when it was kept without one")
+    p.add_argument("ref", help="rule id or FILE:LINE (a line a person wrote is adopted first)")
+    p.add_argument("reason", help="the reason, in the person's words")
+    p.set_defaults(func=cmd_why)
+
     p = sub.add_parser("enforce", help="give a rule a pattern the hooks check")
     p.add_argument("ref")
     p.add_argument("--tool")
     p.add_argument("--pattern", help="regex for the command (Bash) or the path (Edit)")
     p.add_argument("--content", help="regex for a line an edit adds")
     p.add_argument("--block-first", dest="block_first", action="store_true")
+    p.add_argument("--why", help="the reason, when the rule has none yet")
     p.add_argument("--json")
     p.set_defaults(func=cmd_enforce)
 

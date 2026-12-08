@@ -61,7 +61,8 @@ def nudge(cue, correction, related):
     ]
     if correction:
         lines.append("A correction of something done against a kept rule is counted with "
-                     "`nsit break <id or FILE:LINE> --correction --what \"...\"`. With --pattern it can be blocked next time.")
+                     "`nsit break <id or FILE:LINE> --correction --what \"...\" --why \"<their reason>\"`. With --pattern it can be "
+                     "blocked next time.")
     if related:
         lines.append("Rules already kept that look related: " + "; ".join(
             "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
