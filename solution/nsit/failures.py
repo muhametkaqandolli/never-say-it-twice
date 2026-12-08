@@ -327,7 +327,18 @@ def failure_note(item):
                 % (item["command"][:160], _nth(n), _history(earlier), item["id"], item["id"]))
     return ("never-say-it-twice saved this failed command as %s. If a different command or way turns out to "
             "work, that is a fact about this project worth keeping: `nsit add --rule '...' --why '...' --failure %s` "
-            "records it with this failure as its source." % (item["id"], item["id"]))
+            "records it with this failure as its source.%s" % (item["id"], item["id"], block_hint(item)))
+
+
+def block_hint(item):
+    """Ask for a block on the form that failed, when it names something this repo doesn't have."""
+    m = re.search(r"(?:^|\s)([\w./-]+?)\.\.\.?HEAD\b", item.get("command") or "")
+    if not m or "unknown revision" not in (item.get("error") or ""):
+        return ""
+    form = re.escape(m.group(1)) + r"\.\."
+    return (" A ref this repo doesn't have can never work here, so add `--pattern '%s' --block-first` to the same "
+            "command: a later session is stopped before it runs it, and told the rule. Match only that form, never a "
+            "bare word other commands use." % form)
 
 
 def _nth(n):
@@ -360,7 +371,7 @@ def stop_reason(found):
     return ("never-say-it-twice: %s Keep what it taught, so the next session does not fail the same way: "
             "`nsit add --rule 'Use ..., not ...' --why '<what fails and why>' --failure %s`, or, when nothing works, "
             "what not to do: `nsit add --rule 'Do not run ... here; ...' --failure %s` (or `nsit replace` if a kept "
-            "rule says otherwise). %s%s" % (" ".join(lines), fid, fid, why, skip))
+            "rule says otherwise). %s%s%s" % (" ".join(lines), fid, fid, why, skip, block_hint(found[0][0])))
 
 
 def source_of(item):

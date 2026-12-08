@@ -436,7 +436,26 @@ def cmd_add(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
+    _warn_if_missed(ctx, rec)
     return EXIT_OK
+
+
+def _warn_if_missed(ctx, rec):
+    """A pattern for a lesson from a failure should stop the command that failed; say so when it wouldn't."""
+    from . import shell
+    e = rec.get("enforce") or {}
+    fid = (rec.get("source") or {}).get("failure")
+    if not (e.get("pattern") and fid and (e.get("tool") or "Bash") in ("Bash", "*")):
+        return
+    item = F.get(ctx.root, fid)
+    try:
+        missed = item and shell.matches(e["pattern"], item["command"]) is None
+    except re.error:
+        return
+    if missed:
+        print("Note: --pattern '%s' doesn't match `%s`, the command this rule was learned from, so the hooks "
+              "wouldn't stop it. Change it with `nsit enforce %s --pattern '<regex for the form that failed>'`."
+              % (e["pattern"], item["command"][:120], rec["id"]))
 
 
 def cmd_replace(ctx, args):
@@ -625,6 +644,7 @@ def cmd_enforce(ctx, args):
     ctx.changes += P.refresh(ctx.files, rec)
     ctx.save()
     _print_changes(ctx, "%s is now checked: %s" % (rec["id"], R.enforce_label(rec)))
+    _warn_if_missed(ctx, rec)
     return EXIT_OK
 
 

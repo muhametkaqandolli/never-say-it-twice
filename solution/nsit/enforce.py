@@ -11,6 +11,7 @@ import re
 
 from . import places as P
 from . import rules as R
+from . import shell
 from .own import only_nsit, runs_nsit, unquoted
 from .redact import Redactor
 from .util import locked, now_iso, one_line, read_text
@@ -72,7 +73,10 @@ def _found(rec, tool, text, added):
     if not (e.get("pattern") or e.get("content")) or not tool_matches(e.get("tool"), tool):
         return None
     try:
-        if e.get("pattern") and re.search(e["pattern"], text) is None:
+        if e.get("pattern") and tool == "Bash":
+            if shell.matches(e["pattern"], text) is None:  # each command the shell runs, not text that is data
+                return None
+        elif e.get("pattern") and re.search(e["pattern"], text) is None:
             return None
         if e.get("content"):
             line = next((l for l in added if re.search(e["content"], l)), None)
