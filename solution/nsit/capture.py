@@ -121,4 +121,10 @@ def nudge(cue, correction, related):
     if related:
         lines.append("Rules already kept that look related: " + "; ".join(
             "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
+        lines.append(SAME_LINE % {"ref": related[0][0]})
     return "\n".join(lines)
+
+
+SAME_LINE = ("If `%(ref)s` already says this, keep it once: a reason or a scope the prompt gives that it lacks goes "
+             "with it through `nsit replace %(ref)s --why '...'` (or --paths). That keeps the line's own words as they "
+             "are and adds only what is new.")

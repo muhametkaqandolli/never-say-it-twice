@@ -165,6 +165,23 @@ class EndsInWords(unittest.TestCase):
         self.assertEqual(code, 0, out + err)
         self.assertIn("Next.js was decided", self.p.read(".claude/never-say-it-twice/archive.md"))
 
+    def test_a_rule_shown_with_its_end_and_left_active_holds_the_turn_once(self):
+        # Haiku saw "Decide to stay on Vite" next to the rule, said it had ended, and left it: "the decision is yours".
+        self.p.run("add", "--rule", "Add no new edge functions", "--until-text", "until we decide on the Next.js move",
+                   "--force")
+        commit(self.p, "Decide: stay on Vite, no Next.js move", **{"docs__adr.md": "Vite stays\n"})
+        self.assertIn("needs no new go-ahead", context(self.p.hook("SessionStart", source="startup", session_id="s2")))
+        out = self.p.hook("Stop", session_id="s2", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("`nsit retire r1 --reason", out["reason"])
+        self.assertIn('"we decide on the Next.js move"', out["reason"])
+        self.assertIsNone(self.p.hook("Stop", session_id="s2", stop_hook_active=False))  # once
+
+        commit(self.p, "Another change", **{"docs__more.md": "x\n"})
+        self.p.hook("SessionStart", source="startup", session_id="s3")
+        self.p.run("retire", "r1", "--reason", "the last commit decided against Next.js")
+        self.assertIsNone(self.p.hook("Stop", session_id="s3", stop_hook_active=False))  # retired: nothing to ask
+
 
 MOVED_MD = ("# Demo\n\n## Layout\n\nAdmin calls go through `adminEdge()` in `src/lib/admin-api.ts`, never fetch.\n\n"
             "- Run `npm run test:unit` before pushing.\n- Components live in `src/components/ui/`.\n"

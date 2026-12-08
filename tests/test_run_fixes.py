@@ -187,6 +187,17 @@ class SimilarSaysWhatToDo(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
+    def test_a_restated_rule_is_named_in_the_note_and_the_hold(self):
+        # Haiku read the line itself, kept nothing, and feared `nsit replace` would rewrite the line's words.
+        prompt = ("A reminder, and it's a standing rule: the shadcn components under src/components/ui/ are never "
+                  "edited by hand, because `npx shadcn add` overwrites them on every update. Nothing to change now.")
+        note = context(self.p.hook("UserPromptSubmit", session_id="s", prompt=prompt))
+        self.assertRegex(note, r"`nsit replace CLAUDE\.md:\d+ --why '\.\.\.'`")
+        self.assertIn("keeps the line's own words", note)
+        out = self.p.hook("Stop", session_id="s", stop_hook_active=False)
+        self.assertEqual(out["decision"], "block")
+        self.assertRegex(out["reason"], r"If `CLAUDE\.md:\d+` already says this")
+
     def test_a_line_with_no_reason_points_at_replace_why(self):
         _, out, _ = self.p.run("similar", "never edit the shadcn components under src/components/ui by hand")
         self.assertIn("Related rules:", out)

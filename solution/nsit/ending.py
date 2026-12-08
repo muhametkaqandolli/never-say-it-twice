@@ -303,5 +303,22 @@ def judged_note(found):
     for ref, text, end, log in found:
         parts.append('- %s: "%s"%s Commits since: %s.' % (ref, text, (" Ends: %s." % end) if end else "", " | ".join(log[:LOG_LINES])))
     parts.append("If one has ended, retire it with `nsit retire <id or FILE:LINE> --reason '<what in the log ended it>'`. "
-                 "If it still applies, leave it; it comes up again after the next commit.")
+                 "Whoever kept it set that end, so retiring it once the end has come does what they asked; it needs no "
+                 "new go-ahead, and the archive keeps it. If it still applies, leave it; it comes up again after the "
+                 "next commit.")
     return "\n".join(parts)
+
+
+def judge_again(root, index, ids):
+    """Stop's line for rules shown at session start with an end in words and still active: judged or not, once."""
+    left = [rec for rec in index.active() if rec["id"] in ids]
+    if not left:
+        return None
+    # Haiku saw the commit that ended a rule, said so, and left it for the person: "the decision is yours".
+    return ("never-say-it-twice: %s an end in words (%s), shown at session start next to commits that may have "
+            "ended %s, and %s still active. Whoever kept it set that end, so if the log shows it has come, retire it "
+            "now: `nsit retire %s --reason '<the commit that ended it>'`; that does what they asked and needs no new "
+            "go-ahead. If it still applies, say so in one line."
+            % (", ".join(r["id"] for r in left) + (" has" if len(left) == 1 else " have"),
+               "; ".join('"%s"' % _end_text(r) for r in left), "it" if len(left) == 1 else "them",
+               "it is" if len(left) == 1 else "they are", left[0]["id"]))

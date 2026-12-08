@@ -72,6 +72,11 @@ def session_start(data, root):
     found = ending.judged(root, files, index, mark=True, redactor=redactor)
     if found:
         notes.append(ending.judged_note(found))
+        kept = [ref for ref, _, _, _ in found if re.match(r"^r\d+$", ref)]  # kept rules only, not a person's lines
+        if kept:
+            sess = state.session(root, sid)
+            sess["judged"] = {"keys": kept, "revision": index.revision, "asked": False}
+            state.save_session(root, sid, sess, redactor)
     items = _stale_for_session(root, sid, files, index, redactor)
     if items:
         notes.append(stale.note(items))
@@ -151,8 +156,13 @@ def user_prompt_submit(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     sess = state.session(root, sid)
+    related = []
+    if found["strength"]:
+        related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
     if found["strength"] == "strong":
         sess["pending"] = {"cue": found["cue"], "revision": index.revision, "when": now_iso()}  # never the prompt itself
+        if related:
+            sess["pending"]["related"] = related[0][0]  # its ref only: the Stop hold names the line to keep it with
     else:
         sess.pop("pending", None)
     state.save_session(root, sid, sess, redactor)
@@ -164,7 +174,6 @@ def user_prompt_submit(data, root):
     if capture.asks_tidy(prompt):
         notes.append(capture.TIDY_NOTE)
     if found["strength"]:
-        related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
         note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
         who = capture.relayed(prompt)
         if who:
@@ -322,7 +331,14 @@ def stop(data, root):
         failures.mark_asked(sess)
     asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)
     left = _left_as_they_were(sess, root, files, index) if asked_now else []
-    if not (pending or found or asked_now):
+    judged = sess.get("judged") or {}
+    judge_now = bool(judged.get("keys")) and not judged.get("asked")
+    if judge_now:
+        judged["asked"] = True
+        if judged.get("revision") == revision:  # nothing was retired or kept since the session began
+            again = ending.judge_again(root, index, judged["keys"])
+            left = left + [again] if again else left
+    if not (pending or found or asked_now or judge_now):
         return None
     state.save_session(root, sid, sess, Redactor(root))
     if data.get("stop_hook_active"):
@@ -334,6 +350,9 @@ def stop(data, root):
             "was kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "
             "`nsit break --correction` for a correction), then finish. If it was a one-off request, end the turn "
             "with a one-line note saying so. %s" % (pending.get("cue", ""), capture.FILTERED))
+        if pending.get("related"):
+            # Haiku saw the person's line said it already and kept nothing, afraid a replace would change its words.
+            reasons.append(capture.SAME_LINE % {"ref": pending["related"]})
     if found:
         reasons.append(failures.stop_reason(found))
     reasons += left
