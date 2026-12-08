@@ -199,6 +199,7 @@ Rejected:
       - *What a rule can make the plugin do:* its text is never run, and its values reach `git` only under `refs/` or after `--`. A pattern can block a call, never run one. No rule can block the `nsit` call that takes it back (a new test retires a `.*` rule on Bash and on every tool). The guard carries patterns as string literals. A slow pattern ends at the hook's timeout, and a failed hook lets the call through.
     - The hook timeouts in the README were wrong (10 to 15 seconds); SessionEnd has 5.
   - **B. The top of the page:** the CI badge, the video link, and the results table updated to Tuesday's run (date, model, tries, cost).
+    - The CI badge is in since Tue 8 Dec, and the results table is updated. The video link waits for the upload (`docs/video-guide.md`, section 6). The badge shows to everyone once the repo is public.
   - **C. One line in "Limits":** rule ids count up, so two branches that each keep a rule conflict in `index.json`, and the fix is planned. Done Tue 8 Dec, with what the plugin does until the conflict is resolved: `nsit` refuses to write, and the hooks print the error and do nothing, so no rule blocks.
   - **D. A 10-second GIF at the top:** a rule kept, then blocking a call.
 - **Q14, more test coverage: A, then Haiku instead of Opus.** One try of each of the 17 scenarios on another model (`scenarios/run.py --model`). Proxify answered on Mon 7 Dec that the final round "may actually be haiku to sonnet, depending on the task complexity", so the tries moved from Opus to Haiku.

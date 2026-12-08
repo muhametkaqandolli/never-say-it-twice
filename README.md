@@ -1,5 +1,7 @@
 # never-say-it-twice
 
+[![tests](https://github.com/muhametkaqandolli/never-say-it-twice/actions/workflows/tests.yml/badge.svg)](https://github.com/muhametkaqandolli/never-say-it-twice/actions/workflows/tests.yml)
+
 A Claude Code plugin that learns your project while you work, so you never have to say a rule twice.
 
 Say it once in passing ("never run `supabase db reset`, it wipes the shared database") and the plugin keeps it as a **rule**: the rule, why, who said it, when, the words it came from, and where it applies. It then:
