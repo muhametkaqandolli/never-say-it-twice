@@ -30,6 +30,19 @@ class NotACue(unittest.TestCase):
                 self.assertIsNone(capture.classify(prompt)["strength"])
         self.assertEqual(capture.classify("Never mind that. We never use npm here.")["strength"], "strong")
 
+    def test_saying_it_happened_twice_is_a_correction(self):
+        # Haiku's second session got "That's the second time: npm install --force again." and saw no cue in it.
+        for prompt in ("That's the second time: npm install --force again. It hides the peer dependency conflicts.",
+                       "And again, npm install --force, twice now. It hides the peer dependency conflicts.",
+                       "That's the third time you ran it!"):
+            with self.subTest(prompt=prompt):
+                found = capture.classify(prompt)
+                self.assertEqual((found["strength"], found["correction"]), ("strong", True))
+        for prompt in ("Click the button twice now that the form loads.", "Run the tests a second time.",
+                       "That's the second time the CI runner timed out today, can you check the logs?"):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(capture.classify(prompt)["strength"])
+
     def test_a_tidy_request_is_seen(self):
         for prompt in ("Please tidy up CLAUDE.md with the plugin: fix anything said twice or out of date.",
                        "CLAUDE.md has got messy. Use the plugin to clean it.",

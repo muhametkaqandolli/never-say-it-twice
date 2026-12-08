@@ -20,6 +20,10 @@ CORRECTION = [
     r"\bi (?:told|asked) you\b", r"\bi said\b", r"\byou\b[^.?!]{0,40}\bagain\b", r"\bdon'?t do that again\b",
     r"\bthat'?s (?:wrong|not right|not what)\b",
     r"\bwhy did you\b", r"\bnot what i\b", r"\byou (?:keep|forgot|broke|ignored)\b",
+    # A complaint that it happened more than once: "that's the second time", "twice now", "the third time now".
+    # Only when the sentence stops there: "that's the second time the CI timed out" is about something else.
+    r"\bthat'?s the (?:second|third|fourth|\d+(?:nd|rd|th)) time(?:\s+(?:now|you\b[^.?!]*))?(?=\s*(?:[:;,.!?-]|$))",
+    r"\b(?:twice|two times|three times|the (?:second|third) time) now(?=\s*(?:[:;,.!?-]|$))",
 ]
 WEAK = [r"\bdon'?t\b", r"\bdo not\b", r"\bmust\b", r"\bshould(?:n'?t)?\b(?!\s+(?:i|we)\b)", r"\bprefer\b", r"\bavoid\b",
         r"\bbecause\b", r"\bonly\b", r"\bplease (?:use|keep)\b", r"\bconvention\b", r"\bpolicy\b"]
