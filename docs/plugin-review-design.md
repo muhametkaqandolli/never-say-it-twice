@@ -194,8 +194,12 @@ Rejected:
     - the plan-mode exception and the `systemMessage`;
     - what the secret filter catches, with Q2's new formats;
     - that text Claude reads could ask for a rule, and how the person sees it and takes it back.
+    - Done Tue 8 Dec. The README's Secrets, Model and network calls, and Permissions sections now sit under one Security heading, which adds two parts:
+      - *Text Claude reads can ask for a rule:* it isn't prevented. Every rule shows in the call and in the hook's message, records its source, shows in `git diff`, and waits for approval in plan mode.
+      - *What a rule can make the plugin do:* its text is never run, and its values reach `git` only under `refs/` or after `--`. A pattern can block a call, never run one. No rule can block the `nsit` call that takes it back (a new test retires a `.*` rule on Bash and on every tool). The guard carries patterns as string literals. A slow pattern ends at the hook's timeout, and a failed hook lets the call through.
+    - The hook timeouts in the README were wrong (10 to 15 seconds); SessionEnd has 5.
   - **B. The top of the page:** the CI badge, the video link, and the results table updated to Tuesday's run (date, model, tries, cost).
-  - **C. One line in "Limits":** rule ids count up, so two branches that each keep a rule conflict in `index.json`, and the fix is planned.
+  - **C. One line in "Limits":** rule ids count up, so two branches that each keep a rule conflict in `index.json`, and the fix is planned. Done Tue 8 Dec, with what the plugin does until the conflict is resolved: `nsit` refuses to write, and the hooks print the error and do nothing, so no rule blocks.
   - **D. A 10-second GIF at the top:** a rule kept, then blocking a call.
 - **Q14, more test coverage: A, then Haiku instead of Opus.** One try of each of the 17 scenarios on another model (`scenarios/run.py --model`). Proxify answered on Mon 7 Dec that the final round "may actually be haiku to sonnet, depending on the task complexity", so the tries moved from Opus to Haiku.
   - **First Haiku run (Mon 7 Dec, 1 try each, nothing approved in advance, $0.12): 13 of 17 passed.** Every hook-driven check passed. The four failures:
@@ -326,7 +330,7 @@ No hook has a `matcher`, so every tool call starts Python twice. Python starts s
 - **A smaller model in the final round.** Proxify may run Haiku. Its first run passed 13 of 17. Its first full run passed 43 of 51, against Sonnet's 51 of 51, and after the wording fix 52 of 54 (Q14). It reads less of the skill, guesses flags, chains commands, and asks before acting on a note more often than Sonnet.
 - **Injected rules are visible, not prevented.** After Q4, a rule that text Claude read asks for is still written without a prompt (outside plan mode). The person sees it at once and `nsit retire` undoes it.
 - **Patterns Claude writes run as regular expressions on every matching call.** A pathological pattern could stall a hook until its 10 s timeout. That's low risk, but a future cap on pattern complexity would remove it.
-- **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" should say this alongside the existing items.
+- **Regex blocks can be worked around.** A block is only as good as its pattern: running the same thing through a script file or another client isn't caught. The README's "Limits" says so since Tue 8 Dec.
 - **Making the repo public is a last-day step.** If it slips past 09:00 CET Wednesday, the entry can't be installed by the judges. Test-installing from the public URL Tuesday evening is the check.
 
 ## Deferred

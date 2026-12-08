@@ -158,6 +158,21 @@ class BlockJob6(unittest.TestCase):
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "allow")
         self.assertEqual(self.p.index()["rules"]["r2"].get("blocked", 0), 0)
 
+    def test_no_rule_blocks_the_call_that_takes_it_back(self):
+        # The README's Security section promises this: even a rule that matches every call can be retired.
+        for tool in ("Bash", "*"):
+            with self.subTest(tool=tool):
+                code, out, err = self.p.run("add", "--force", "--rule", "Never run anything", "--why", "a bad rule",
+                                            "--tool", tool, "--pattern", ".*", "--block-first")
+                self.assertEqual(code, 0, out + err)
+                rid = out.split()[1]
+                self.assertEqual(self.bash("ls")["hookSpecificOutput"]["permissionDecision"], "deny")
+                for own in ("nsit retire %s --reason 'too broad'" % rid, "nsit list", "nsit show %s" % rid):
+                    self.assertEqual(self.bash(own)["hookSpecificOutput"]["permissionDecision"], "allow", own)
+                code, out, err = self.p.run("retire", rid, "--reason", "too broad")
+                self.assertEqual(code, 0, out + err)
+                self.assertIsNone(self.bash("ls"))
+
     def test_a_correction_counts_toward_the_block(self):
         self.p.run("break", "r1", "--what", "used npm", "--correction")
         out = self.bash("npm install")
