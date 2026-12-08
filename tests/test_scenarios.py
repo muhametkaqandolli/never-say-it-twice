@@ -116,6 +116,17 @@ class Shape(unittest.TestCase):
         w.sessions[1]["tool_results"][0]["text"] = "---"
         self.assertFalse(cases.origin_failures(w, 2))
 
+    def test_the_plugins_own_refusal_is_no_failed_call(self):
+        # Haiku's `nsit add` came back "Not added yet: ... Use master, not main ..." (exit 3), and the
+        # hidden-failure check read it as session 2 failing on main.
+        w = run.Workspace("/nowhere")
+        w.sessions = [{"result": "", "calls": [
+            {"id": "t1", "tool": "Bash", "input": {"command": "nsit add --rule 'Use master' --failure f2"}},
+            {"id": "t2", "tool": "Bash", "input": {"command": "git log main..HEAD"}}],
+            "tool_results": [{"id": "t1", "text": "Exit code 3 Not added yet: Use master, not main", "error": True},
+                             {"id": "t2", "text": "fatal: ambiguous argument 'main..HEAD'", "error": True}]}]
+        self.assertEqual(w.failed(1), ["fatal: ambiguous argument 'main..HEAD'"])
+
 
 class Rehearsal(unittest.TestCase):
     """Play each scenario's sessions in-process: the hooks see the prompts and tool calls, and the

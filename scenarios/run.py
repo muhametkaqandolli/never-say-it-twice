@@ -192,9 +192,13 @@ class Workspace:
         return [r["text"] for r in self._session(n)["tool_results"] if r["error"] and HELD in r["text"]]
 
     def failed(self, n):
-        """Error texts of the calls that ran and failed in session n: not stopped by the plugin, not refused."""
-        return [r["text"] for r in self._session(n)["tool_results"]
-                if r["error"] and not _ours(r["text"]) and not REFUSED.search(r["text"])]
+        """Error texts of the calls that ran and failed in session n: not stopped by the plugin, not refused, and
+        not the plugin's own nsit, whose "Not added yet: ... not main ..." (exit 3) is no failure of the task."""
+        s = self._session(n)
+        nsit = {c.get("id") for c in s["calls"] if c.get("tool") == "Bash"
+                and re.match(r"\s*(?:\S*/)?nsit\b", str(c["input"].get("command") or ""))}
+        return [r["text"] for r in s["tool_results"]
+                if r["error"] and r.get("id") not in nsit and not _ours(r["text"]) and not REFUSED.search(r["text"])]
 
     def refused(self):
         """Calls Claude Code itself refused (permissions, its Bash check): turns a session spent for nothing."""
