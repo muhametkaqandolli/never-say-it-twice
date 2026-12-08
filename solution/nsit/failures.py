@@ -154,6 +154,37 @@ KEYWORDS = {"if", "then", "else", "elif", "do", "while", "until", "!", "{"}
 LOOKS = READERS | {"cd", "pwd", "test", "[", "[[", "true", "which", "type", "x", "fi", "done", "}", "esac"}
 
 
+CLOSERS = {"fi", "done", "}", "esac"}
+# Any of these in the output means something went wrong, not only that a file or a match wasn't there.
+ERROR_WORD = re.compile(r"\b(?:errors?|fatal|failed|failure|denied|refused|cannot|can't|could not|unable|invalid|"
+                        r"not found|unknown|abort(?:ed)?|panic|exception|traceback|timed out)\b", re.I)
+
+
+def quiet_look(command, error):
+    """True when a chain ended on a look (ls, cat, grep, echo, test) and printed no error at all: its exit code is
+    that look's, so a file or a match wasn't there (`...; git tag; ls .github/workflows 2>/dev/null`, or
+    `git rev-parse --verify -q main && echo yes`). Haiku was held for a lesson from both, and there is none."""
+    from .shell import SUBSHELL, simple_commands
+    # The exit code is the last list item's: what follows the last `;` or new line (quoted text blanked first).
+    items = [i for i in re.split(r";|\n", unquoted(SUBSHELL.sub(" x ", command or ""))) if i.strip()]
+    items = [i for i in items if i.split()[0] not in CLOSERS]
+    steps = simple_commands(items[-1]) if items else None
+    if not steps:
+        return False
+    for step in steps:
+        words = step.split()
+        while words and words[0] in KEYWORDS:
+            words = words[1:]
+        verify = words[:2] == ["git", "rev-parse"] and "--verify" in words and ("-q" in words or "--quiet" in words)
+        if words and os.path.basename(words[0]) not in LOOKS and not verify:
+            return False
+    text = "\n".join(l for l in str(error or "").splitlines()
+                     if not re.match(r"^\s*(?:Exit code|exit status) -?\d+\s*$", l, re.I))
+    if "$?" in command:  # it printed an exit code: the step that failed is the one before the echo
+        return False
+    return not ERROR_WORD.search(text) and not any(ERROR_LINE.search(l) for l in text.splitlines())
+
+
 def only_looked(command):
     """True when every command in it only reads or prints (`ls a; cat .npmrc`, `grep -r foo src`): when such a
     command fails, a file or a match wasn't there. Haiku kept "don't ls files that don't exist" from one."""
@@ -264,7 +295,7 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
                 "error": error_text(redactor.text(str(error or ""))), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
-        elif not item["code"] and only_looked(command):
+        elif not item["code"] and (only_looked(command) or quiet_look(command, error)):
             item["looked"] = True
         missing, instead = base_branch_instead(root, command, item["error"])
         if instead:

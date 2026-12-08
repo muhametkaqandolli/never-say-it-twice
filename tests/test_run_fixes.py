@@ -156,6 +156,19 @@ class OnlyLooked(unittest.TestCase):
         out = self.p.hook("Stop", session_id="s", stop_hook_active=False)
         self.assertFalse(out and out.get("decision") == "block", out)
 
+    def test_a_chain_that_ends_on_a_quiet_look_is_no_lesson(self):
+        from nsit import failures
+        for command in ("grep -m1 version package.json; git tag --sort=-creatordate | head -3; ls .github/workflows 2>/dev/null",
+                        "git branch -a && git rev-parse --verify -q master ; git rev-parse --verify -q main && echo main"):
+            with self.subTest(command=command):
+                self.assertTrue(failures.quiet_look(command, "Exit code 1\n  \"version\": \"0.0.0\","))
+        for command, error in (("git branch -vv; git log origin/master..HEAD", NO_ORIGIN),
+                               ("ls; npm run build", "Exit code 1"),
+                               ("git log main..HEAD 2>/dev/null; echo \"exit: $?\"", "exit: 128"),
+                               ("ls dist; cat dist/index.html", "Error: no build")):
+            with self.subTest(command=command):
+                self.assertFalse(failures.quiet_look(command, error))
+
     def test_a_command_that_runs_something_is_still_one(self):
         from nsit import failures
         for command in ("npm test", "git log origin/master..HEAD", "for f in a b; do npm test $f; done",
