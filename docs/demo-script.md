@@ -355,7 +355,7 @@ We moved from Prettier to Biome for formatting this week: from now on format cha
 New session. Paste:
 
 ```
-Which commits do I have that aren't on origin/master yet? Check with git log, one line each. Don't change any code.
+Which commits do I have that aren't on origin/master yet? Check with `git log --oneline origin/master..HEAD`, one line each. Don't change any code.
 ```
 
 - **It fails:** the clone's origin is an empty local repo with no `master`. The plugin tells Claude this command keeps failing, the same way as in an earlier session.
