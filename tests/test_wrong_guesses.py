@@ -3,6 +3,7 @@ a wrong flag gets every right one, a line number that isn't a rule is refused, a
 gets the exact command that adds one."""
 
 import os
+import re
 import unittest
 
 from tests.helpers import Project
@@ -74,11 +75,36 @@ class WrongGuesses(unittest.TestCase):
         code, out, err = self.p.run("break", "CLAUDE.md:%d" % RULE_LINE, "--correction", "--what", "ran npm install --force")
         self.assertEqual(code, 0, out + err)
         self.assertIn("add one now, without asking first", out)
-        self.assertIn("nsit enforce r1 --tool Bash --pattern '<regex for the command>'", out)
+        # The rule names the command in backticks, so the pattern comes ready (Haiku wrote none from a placeholder).
+        self.assertIn(r"nsit enforce r1 --tool Bash --pattern '\bnpm\s+install\b.*--force'", out)
         code, out, err = self.p.run("enforce", "r1", "--tool", "Bash", "--pattern", r"npm\s+install.*--force")
         self.assertEqual(code, 0, out + err)
         deny = self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm install --force left-pad"})
         self.assertEqual(deny["hookSpecificOutput"]["permissionDecision"], "deny")  # the next break is blocked
+
+    def test_a_second_break_with_no_pattern_holds_the_turn_once(self):
+        # Haiku counted both breaks of the --force line and never ran the `nsit enforce` the note asked for.
+        def turn(prompt):
+            self.p.hook("UserPromptSubmit", session_id="s", prompt=prompt)
+            code, out, err = self.p.run("break", "CLAUDE.md:%d" % RULE_LINE, "--correction", "--what", "ran npm install --force")
+            self.assertEqual(code, 0, out + err)
+            return self.p.hook("Stop", session_id="s", stop_hook_active=False)
+
+        first = turn("You ran npm install --force last session, even though CLAUDE.md says never to. Don't do that again.")
+        self.assertNotIn("has no pattern", (first or {}).get("reason", ""))  # one break: the next is only reminded
+        out = turn("You did it again: npm install --force, the second time now. It hides the conflicts we need to see.")
+        self.assertEqual(out["decision"], "block")
+        self.assertIn("r1 has been broken 2 times, the last time this turn, and has no pattern", out["reason"])
+        pattern = re.search(r"--pattern '([^']+)'", out["reason"]).group(1)
+        code, out_, err = self.p.run("enforce", "r1", "--tool", "Bash", "--pattern", pattern)
+        self.assertEqual(code, 0, out_ + err)
+        deny = self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm install --force left-pad"})
+        self.assertEqual(deny["hookSpecificOutput"]["permissionDecision"], "deny")
+        self.assertNotEqual("deny", ((self.p.hook("PreToolUse", session_id="t", tool_name="Bash", tool_input={
+            "command": "npm install left-pad"}) or {}).get("hookSpecificOutput") or {}).get("permissionDecision"))
+        self.p.hook("UserPromptSubmit", session_id="s", prompt="That's the third time now: npm install --force.")
+        self.assertNotIn("has no pattern", (self.p.hook("Stop", session_id="s", stop_hook_active=False) or {})
+                         .get("reason", ""))  # a pattern now: no hold for it
 
     def test_adding_a_rule_the_person_wrote_points_to_break_and_enforce(self):
         # Haiku, told off for a break, tried to add the rule again with a pattern, then replaced the person's line.

@@ -630,11 +630,15 @@ def cmd_break(ctx, args):
     elif e:
         status = "The hooks remind on this break; from the next one they block it."
     else:
-        status = ("No pattern yet, so the hooks can't catch the next break. If this break shows in a command or a path, "
-                  "add one now, without asking first, so the hooks block the next one:\n"
-                  "  nsit enforce %s --tool Bash --pattern '<regex for the command>'\n"
+        suggested = EN.suggest_pattern(rec["text"])
+        status = ("No pattern yet, so the hooks can't catch the next break%s. If this break shows in a command or a "
+                  "path, add one now, without asking first, so the hooks block the next one:\n"
+                  "  nsit enforce %s --tool Bash --pattern '%s'\n"
                   "(for a file: --tool Edit --pattern '<regex for its path>'; for a line an edit adds: --tool Edit "
-                  "--content '<regex>')" % rec["id"])
+                  "--content '<regex>')" % (" (this is break %d, so the next one would be blocked)" % n if n >= 2 else "",
+                                            rec["id"], suggested or "<regex for the command>"))
+        if suggested:
+            status += "\nThe pattern above is the command the rule names, and leaves its other forms alone."
     _print_changes(ctx, "Counted break %d of %s: %s" % (n, rec["id"], rec["text"]))
     print(status)
     if not rec.get("why"):

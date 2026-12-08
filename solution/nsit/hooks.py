@@ -154,6 +154,26 @@ def _last_id(index):
     return max([_number(rid) for rid in index.rules] or [0])
 
 
+def _unblocked_breaks(index, since):
+    """A rule broken twice, the second time this turn, with no pattern: the next break would go through unblocked.
+    Haiku counted both breaks of the --force line and never ran the `nsit enforce` the break's note asked for."""
+    out = []
+    for rec in index.active():
+        breaks = rec.get("breaks") or []
+        if rec.get("enforce") or len(breaks) < 2 or (breaks[-1].get("when") or "") < since:
+            continue
+        pattern = enforce.suggest_pattern(rec.get("text"))
+        if not pattern:
+            continue  # the rule names no command: whether a pattern fits is not for a hook to guess
+        out.append(
+            "never-say-it-twice: %s has been broken %d times, the last time this turn, and has no pattern, so the "
+            "hooks cannot block the next break. The rule names a command, so add one now, without asking first: "
+            "`nsit enforce %s --tool Bash --pattern '%s'`. If the breaks were not that command, finish."
+            % (rec["id"], len(breaks), rec["id"], pattern))
+        break
+    return out
+
+
 @handler("UserPromptSubmit")
 def user_prompt_submit(data, root):
     """Job 1: save the prompt as the default source, and note a rule-like prompt so Claude keeps it."""
@@ -384,6 +404,8 @@ def stop(data, root):
                 "If the person said one, keep it with the rule in their words: `nsit replace %s --why '...'`. If they "
                 "gave none, finish." % (", ".join(r["id"] for r in bare),
                                         (" It came from: %s." % one_line(said)[:400]) if said else "", bare[0]["id"]))
+    if pending:
+        reasons += _unblocked_breaks(index, pending.get("when") or "")
     if found:
         reasons.append(failures.stop_reason(found))
     reasons += left

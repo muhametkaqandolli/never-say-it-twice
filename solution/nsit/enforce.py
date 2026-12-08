@@ -19,6 +19,26 @@ from .util import locked, now_iso, one_line, read_text
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
 
+COMMAND_IN_TEXT = re.compile(r"`([a-z][\w.-]*(?:\s+[^`\s]+)+)`")
+SPECIAL = re.compile(r"([.^$*+?()\[\]{}|\\])")
+
+
+def suggest_pattern(text):
+    """A Bash pattern for the command a rule names in backticks: `npm install --force` becomes
+    \\bnpm\\s+install\\b.*--force, which leaves a plain `npm install` alone. None when it names no command.
+
+    Asked for '<regex for the command>' after a second break, Haiku wrote none, and nothing blocked the third."""
+    m = COMMAND_IN_TEXT.search(text or "")
+    if not m:
+        return None
+    tokens = m.group(1).split()
+    words = [SPECIAL.sub(r"\\\1", t) for t in tokens if not t.startswith("-")]
+    flags = [SPECIAL.sub(r"\\\1", t) for t in tokens if t.startswith("-")]
+    if len(words) + len(flags) < 2 or tokens[0].startswith("-"):
+        return None
+    return r"\b" + r"\s+".join(words) + r"\b" + "".join(r".*" + f for f in flags)
+
+
 def tool_matches(rule_tool, tool):
     rule_tool = (rule_tool or "Bash").strip()
     if rule_tool in ("*", tool):
