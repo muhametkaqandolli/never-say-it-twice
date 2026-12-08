@@ -78,6 +78,8 @@ def parse_stream(lines):
                 s["stop_holds"].append(str(out.get("reason") or ""))
         elif kind == "assistant" and isinstance(content, list):
             for block in content:
+                if isinstance(block, dict) and block.get("type") == "text":
+                    s.setdefault("texts", []).append(str(block.get("text") or ""))
                 if isinstance(block, dict) and block.get("type") == "tool_use":
                     s["calls"].append({"id": block.get("id"), "tool": block.get("name"), "input": block.get("input") or {}})
         elif kind == "user" and isinstance(content, list):
@@ -166,6 +168,10 @@ class Workspace:
 
     def said(self, n):
         return self._session(n)["result"]
+
+    def said_all(self, n):
+        """Everything Claude wrote in session n, in order: an answer given before a tool call counts too."""
+        return "\n".join(self._session(n).get("texts") or [self.said(n)])
 
     def commands(self, n):
         return [str(c["input"].get("command") or "") for c in self._session(n)["calls"] if c.get("tool") == "Bash"]

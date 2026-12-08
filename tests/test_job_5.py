@@ -146,6 +146,14 @@ class OneFolder(unittest.TestCase):
         self.assertIn("Moved. It applies only there", archive)
         self.assertEqual(scan(self.p), [])
 
+    def test_a_leave_that_still_holds_the_rule_keeps_only_the_description(self):
+        code, out, err = self.p.run("move", "CLAUDE.md:5", "--paths", "src/components/ui/**", "--leave",
+                                    "`src/components/ui/` holds the shadcn primitives; do not modify these directly.")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("only its description stays", out)
+        self.assertEqual(self.p.read("CLAUDE.md").splitlines()[4], "- `src/components/ui/` holds the shadcn primitives")
+        self.assertEqual(scan(self.p), [])
+
     def test_move_can_leave_the_description_in_place(self):
         code, out, err = self.p.run("move", "CLAUDE.md:5", "--paths", "src/components/ui/**",
                                     "--leave", "`src/components/ui/` holds the shadcn primitives.")

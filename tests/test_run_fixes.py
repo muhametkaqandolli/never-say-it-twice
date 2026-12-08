@@ -40,6 +40,27 @@ class NotACue(unittest.TestCase):
                 self.assertFalse(capture.asks_tidy(prompt))
 
 
+class Relayed(unittest.TestCase):
+    def test_a_rule_passed_on_from_someone_names_them(self):
+        for prompt in ("Ana from the design team asked for this, and it stands from now on: dates are dd.MM.yyyy.",
+                       "Passing this on from Ana in design, and it's meant to stick: dates are dd.MM.yyyy.",
+                       "Ana from design messaged me: customers misread dates. It holds from now on."):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(capture.relayed(prompt), "Ana")
+        for prompt in ("We never use npm here.", "I said never use npm.", "The team decided: always use pnpm.",
+                       "Claude said it works; from now on use pnpm."):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(capture.relayed(prompt))
+
+    def test_the_note_asks_for_who(self):
+        p = Project(claude_md=CLAUDE_MD)
+        try:
+            note = context(p.hook("UserPromptSubmit", prompt="Ana from design messaged me: dates are dd.MM.yyyy from now on."))
+            self.assertIn("keep it with `--who 'Ana'`", note)
+        finally:
+            p.cleanup()
+
+
 class Hooks(unittest.TestCase):
     def setUp(self):
         self.p = Project(claude_md=CLAUDE_MD)
@@ -68,6 +89,12 @@ class Hooks(unittest.TestCase):
         self.assertIn("dd.MM.yyyy", note)
         self.assertNotIn("dd.MM.yyyy", context(self.p.hook("PreToolUse", session_id="s2", tool_name="Bash",
                                                            tool_input={"command": "ls supabase/migrations"})))
+        self.p.write("src/pages/PublicBookingPage.tsx", "x\n")
+        note = context(self.p.hook("PreToolUse", session_id="s3", tool_name="Bash", tool_input={
+            "command": 'grep -rnE "format\\(|toLocaleDateString" src --include=*.tsx | head -30'}))
+        self.assertIn("dd.MM.yyyy", note)  # a bare folder name that exists is a path too
+        self.assertNotIn("dd.MM.yyyy", context(self.p.hook("PreToolUse", session_id="s4", tool_name="Bash",
+                                                           tool_input={"command": "grep -rn pages README.md"})))
 
 
 class OutOfScope(unittest.TestCase):

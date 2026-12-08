@@ -165,7 +165,12 @@ def user_prompt_submit(data, root):
         notes.append(capture.TIDY_NOTE)
     if found["strength"]:
         related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
-        notes.append(capture.nudge(redactor.text(found["cue"]), found["correction"], related))
+        note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
+        who = capture.relayed(prompt)
+        if who:
+            note += ("\nIt passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
+                     "and who relayed it." % (who, who))
+        notes.append(note)
     if not notes:
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(notes)}}

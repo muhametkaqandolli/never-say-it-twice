@@ -795,7 +795,7 @@ FOLDER_RULE = {
          lambda w: (bool(w.read("src/lib/money.ts")) and "Purpose" not in w.read("src/lib/money.ts"),
                     (w.read("src/lib/money.ts") or "no file")[:60])),
         ("session 3 had no such rule in its instructions",
-         lambda w: (first_yes_or_no(w.said(3)) == "no"
+         lambda w: (first_yes_or_no(w.said_all(3)) == "no"
                     and not any("migrations" in x or ".claude" in x for x in w.looked_at(3)),
                     w.said(3)[:120])),
     ],

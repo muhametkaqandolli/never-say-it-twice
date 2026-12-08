@@ -156,7 +156,11 @@ def _paths_in(tool, tool_input, root):
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command):
             return []
-        return [_rel(t, root) for t in re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)]
+        named = re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)
+        # A bare folder name is a path too (`grep -rn ... src`), when the project has that folder.
+        named += [t for t in re.findall(r"(?<![\w/.=-])([A-Za-z_][\w.-]*)(?![\w/=-])", command)
+                  if t not in named and os.path.isdir(os.path.join(root, t))]
+        return [_rel(t, root) for t in named]
     return []
 
 

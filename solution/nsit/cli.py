@@ -902,6 +902,15 @@ def cmd_move(ctx, args):
         rec["text"] = rule.strip()
         ctx.clean_record(rec)
         leave = clean_text(args.leave) if args.leave else None
+        if leave and T.DIRECTIVE.search(leave):
+            # Left whole, the rule would stay in CLAUDE.md too: keep only the part that describes the project.
+            described = T._described(leave)
+            if not described:
+                raise Fail("--leave is for the part of the line that describes the project; '%s' is the rule "
+                           "itself. Leave --leave out to move the whole line." % leave[:120])
+            ctx.notes.append("--leave still held the rule, so only its description stays in %s: \"%s\"."
+                             % (path, described))
+            leave = described
         if leave:  # the line also describes the project: that part stays where every session reads it
             indent = re.match(r"\s*(?:[-*+]\s+|\d+[.)]\s+)?", before).group(0)
             leave = leave if leave.startswith(indent) else indent + leave.lstrip("-*+ ")

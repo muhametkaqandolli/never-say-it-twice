@@ -82,6 +82,24 @@ def asks_tidy(prompt):
     return bool(TIDY.search(prompt or ""))
 
 
+# A rule passed on from someone else: "Ana from design messaged me", "Passing this on from Ana", "Ana says".
+RELAY = re.compile(
+    r"\b(?:[Pp]assing (?:this|it) on from|[Oo]n behalf of|[Aa] rule from|[Aa] call from)\s+([A-Z][a-z]+)\b"
+    r"|\b([A-Z][a-z]+)(?:\s+(?:from|in|on)\s+(?:the\s+)?[a-z]+(?:\s+team)?)?\s+"
+    r"(?:says|said|asked|wants|decided|insists|messaged me|told me|told us|asked for)\b")
+NOT_A_NAME = {"I", "We", "You", "They", "He", "She", "It", "The", "This", "That", "Claude", "Someone", "Everyone",
+              "Nobody", "Our", "My", "Your", "Team", "Design", "Product"}
+
+
+def relayed(prompt):
+    """The first name a prompt passes a rule on from, or None."""
+    for m in RELAY.finditer(prompt or ""):
+        name = m.group(1) or m.group(2)
+        if name and name not in NOT_A_NAME:
+            return name
+    return None
+
+
 def nudge(cue, correction, related):
     """The note added to a rule-like prompt. Written as project facts, not orders."""
     lines = [
