@@ -21,8 +21,14 @@ CORRECTION = [
     r"\bthat'?s (?:wrong|not right|not what)\b",
     r"\bwhy did you\b", r"\bnot what i\b", r"\byou (?:keep|forgot|broke|ignored)\b",
 ]
-WEAK = [r"\bdon'?t\b", r"\bdo not\b", r"\bmust\b", r"\bshould(?:n'?t)?\b", r"\bprefer\b", r"\bavoid\b",
+WEAK = [r"\bdon'?t\b", r"\bdo not\b", r"\bmust\b", r"\bshould(?:n'?t)?\b(?!\s+(?:i|we)\b)", r"\bprefer\b", r"\bavoid\b",
         r"\bbecause\b", r"\bonly\b", r"\bplease (?:use|keep)\b", r"\bconvention\b", r"\bpolicy\b"]
+
+# An instruction about this turn only ("one line, don't run it", "don't push yet", "don't change any code") is
+# not a rule: it is taken out before the cues are looked for, so it neither holds the turn nor adds a note.
+THIS_TURN = re.compile(
+    r"\b(?:don'?t|do not)\s+(?:actually\s+|just\s+)?(?:run|execute|commit|push|apply|install|deploy|merge|change|start)"
+    r"\s+(?:it|them|that|this|anything|any code|yet)(?:\s+yet)?\b", re.I)
 
 _STRONG = [re.compile(p, re.I) for p in STRONG]
 _CORRECTION = [re.compile(p, re.I) for p in CORRECTION]
@@ -42,6 +48,7 @@ def classify(prompt):
     text = prompt or ""
     if text.lstrip().startswith("/"):  # a slash command, not a statement
         return {"strength": None, "cue": None, "correction": False}
+    text = THIS_TURN.sub(" ", text)
     correction = _first(_CORRECTION, text)
     strong = _first(_STRONG, text)
     if correction or strong:
