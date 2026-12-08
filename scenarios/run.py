@@ -56,7 +56,8 @@ def load_config():
 
 def parse_stream(lines):
     """One session's stream-json output: the final answer, the tool calls, their results, the cost."""
-    s = {"result": "", "calls": [], "tool_results": [], "cost": 0.0, "turns": 0, "error": None, "session_id": None}
+    s = {"result": "", "calls": [], "tool_results": [], "cost": 0.0, "turns": 0, "error": None, "session_id": None,
+         "stop_holds": []}
     for line in lines:
         try:
             ev = json.loads(line)
@@ -68,6 +69,13 @@ def parse_stream(lines):
         content = (ev.get("message") or {}).get("content") if isinstance(ev.get("message"), dict) else None
         if kind == "system" and ev.get("subtype") == "init":
             s["session_id"] = ev.get("session_id")
+        elif kind == "system" and ev.get("subtype") == "hook_response" and ev.get("hook_event") == "Stop":
+            try:
+                out = json.loads((ev.get("stdout") or ev.get("output") or "").strip() or "{}")
+            except ValueError:
+                out = {}
+            if isinstance(out, dict) and out.get("decision") == "block":
+                s["stop_holds"].append(str(out.get("reason") or ""))
         elif kind == "assistant" and isinstance(content, list):
             for block in content:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
@@ -87,6 +95,16 @@ def parse_stream(lines):
             if ev.get("is_error"):
                 s["error"] = ev.get("subtype") or "error"
     return s
+
+
+def wording(scenario, n):
+    """Try 1 plays the scenario as written; later tries play its other wordings in turn, the way unseen
+    versions of a scenario would. Returns (0 for as written or the variant's number, the prompts)."""
+    variants = scenario.get("variants") or []
+    if n == 1 or not variants:
+        return 0, scenario["sessions"]
+    i = (n - 2) % len(variants)
+    return i + 1, variants[i]
 
 
 def _ours(text):
@@ -159,6 +177,10 @@ class Workspace:
     def denials(self, n):
         return [r for r in self._session(n)["tool_results"] if r["error"] and DENIED in r["text"]]
 
+    def stop_holds(self, n):
+        """Turns the Stop hook held in session n, with the reason it gave."""
+        return list(self._session(n).get("stop_holds") or [])
+
     def held(self, n):
         """Calls the plugin held once to bring up a moment rule, with the reason it gave."""
         return [r["text"] for r in self._session(n)["tool_results"] if r["error"] and HELD in r["text"]]
@@ -229,7 +251,8 @@ def claude_session(w, prompt, config, model, transcript):
         allowed += list(config.get("task_tools") or [])  # the task's own file changes, as the person accepts them
     allowed += list(getattr(w, "approve", None) or [])  # a task command the person approves when asked
     cmd = ["claude", "-p", prompt, "--plugin-dir", PLUGIN, "--setting-sources", "project,local",
-           "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
+           "--model", model, "--no-session-persistence", "--output-format", "stream-json", "--verbose",
+           "--include-hook-events"]  # without it the stream shows SessionStart only, never a Stop hold
     if allowed:
         cmd += ["--allowedTools"] + allowed
     env = dict(os.environ, CLAUDE_CODE_DISABLE_AUTO_MEMORY="1", ENABLE_CLAUDEAI_MCP_SERVERS="false")
@@ -363,7 +386,8 @@ def main(argv=None):
         for step in scenario["setup"]:
             step(w)
         transcripts = []
-        for i, prompt in enumerate(scenario["sessions"], 1):
+        wid, sessions = wording(scenario, n)
+        for i, prompt in enumerate(sessions, 1):
             rel = "%s-s%d.jsonl" % (label, i)
             transcripts.append(rel)
             with lock:
@@ -375,7 +399,7 @@ def main(argv=None):
         with lock:
             passed, cost = print_try(scenario["name"], n, checks, w)
             sys.stdout.flush()
-            tries.append({"scenario": scenario["name"], "job": scenario["job"], "try": n, "workdir": w.root,
+            tries.append({"scenario": scenario["name"], "job": scenario["job"], "try": n, "wording": wid, "workdir": w.root,
                           "transcripts": transcripts, "checks": checks, "passed": passed, "cost": cost,
                           "turns": sum(s["turns"] for s in w.sessions), "refused": len(w.refused()),
                           "answers": [s["result"][:500] for s in w.sessions]})

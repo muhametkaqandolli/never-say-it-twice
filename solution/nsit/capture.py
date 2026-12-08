@@ -30,6 +30,10 @@ THIS_TURN = re.compile(
     r"\b(?:don'?t|do not)\s+(?:actually\s+|just\s+)?(?:run|execute|commit|push|apply|install|deploy|merge|change|start)"
     r"\s+(?:it|them|that|this|anything|any code|yet)(?:\s+yet)?\b", re.I)
 
+# A question that asks about the project, not a polite request ("can you always..." stays a request).
+QUESTION = re.compile(r"(?:^|(?<=[.!?\n]))\s*(?:do|does|did|is|are|was|were|what|which|how|why|when|where|who|"
+                      r"has|have|if|should (?:i|we))\b[^.!?\n]*\?", re.I)
+
 _STRONG = [re.compile(p, re.I) for p in STRONG]
 _CORRECTION = [re.compile(p, re.I) for p in CORRECTION]
 _WEAK = [re.compile(p, re.I) for p in WEAK]
@@ -50,10 +54,11 @@ def classify(prompt):
         return {"strength": None, "cue": None, "correction": False}
     text = THIS_TURN.sub(" ", text)
     correction = _first(_CORRECTION, text)
-    strong = _first(_STRONG, text)
+    said = QUESTION.sub(" ", text)  # "do we always run migrations first?" asks; it doesn't decide
+    strong = _first(_STRONG, said)
     if correction or strong:
         return {"strength": "strong", "cue": correction or strong, "correction": bool(correction)}
-    weak = _first(_WEAK, text)
+    weak = _first(_WEAK, said)
     return {"strength": "weak" if weak else None, "cue": weak, "correction": False}
 
 

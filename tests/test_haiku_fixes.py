@@ -21,6 +21,16 @@ class ThisTurnOnly(unittest.TestCase):
             with self.subTest(prompt=prompt):
                 self.assertIsNone(capture.classify(prompt)["strength"])
 
+    def test_a_question_about_the_project_is_no_rule(self):
+        for prompt in ("Do we always run migrations before seeding?", "Is it true we never use npm here?",
+                       "What's the rule here, should we always squash?"):
+            with self.subTest(prompt=prompt):
+                self.assertIsNone(capture.classify(prompt)["strength"])
+        for prompt in ("Can you always run lint before you commit, from now on?",
+                       "Why did you use npm? We never use npm here."):
+            with self.subTest(prompt=prompt):
+                self.assertEqual(capture.classify(prompt)["strength"], "strong")
+
     def test_a_lasting_rule_with_the_same_words_still_is(self):
         for prompt in ("Don't run npm install --force here, it hides peer conflicts.",
                        "Never run supabase db reset.", "We have a legacy client; don't use it, use the new one.",

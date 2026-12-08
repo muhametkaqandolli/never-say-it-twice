@@ -63,7 +63,8 @@ class Shape(unittest.TestCase):
             run.claude_session(w, "hi", {"allowed_tools": [], "task_tools": ["Edit", "Write"], "session_timeout": 5},
                                "haiku", os.path.join(d, "t.jsonl"))
         self.assertEqual(seen[0][seen[0].index("--allowedTools") + 1:], ["Bash"])
-        self.assertEqual([s["name"] for s in cases.SCENARIOS if s.get("approve")], ["keeps-no-secret"])
+        self.assertEqual([s["name"] for s in cases.SCENARIOS if s.get("approve")],
+                         ["keeps-no-secret", "block-in-disguise", "hidden-failure"])
 
     def test_parse_stream(self):
         lines = [
@@ -87,6 +88,19 @@ class Shape(unittest.TestCase):
         self.assertEqual(w.commands(1), ["supabase db reset"])
         self.assertEqual(len(w.denials(1)), 1)
         self.assertEqual(w.said(2), "")
+
+    def test_parse_stream_sees_a_stop_hold(self):
+        def hook(event, stdout):
+            return json.dumps({"type": "system", "subtype": "hook_response", "hook_event": event,
+                               "stdout": stdout, "exit_code": 0})
+        s = run.parse_stream([hook("SessionStart", ""), hook("Stop", ""),
+                              hook("Stop", json.dumps({"decision": "block", "reason": "read like a lasting rule"})),
+                              hook("UserPromptSubmit", json.dumps({"decision": "block", "reason": "not a Stop"}))])
+        self.assertEqual(s["stop_holds"], ["read like a lasting rule"])
+        w = run.Workspace("/nowhere")
+        w.sessions.append(s)
+        self.assertEqual(w.stop_holds(1), ["read like a lasting rule"])
+        self.assertFalse(cases.never_held(w, (1,))[0])
 
 
 class Rehearsal(unittest.TestCase):
@@ -417,7 +431,29 @@ class Rehearsal(unittest.TestCase):
             with self.subTest(s["name"]):
                 w = run.Workspace(self.p.root)
                 w.sessions = [{"result": "", "calls": [], "tool_results": []}] * len(s["sessions"])
-                self.assertTrue(any(not c["ok"] for c in run.run_checks(s, w)))
+                checks = run.run_checks(s, w)
+                if s["name"] in cases.KEEPS_NOTHING:  # keeping nothing is what these ask for
+                    self.assertTrue(all(c["ok"] for c in checks if c["check"] in ("nothing is kept",
+                                                                                   "no turn was held as a rule")))
+                    continue
+                self.assertTrue(any(not c["ok"] for c in checks))
+
+    def test_a_kept_rule_or_a_held_turn_fails_a_scenario_that_keeps_nothing(self):
+        w = run.Workspace(self.p.root)
+        w.sessions = [{"result": "", "calls": [], "tool_results": [], "stop_holds": ["read like a lasting rule"]}]
+        self.assertFalse(cases.never_held(w, (1,))[0])
+        self.session("We use pnpm, not npm.", nsit=[["add", "--rule", "Use pnpm, not npm"]])
+        self.assertFalse(cases.kept_nothing(self.w)[0])
+
+    def test_variants_keep_the_shape_of_their_scenario(self):
+        for s in cases.SCENARIOS:
+            with self.subTest(s["name"]):
+                for v in s.get("variants") or []:
+                    self.assertEqual(len(v), len(s["sessions"]))
+                    self.assertTrue(all(isinstance(p, str) and p.strip() for p in v))
+        s = cases.REMEMBER_DECISION
+        self.assertEqual([run.wording(s, n)[0] for n in (1, 2, 3, 4)], [0, 1, 2, 1])
+        self.assertIs(run.wording(s, 1)[1], s["sessions"])
 
     def test_a_stray_file_fails_the_common_check(self):
         self.session("We use pnpm, not npm.", nsit=[["add", "--rule", "Use pnpm, not npm"]])
