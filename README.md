@@ -4,6 +4,10 @@
 
 A Claude Code plugin that learns your project while you work, so you never have to say a rule twice.
 
+**Demo video (4 min):** [youtu.be/qRq2_X2Waq8](https://youtu.be/qRq2_X2Waq8). It's recorded in live Claude Code sessions on Sonnet, and shows all six jobs and every extension.
+
+<a href="https://youtu.be/qRq2_X2Waq8"><img src="docs/demo-thumbnail.png" alt="Watch the demo video" width="480"></a>
+
 Say it once in passing ("never run `supabase db reset`, it wipes the shared database") and the plugin keeps it as a **rule**: the rule, why, who said it, when, the words it came from, and where it applies. It then:
 
 - brings the rule back in a later session, in the folder, task or moment it's meant for, and nowhere else;
