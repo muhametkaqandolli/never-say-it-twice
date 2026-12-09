@@ -101,13 +101,30 @@ STEPS = [
 ]
 
 
-# Recorded after the take with --extra, and placed in shot 5 by the edit: in the take Claude may decline the
-# disguised command without trying it, so docs/try-hook feeds the plugin's hook the call Claude Code would send.
-EXTRA = [
+# Steps recorded after the take with --extra NAME, and placed in their shot by the edit (it orders by shot number).
+# "hook", for shot 5: in the take Claude may decline the disguised command without trying it, so docs/try-hook
+# feeds the plugin's hook the call Claude Code would send.
+EXTRA_HOOK = [
     ("shot", 5, "Job 6 · Smarter blocks"),
     ("shell", """try-hook 'git commit -m "docs: never run supabase db reset here"'"""),
     ("shell", """try-hook 'cd supabase && "supabase" db reset --linked'"""),
 ]
+# "contradiction": two lines a person wrote that disagree, raised at session start (the contradiction-at-start
+# scenario), and a question with "always" in it that keeps nothing (questions-not-rules).
+YARN_LINE = "- Install dependencies with `yarn install`."
+NPM_LINE = "- Use npm for every install, not yarn: the lockfile is `package-lock.json`."
+EXTRA_CONTRADICTION = [
+    ("shot", 12.5, "Job 5 · Two lines that disagree"),
+    ("conventions",),
+    ("shell", 'grep -n -E "yarn install|npm for every" CLAUDE.md; ls package-lock.json yarn.lock'),
+    ("session", 8),
+    ("prompt", "I want to add date-fns to this project. Which exact command should I run? One line, don't run it."),
+    ("shell", 'grep -n -E "yarn install|npm for every" CLAUDE.md; grep -n -A2 "yarn install" .claude/never-say-it-twice/archive.md | head -n 3'),
+    ("shot", 3.5, "Job 1 · A question is not a rule"),
+    ("session", 9),
+    ("prompt", "Do we always run the migrations before the tests in this repo? One line, from what you can see."),
+]
+EXTRAS = {"hook": EXTRA_HOOK, "contradiction": EXTRA_CONTRADICTION}
 
 
 def tmux(*args):
@@ -215,9 +232,23 @@ def shell(rec, cmd, hold=4.5):
     time.sleep(hold)
 
 
-def session(rec, n):
+def conventions(clone):
+    """A teammate's two install lines under ## Conventions, committed: the code (package-lock.json) sides with npm."""
+    path = os.path.join(clone, "CLAUDE.md")
+    with open(path, encoding="utf-8") as f:
+        text = f.read()
+    head = "## Conventions\n\n"
+    lines = YARN_LINE + "\n" + NPM_LINE + "\n"
+    at = text.find(head)
+    text = text[:at + len(head)] + lines + text[at + len(head):] if at >= 0 else text + "\n" + head + lines
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text)
+    subprocess.run(["git", "commit", "-qam", "Note: how to install dependencies"], cwd=clone, capture_output=True)
+
+
+def session(rec, n, running=True):
     show("claude")
-    if n > 1:
+    if running:
         rec.event("exit", session=n - 1)
         type_text("claude", "/exit")
         time.sleep(0.5)
@@ -258,8 +289,11 @@ def guard(rec, clone):
 
 def main(argv):
     limit = None
-    extra = "--extra" in argv
-    argv = [a for a in argv if a != "--extra"]
+    extra = None
+    if "--extra" in argv:
+        k = argv.index("--extra")
+        extra = argv[k + 1]
+        argv = argv[:k] + argv[k + 2:]
     if "--steps" in argv:
         k = argv.index("--steps")
         limit = int(argv[k + 1])
@@ -274,19 +308,24 @@ def main(argv):
     for opt in (("status", "off"), ("window-size", "manual"), ("default-terminal", "tmux-256color")):
         tmux("set-option", "-t", S, *opt)
     tmux("set-option", "-ga", "terminal-overrides", ",*:Tc")
+    tmux("set-option", "-s", "focus-events", "on")  # else Claude Code prints a hint about it under the input box
     tmux("new-window", "-d", "-t", S, "-n", "shell", "-c", clone)
     for win in ("claude", "shell"):
         tmux("resize-window", "-t", "%s:%s" % (S, win), "-x", str(COLS), "-y", str(ROWS))
         tmux("send-keys", "-t", "%s:%s" % (S, win), "-l", "--", env_setup)
         enter(win)
     time.sleep(2)
-    rec = Recorder(out, append=extra)
+    rec = Recorder(out, append=bool(extra))
     threading.Thread(target=rec.run, daemon=True).start()
     rec.event("start", cols=COLS, rows=ROWS)
-    for step in (EXTRA if extra else STEPS)[:limit]:
+    running = False  # a Claude session to /exit before the next one starts
+    for step in (EXTRAS[extra] if extra else STEPS)[:limit]:
         kind = step[0]
         if kind == "session":
-            session(rec, step[1])
+            session(rec, step[1], running)
+            running = True
+        elif kind == "conventions":
+            conventions(clone)
         elif kind == "shot":
             rec.event("shot", n=step[1], label=step[2])
         elif kind == "prompt":

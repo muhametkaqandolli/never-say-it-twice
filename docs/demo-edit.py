@@ -42,6 +42,7 @@ MUTED = (139, 149, 165)
 CAPTIONS = {
     2: "Said once, in passing: kept in CLAUDE.md with its reason, and a note on who said it, when, and where from.",
     3: "A key said by accident: the lesson is kept, the key never is.",
+    3.5: "A question with “always” in it is not a rule: nothing is kept and the turn is not held.",
     4: "Destructive, so it is blocked from the very first try, with the reason. You can still run it yourself.",
     5: "A commit message that only names the command goes through; behind a cd and quotes, the command is still denied.",
     6: "A rule a person wrote: broken once, it is counted. Broken again, it is blocked instead of reminded.",
@@ -51,6 +52,7 @@ CAPTIONS = {
     10: "A rule with an end retires itself when the branch merges; a line pointing at moved code is fixed in place.",
     11: "Said twice, kept once: the existing line gets the reason, not a contradicting copy.",
     12: "A new decision replaces the line it makes wrong; the old one goes to the archive.",
+    12.5: "Two lines that disagree are raised at the start; the one the lockfile contradicts is retired, with that reason.",
     13: "A command that keeps failing becomes a rule, unused rules are flagged, a commit check stops hand edits, one report lists all.",
     14: "Every rule in its place: CLAUDE.md, a folder, a task or a moment, each with its reason.",
 }
@@ -73,7 +75,7 @@ def color256(n):
     return (g, g, g)
 
 
-NOTICE = re.compile("(?:\x1b\\[[0-9;]*m|\\s)*(?:✓ ?)?(?:Update installed|Plugins updated|Auto-update failed|tmux focus-events).*$")
+NOTICE = re.compile("(?:\x1b\\[[0-9;]*m|\\s)*(?:✓ ?)?(?:Update installed|Plugins updated|Auto-update failed|tmux(?:\x1b\\[[0-9;]*m|\\s)+focus-events).*$")
 GHOST = re.compile("^((?:\x1b\\[[0-9;]*m)*❯[  ])\x1b\\[2m.*$")
 ESC = re.compile(r"\x1b\[([0-9;:]*)m|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b\[[0-9;?]*[A-Za-z]|\x1b[()][A-Z0-9]")
 
@@ -254,7 +256,8 @@ class Layout:
         for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
             d.ellipse([self.tx + i * 24, top + 11, self.tx + i * 24 + 14, top + 25], fill=c)
         title = {"claude": "Claude Code, on Sonnet, with only this plugin",
-                 "hook": "Terminal: the plugin's hook, sent the call Claude Code would make"}.get(
+                 "hook": "Terminal: the plugin's hook, sent the call Claude Code would make",
+                 "setup": "Terminal: CLAUDE.md as the team left it"}.get(
                      window, "Terminal: what the plugin kept")
         d.text(((W - self.f_title.getlength(title)) / 2, top + 7), title, font=self.f_title, fill=MUTED)
         # the caption
@@ -378,6 +381,11 @@ SKIP = ("nsit list | grep -i -A1 force", "nsit list | grep -i -B1 -A1 'master'",
         'grep -rn "src/components/ui" CLAUDE.md .claude/rules/', 'grep -n -i -E "prettier|biome" CLAUDE.md')
 
 
+def as_window(cmd):
+    """Which window title a shell step gets: 0 what the plugin kept, 1 the hook, 2 the project before the session."""
+    return 1 if cmd.startswith("try-hook") else 2 if "ls package-lock.json yarn.lock" in cmd else 0
+
+
 def plan(events):
     """Each piece: (kind, a, b, out_seconds, shot, label). kind: play (a..b squeezed into out) or hold (frame at a)."""
     pieces, shot, label = [], 2, "Job 1 · Remember"
@@ -408,16 +416,13 @@ def plan(events):
         elif k == "idle":
             pieces.append(("hold", a, a, 3.1, shot, label))
         elif k == "shell":
-            pieces.append(("play" if not e["cmd"].startswith("try-hook") else "hook", a, b, clamp(d / 3, 0.5, 1.0), shot, label))
+            pieces.append((("play", "hook", "setup")[as_window(e["cmd"])], a, b, clamp(d / 3, 0.5, 1.0), shot, label))
         elif k == "shown":
-            pieces.append(("hold" if not e["cmd"].startswith("try-hook") else "hookhold", a, a,
-                           2.7 if not e["cmd"].startswith("try-hook") else 4.6, shot, label))
-    # Steps recorded after the take (--extra) go in their shot: order by shot, keeping the take's order inside one,
-    # and give each shot one chapter card.
-    order = {}
-    for p in pieces:
-        order.setdefault(p[4], len(order))
-    pieces = sorted(pieces, key=lambda p: order[p[4]])
+            w = as_window(e["cmd"])
+            pieces.append((("hold", "hookhold", "setuphold")[w], a, a, (2.7, 4.6, 3.4)[w], shot, label))
+    # Steps recorded after the take (--extra) go in their shot: order by shot number (3.5 comes after 3), keeping
+    # the recorded order inside one, and give each shot one chapter card.
+    pieces = sorted(pieces, key=lambda p: p[4])
     seen, kept = set(), []
     for p in pieces:
         if p[0] == "chapter":
@@ -503,9 +508,11 @@ def main(argv):
         speed = (b - a) / secs if secs else 1
         badge = ("%d× speed" % round(speed)) if kind == "fast" and speed >= 2 else None
         for j in range(n):
-            t = a if kind in ("hold", "hookhold") else a + (b - a) * j / n
+            t = a if kind in ("hold", "hookhold", "setuphold") else a + (b - a) * j / n
             i = at(t)
-            window = "hook" if kind in ("hook", "hookhold") and frames[i]["w"] == "shell" else frames[i]["w"]
+            window = frames[i]["w"]
+            if window == "shell" and kind in ("hook", "hookhold", "setup", "setuphold"):
+                window = "hook" if kind.startswith("hook") else "setup"
             key = (i, shot, window, badge)
             if key != prev_key:
                 prev_img = lay.frame(term_img(i), shot, label, window, badge=badge)

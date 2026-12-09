@@ -34,7 +34,8 @@ The video handed in was recorded and edited by two scripts, with nobody at the k
 ```bash
 bash docs/demo.sh setup /mnt/c/projects/veturo-app /tmp/nsit-demo/veturo-app    # WSL: a fresh clone
 python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take   # WSL: about 15 minutes on Sonnet
-python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra   # the hook's verdict, for shot 5
+python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra hook            # shot 5
+python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra contradiction   # shots 3.5 and 12.5
 python docs/demo-edit.py REC_DIR nsit-demo.mp4                                   # Windows: Pillow and FFmpeg
 ```
 
@@ -42,7 +43,11 @@ python docs/demo-edit.py REC_DIR nsit-demo.mp4                                  
   - Claude Code runs on Sonnet in auto mode through `try-plugin`, in one window, and a shell runs in the other;
   - it types each prompt, waits until the screen has been still for six seconds, and saves every screen change with its time;
   - it approves no permission prompt: if one shows, it declines it with Escape.
-  - **with `--extra`, it records one more step after the take.** In the take Claude declined the disguised `cd supabase && "supabase" db reset --linked` without trying it, so the block never fired on screen. `docs/try-hook` sends the plugin's hook the call Claude Code would make, and prints its verdict: the commit message is allowed, and the disguised reset is denied. The edit puts this step in shot 5.
+  - **`--extra NAME` records steps after the take,** and the edit puts each in its shot, by number:
+    - **`hook`, for shot 5.** In the take Claude declined the disguised `cd supabase && "supabase" db reset --linked` without trying it, so the block never fired on screen. `docs/try-hook` sends the plugin's hook the call Claude Code would make, and prints its verdict: the commit message is allowed, and the disguised reset is denied.
+    - **`contradiction`, for two shots the take left out,** from the contradiction-at-start and questions-not-rules scenarios:
+      - **12.5, Job 5 · Two lines that disagree.** It commits a teammate's two CLAUDE.md lines, "install with `yarn install`" and "use npm for every install", and starts a session. The plugin raises the contradiction at the start, with `package-lock.json` as the evidence. Claude answers a date-fns question with npm and retires the yarn line.
+      - **3.5, Job 1 · A question is not a rule.** It starts a new session and asks "Do we always run the migrations before the tests?" Nothing is kept and the turn isn't held.
 - **`demo-edit.py`** renders each saved screen into a 1080p frame and adds:
   - an intro with the six jobs and the extensions;
   - a chapter card, a label and a caption for each shot;
