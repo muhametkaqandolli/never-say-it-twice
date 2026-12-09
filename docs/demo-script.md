@@ -27,6 +27,29 @@ Both prompts were changed, and those sessions were run again for $0.36, and both
 
 What Claude did in all these runs is noted under each shot, so you know what to expect on camera.
 
+## Recorded with no hands (9 Dec)
+
+The video handed in was recorded and edited by two scripts, with nobody at the keyboard:
+
+```bash
+bash docs/demo.sh setup /mnt/c/projects/veturo-app /tmp/nsit-demo/veturo-app    # WSL: a fresh clone
+python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take   # WSL: about 15 minutes on Sonnet
+python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra   # the hook's verdict, for shot 5
+python docs/demo-edit.py REC_DIR nsit-demo.mp4                                   # Windows: Pillow and FFmpeg
+```
+
+- **`demo-record.py`** runs the take below in tmux:
+  - Claude Code runs on Sonnet in auto mode through `try-plugin`, in one window, and a shell runs in the other;
+  - it types each prompt, waits until the screen has been still for six seconds, and saves every screen change with its time;
+  - it approves no permission prompt: if one shows, it declines it with Escape.
+  - **with `--extra`, it records one more step after the take.** In the take Claude declined the disguised `cd supabase && "supabase" db reset --linked` without trying it, so the block never fired on screen. `docs/try-hook` sends the plugin's hook the call Claude Code would make, and prints its verdict: the commit message is allowed, and the disguised reset is denied. The edit puts this step in shot 5.
+- **`demo-edit.py`** renders each saved screen into a 1080p frame and adds:
+  - an intro with the six jobs and the extensions;
+  - a chapter card, a label and a caption for each shot;
+  - Claude's thinking sped up, with a badge saying how much;
+  - every result held still to read;
+  - an ending with the results and the install command.
+
 ## Before you record
 
 1. **Build the demo clone, in WSL, from this repo.** Run this again before every take: it starts from scratch and never touches your real `veturo-app`.

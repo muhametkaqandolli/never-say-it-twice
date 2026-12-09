@@ -1,0 +1,21 @@
+#!/usr/bin/env python3
+"""try-hook 'COMMAND': what the plugin's PreToolUse hook says about a Bash call, before anything runs.
+
+It sends the hook the same JSON Claude Code sends it for a Bash call in this folder, and prints the verdict.
+Used in the demo video to show a block that a cd, quotes or a chain don't hide.
+"""
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+HOOK = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "solution", "scripts", "nsit-hook")
+call = {"session_id": "try-hook", "cwd": os.getcwd(), "tool_name": "Bash", "tool_input": {"command": sys.argv[1]}}
+raw = subprocess.run(["sh", HOOK, "PreToolUse"], input=json.dumps(call), capture_output=True, text=True).stdout.strip()
+out = (json.loads(raw).get("hookSpecificOutput") or {}) if raw else {}
+if out.get("permissionDecision") == "deny":
+    print("DENIED before it runs:\n")
+    print(textwrap.fill(out.get("permissionDecisionReason", ""), 100))
+else:
+    print("ALLOWED: no rule stops it" + (" (the hook adds a reminder of a rule)" if out.get("additionalContext") else ""))
