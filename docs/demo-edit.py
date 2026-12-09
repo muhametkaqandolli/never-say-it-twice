@@ -318,6 +318,30 @@ def title_card():
     return img
 
 
+def thumbnail():
+    """The video's 1280x720 thumbnail: the name, the promise, and a block, large enough to read at 320 wide."""
+    img = card_bg()
+    d = ImageDraw.Draw(img)
+    x = 130
+    pill, fp = "Claude Code plugin", font(SANS_BOLD, 44)
+    rounded(d, [x, 110, x + fp.getlength(pill) + 60, 186], 38, fill=(31, 24, 22), outline=ACCENT, width=3)
+    d.text((x + 30, 118), pill, font=fp, fill=(245, 222, 214))
+    d.text((x - 6, 220), "Tell Claude once.", font=font(SANS_BOLD, 150), fill=(250, 250, 250))
+    d.text((x, 420), "It never has to hear it twice.", font=font(SANS, 76), fill=ACCENT)
+    # a terminal line with the block, the thing the plugin does that a reader of CLAUDE.md doesn't
+    top, fm = 620, ImageFont.truetype(MONO, 50)
+    rounded(d, [x - 10, top, W - 120, top + 290], 24, fill=TERM_BG, outline=(60, 68, 84), width=3)
+    for i, c in enumerate([(255, 95, 86), (255, 189, 46), (39, 201, 63)]):
+        d.ellipse([x + 20 + i * 34, top + 24, x + 40 + i * 34, top + 44], fill=c)
+    d.text((x + 30, top + 80), "$ supabase db reset", font=fm, fill=(214, 220, 230))
+    d.text((x + 30, top + 160), "DENIED", font=fm, fill=(255, 95, 86))
+    d.text((x + 30 + fm.getlength("DENIED "), top + 160), "rule r2: it wipes the shared dev DB", font=fm,
+           fill=(171, 178, 191))
+    d.text((W - 120 - font(SANS, 40).getlength("never-say-it-twice"), 40), "never-say-it-twice", font=font(SANS, 40),
+           fill=MUTED)
+    return img.resize((1280, 720), Image.LANCZOS)
+
+
 JOBS = [
     ("1", "Remember", "A rule said in passing is kept with its reason, who said it, when and the source. Never a secret."),
     ("2", "Ends and stale lines", "A rule with an end retires itself; a line pointing at moved code is fixed in place."),
@@ -442,6 +466,10 @@ def plan(events):
 
 
 def main(argv):
+    if argv[0] == "--thumbnail":  # python docs/demo-edit.py --thumbnail OUT.png
+        thumbnail().save(argv[1], optimize=True)
+        print("wrote %s" % argv[1])
+        return 0
     rec, out = argv[0], argv[1]
     frames = [json.loads(l) for l in open(os.path.join(rec, "frames.jsonl"), encoding="utf-8")]
     events = [json.loads(l) for l in open(os.path.join(rec, "events.jsonl"), encoding="utf-8")]

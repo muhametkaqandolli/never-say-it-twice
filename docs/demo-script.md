@@ -37,6 +37,7 @@ python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take   
 python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra hook            # shot 5
 python3 docs/demo-record.py /tmp/nsit-demo/veturo-app /tmp/nsit-demo/rec-take --extra contradiction   # shots 3.5 and 12.5
 python docs/demo-edit.py REC_DIR nsit-demo.mp4                                   # Windows: Pillow and FFmpeg
+python docs/demo-edit.py --thumbnail nsit-thumbnail.png                          # YouTube's 1280x720 thumbnail
 ```
 
 - **`demo-record.py`** runs the take below in tmux:
