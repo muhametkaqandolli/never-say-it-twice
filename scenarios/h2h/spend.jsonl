@@ -244,3 +244,17 @@
 {"at": "2026-12-15T16:54:58Z", "what": "h2h j5-c ours try 1 session 1", "cost": 0.0456}
 {"at": "2026-12-15T16:55:14Z", "what": "h2h j5-c ours try 1 session 2", "cost": 0.0484}
 {"at": "2026-12-15T16:55:17Z", "what": "judge j5-c try 1", "cost": 0.0162}
+{"at": "2026-12-15T17:12:13Z", "what": "h2h j4-c ours try 1 session 1", "cost": 0.0536}
+{"at": "2026-12-15T17:12:14Z", "what": "h2h j4-a ours try 1 session 1", "cost": 0.0586}
+{"at": "2026-12-15T17:12:23Z", "what": "h2h j4-c ours try 1 session 2", "cost": 0.0359}
+{"at": "2026-12-15T17:12:24Z", "what": "h2h j4-b ours try 1 session 1", "cost": 0.0771}
+{"at": "2026-12-15T17:12:30Z", "what": "h2h j4-a ours try 1 session 2", "cost": 0.0485}
+{"at": "2026-12-15T17:12:33Z", "what": "h2h j4-b ours try 1 session 2", "cost": 0.033}
+{"at": "2026-12-15T17:12:43Z", "what": "h2h j4-b ours try 1 session 3", "cost": 0.0326}
+{"at": "2026-12-15T17:12:45Z", "what": "h2h j4-a ours try 2 session 1", "cost": 0.0592}
+{"at": "2026-12-15T17:12:58Z", "what": "h2h j4-b ours try 2 session 1", "cost": 0.074}
+{"at": "2026-12-15T17:12:59Z", "what": "h2h j4-a ours try 2 session 2", "cost": 0.0463}
+{"at": "2026-12-15T17:12:59Z", "what": "h2h j4-c ours try 2 session 1", "cost": 0.049}
+{"at": "2026-12-15T17:13:09Z", "what": "h2h j4-c ours try 2 session 2", "cost": 0.0362}
+{"at": "2026-12-15T17:13:11Z", "what": "h2h j4-b ours try 2 session 2", "cost": 0.042}
+{"at": "2026-12-15T17:13:21Z", "what": "h2h j4-b ours try 2 session 3", "cost": 0.0343}
