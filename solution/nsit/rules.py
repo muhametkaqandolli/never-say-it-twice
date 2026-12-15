@@ -100,6 +100,10 @@ def enforce_label(rec):
 
 def enforce_what(e):
     """What a rule's pattern catches: a command or path, or a line an edit adds."""
+    if e.get("frozen"):
+        what = "any change to files matching /%s/" % e["frozen"]
+        given = e.get("given") or {}
+        return what + (", and %s matching /%s/" % (given["tool"], given["pattern"]) if given.get("pattern") else "")
     if e.get("content"):
         what = "%s adding a line matching /%s/" % (e["tool"], e["content"])
         return what + (" in paths matching /%s/" % e["pattern"] if e.get("pattern") else "")
