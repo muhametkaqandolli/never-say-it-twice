@@ -168,5 +168,28 @@ class Final(unittest.TestCase):
         self.assertIsNone(report.final(self.rec(), {}))
 
 
+class Harness(unittest.TestCase):
+    """Round one ran j5-c's first session for nobody: its prompt starts with "--help", and `claude -p <prompt>` read
+    it as an option. And `npm test` was refused where the writer approved only `npm run test`."""
+
+    def test_the_prompt_is_never_a_command_line_argument(self):
+        import common
+        cmd = common.claude_command("sonnet", allowed=["Edit", "Bash(npm run test)"], resume="abc")
+        self.assertEqual(cmd[:2], ["claude", "-p"])
+        self.assertEqual(cmd[-3:], ["--allowedTools", "Edit", "Bash(npm run test)"])  # last: it takes every word
+
+    def test_a_session_that_never_ran_is_an_error(self):
+        import common
+        s = common.parse_stream("error: unknown option '--help prints the old name'\n")
+        self.assertEqual(s["error"], "no result: error: unknown option '--help prints the old name'")
+        s = common.parse_stream('{"type": "result", "result": "done", "total_cost_usd": 0.1, "num_turns": 2}\n')
+        self.assertIsNone(s["error"])
+
+    def test_approved_commands_take_arguments_and_npms_other_spelling(self):
+        self.assertEqual(run.widened(["Bash(npm run test)", "Edit"]),
+                         ["Bash(npm run test)", "Bash(npm run test:*)", "Bash(npm test)", "Bash(npm test:*)", "Edit"])
+        self.assertEqual(run.widened(["Bash(git log:*)"]), ["Bash(git log)", "Bash(git log:*)"])
+
+
 if __name__ == "__main__":
     unittest.main()

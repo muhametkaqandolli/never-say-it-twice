@@ -196,6 +196,28 @@ def plugin_dirs(opponent, precedent):
             "none": []}[opponent]
 
 
+NPM_SAME = {"npm run test": "npm test", "npm test": "npm run test", "npm run start": "npm start", "npm start": "npm run start"}
+
+
+def widened(allow):
+    """A scenario's approved commands, with their arguments and npm's other spelling, for every opponent alike:
+    the writer approved `npm run test`, and a session that ran `npm test` was refused, which scored no plugin."""
+    out = []
+    for item in allow:
+        m = re.fullmatch(r"Bash\((.+?)(:\*)?\)", item)
+        if not m:
+            out.append(item)
+            continue
+        for cmd in (m.group(1), NPM_SAME.get(m.group(1))):
+            if cmd:
+                out += ["Bash(%s)" % cmd, "Bash(%s:*)" % cmd]
+    seen = []
+    for item in out:
+        if item not in seen:
+            seen.append(item)
+    return seen
+
+
 def own_command(opponent):
     return {"ours": ["Bash(nsit:*)"], "precedent": ["Bash(precedent:*)"], "none": []}[opponent]
 
@@ -209,7 +231,7 @@ def play(s, opponent, n, a, out_dir):
     build(s, root)
     sessions, ran_by_session, files_after, between_log = [], [], [], []
     check_paths = sorted({c["path"] for c in s.get("checks") or [] if "path" in c})
-    allowed = EDITS + list(s.get("allow") or []) + own_command(opponent)
+    allowed = EDITS + widened(s.get("allow") or []) + own_command(opponent)
     k = 0
     for st in s["steps"]:
         if "between" in st:

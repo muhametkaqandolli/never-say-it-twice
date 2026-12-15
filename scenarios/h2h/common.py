@@ -84,10 +84,13 @@ def parse_stream(text):
     messages, and the cost."""
     s = {"session_id": None, "result": "", "texts": [], "calls": [], "results": [], "hooks": [],
          "cost": 0.0, "turns": 0, "error": None}
+    ended, said = False, []
     for line in text.splitlines():
         try:
             ev = json.loads(line)
         except ValueError:
+            if line.strip():
+                said.append(line.strip())
             continue
         if not isinstance(ev, dict):
             continue
@@ -116,31 +119,41 @@ def parse_stream(text):
                         t = " ".join(x.get("text", "") for x in t if isinstance(x, dict))
                     s["results"].append({"id": b.get("tool_use_id"), "text": str(t or ""), "error": bool(b.get("is_error"))})
         elif kind == "result":
+            ended = True
             s["result"] = ev.get("result") or ""
             s["cost"] = float(ev.get("total_cost_usd") or 0)
             s["turns"] = int(ev.get("num_turns") or 0)
             if ev.get("is_error"):
                 s["error"] = ev.get("subtype") or "error"
+    if not ended:  # the session never ran: `error: unknown option '--help prints ...'` ran nothing in round one
+        s["error"] = "no result: " + (said[0][:200] if said else "no output")
     return s
 
 
-def claude(prompt, cwd, model, transcript, plugin_dirs=(), allowed=(), tools=None, resume=None,
-           timeout=300, max_budget=None, what="session", env=None):
-    """Run one `claude -p` session and return parse_stream()'s result. Its cost goes in the ledger."""
-    cmd = ["claude", "-p", prompt, "--model", model, "--output-format", "stream-json", "--verbose",
+def claude_command(model, plugin_dirs=(), allowed=(), tools=None, resume=None, max_budget=None):
+    """The `claude -p` command line, without the prompt, which goes on stdin."""
+    cmd = ["claude", "-p", "--model", model, "--output-format", "stream-json", "--verbose",
            "--include-hook-events", "--setting-sources", "project,local", "--strict-mcp-config"]
     for d in plugin_dirs:
         cmd += ["--plugin-dir", d]
     if tools is not None:
         cmd += ["--tools", tools]  # "" gives the session no tools at all
-    if allowed:
-        cmd += ["--allowedTools"] + list(allowed)
     if resume:
         cmd += ["--resume", resume]
     if max_budget:
         cmd += ["--max-budget-usd", "%.2f" % max_budget]
+    if allowed:
+        cmd += ["--allowedTools"] + list(allowed)  # last: it takes every word after it
+    return cmd
+
+
+def claude(prompt, cwd, model, transcript, plugin_dirs=(), allowed=(), tools=None, resume=None,
+           timeout=300, max_budget=None, what="session", env=None):
+    """Run one `claude -p` session and return parse_stream()'s result. Its cost goes in the ledger."""
+    cmd = claude_command(model, plugin_dirs, allowed, tools, resume, max_budget)
     try:
-        out = subprocess.run(cmd, cwd=cwd, env=session_env(env), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        # The prompt goes on stdin: as an argument, one that starts with "--" is read as an option.
+        out = subprocess.run(cmd, cwd=cwd, env=session_env(env), input=prompt, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=timeout).stdout
         timed_out = False
     except subprocess.TimeoutExpired as e:
