@@ -122,6 +122,8 @@ def _who(args, root):
     given = clean_text(getattr(args, "who", None))
     if not given and _from_failure(args):
         return "learned from a failed command" + ("" if me == "the user" else " in %s's session" % me)
+    if not given and (getattr(args, "source_kind", None) or "").strip().lower() == "command":
+        return "the plugin" + ("" if me == "the user" else ", in %s's session" % me)  # the source says what it saw
     if not given or given == me:
         return me
     if me == "the user":
@@ -447,7 +449,8 @@ def cmd_add(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
-    _settle_draft(ctx, rec)
+    if (rec.get("source") or {}).get("kind") != "command":  # the hooks' own rule settles none of the person's drafts
+        _settle_draft(ctx, rec)
     _say_if_frozen(rec)
     _warn_if_missed(ctx, rec)
     _warn_if_out_of_scope(ctx, rec)
@@ -1243,7 +1246,7 @@ def _rule_flags(p, replace=False):
     p.add_argument("--why", help="the reason, as the person gave it")
     p.add_argument("--who", help="who said it, when it was not the person typing")
     p.add_argument("--source", help="where it came from: the person's words, a failed command, a commit")
-    p.add_argument("--source-kind", dest="source_kind", help="prompt | correction | failure | commit | file | conversation")
+    p.add_argument("--source-kind", dest="source_kind", help="prompt | correction | failure | commit | file | conversation | command")
     p.add_argument("--failure", help="a saved failure (fN, from `nsit failures`) the rule was learned from: it becomes the source")
     p.add_argument("--correction", action="store_true", help="the source is the person correcting Claude")
     p.add_argument("--paths", action="append", help="file globs the rule applies to (repeat or comma-separate)")

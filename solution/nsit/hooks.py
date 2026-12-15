@@ -12,7 +12,7 @@ import re
 import sys
 
 from .redact import Redactor
-from .util import STATE_DIR, now_iso, one_line, project_root, session_key
+from .util import STATE_DIR, locked, now_iso, one_line, project_root, session_key
 
 
 class _Lazy:
@@ -28,8 +28,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, draft, ending, enforce, failures, own, stale, state, tidy, triggers = (
-    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "own", "stale", "state", "tidy", "triggers"))
+capture, draft, ending, enforce, failures, generated, own, stale, state, tidy, triggers = (
+    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "own", "stale", "state", "tidy",
+                       "triggers"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 HANDLERS = {}
@@ -126,13 +127,18 @@ def _drafts_left(root, sid, redactor):
 def _keep_quietly(root, did):
     """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
     related rule exists: then Claude is asked instead)."""
+    return _nsit_quietly(root, ["keep", did])[0] == 0
+
+
+def _nsit_quietly(root, args):
+    """(exit code, output) of an `nsit` command run in this process, its output kept off the hook's own."""
     import contextlib
     import io
     from . import cli
     sink = io.StringIO()
     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-        code = cli.main(["--project", root, "keep", did])
-    return code == 0
+        code = cli.main(["--project", root] + list(args))
+    return code, sink.getvalue()
 
 
 def _last_rule_id(root):
@@ -310,6 +316,11 @@ def pre_tool_use(data, root):
             and own.own_call(command, root):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
+    if command and spec.get("permissionDecision") != "deny":
+        try:
+            generated.started(root, data)  # job 4: what a project script rewrites is generated
+        except Exception:  # never cost the call its decision
+            pass
     return out
 
 
@@ -370,11 +381,12 @@ def post_tool_use(data, root):
     if hidden:  # it failed, but the chain made it look like success: the same as a failure, never a fix
         return _failure_note(data, root, hidden, "PostToolUse", MASKED)
     failures.record_success(root, sid, tool, tool_input)
+    made = _generated(data, root, sid) if command else None
     may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
     if not may_end:
-        return None
+        return _with_kept(root, made, "PostToolUse") if made else None
     redactor = Redactor(root)
-    notes = []
+    notes = [made] if made else []
     retired = ending.retire_ended_now(root, redactor)
     if retired:
         notes.append(ending.retired_note(retired))
@@ -388,7 +400,61 @@ def post_tool_use(data, root):
     out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": redactor.text("\n\n".join(notes))}}
     if retired:
         out["systemMessage"] = redactor.text(ending.retired_message(retired))
+    return _with_kept(root, None, "PostToolUse", out) if made else out
+
+
+def _with_kept(root, note, event, out=None):
+    """A hook's output with a rule the hooks kept: Claude is told in `note`, the person in a system message."""
+    out = out or {"hookSpecificOutput": {"hookEventName": event, "additionalContext": Redactor(root).text(note)}}
+    said = kept_message(root)
+    if said:
+        out["systemMessage"] = (out["systemMessage"] + " " if out.get("systemMessage") else "") + said["systemMessage"]
     return out
+
+
+ADDED = re.compile(r"^Added (r\d+)\b", re.M)
+
+
+def _generated(data, root, sid):
+    """Job 4 with no failure: a tracked file a project script rewrote is generated; keep how it is made, for later
+    sessions (generated.py). The note for Claude, or None."""
+    found = generated.written(root, data)
+    if not found:
+        return None
+    command, files = found
+    index = R.Index(root, P.Files(root))
+    before, kept = index.revision, []
+    for made, source in files:
+        if generated.covered(index, made):
+            continue
+        code, said = _nsit_quietly(root, generated.rule_args(made, source, command))
+        m = ADDED.search(said) if code == 0 else None
+        if m:
+            kept.append((m.group(1), made, source))
+    if not kept:
+        return None
+    _kept_by_hooks(root, sid, before, R.Index(root, P.Files(root)).revision, command)
+    return generated.note(command, kept)
+
+
+def _kept_by_hooks(root, sid, before, after, command):
+    """A rule the hooks kept is not one Claude kept. Stop compares the index revision to see whether a rule-like
+    prompt or a failure was seen to, so move those marks past it, except for a failure this command fixed: the
+    rule just kept is its lesson."""
+    redactor = Redactor(root)
+    with locked(root):
+        sess = state.session(root, sid)
+        for mark in (sess.get("pending"), sess.get("judged")):
+            if mark and mark.get("revision") == before:
+                mark["revision"] = after
+        later = sess.get("later") or []
+        for f in sess.get("failures") or []:
+            if f.get("revision") == before:
+                f["revision"] = after
+                if any(int(l.get("seq") or 0) > int(f.get("seq") or 0) and command in (l.get("command") or "")
+                       for l in later):
+                    f["asked"] = True
+        state.save_session(root, sid, sess, redactor)
 
 
 def kept_message(root):

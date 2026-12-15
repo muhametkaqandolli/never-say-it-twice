@@ -134,7 +134,8 @@ def meta_items(rec):
 
 
 SOURCE_KINDS_SAID = {"prompt": "the person's words", "correction": "a correction", "failure": "a failed command",
-                     "commit": "a commit", "file": "a line a person wrote", "conversation": "the conversation"}
+                     "commit": "a commit", "file": "a line a person wrote", "conversation": "the conversation",
+                     "command": "a command that rewrote a file"}
 
 
 def comment_line(rec):

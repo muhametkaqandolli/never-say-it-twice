@@ -21,7 +21,7 @@ UNTIL_KINDS = {
     "date": "{} has passed",
 }
 
-SOURCE_KINDS = ("prompt", "correction", "failure", "commit", "file", "conversation")
+SOURCE_KINDS = ("prompt", "correction", "failure", "commit", "file", "conversation", "command")
 
 
 class IndexError_(Exception):
