@@ -251,7 +251,9 @@ def user_prompt_submit(data, root):
     if found["strength"] == "strong" or drafts:
         sess["pending"] = {"cue": found["cue"] or drafts[0]["words"][:80], "revision": index.revision,
                            "when": now_iso(),  # never the prompt itself
-                           "reason": capture.gives_reason(prompt), "last_id": _last_id(index),
+                           # with drafts, a reason the draft found; the whole prompt's shape says too little
+                           "reason": any(d.get("why") for d in drafts) if drafts else capture.gives_reason(prompt),
+                           "last_id": _last_id(index),
                            "drafts": [d["id"] for d in drafts]}
         if related and not found["correction"]:
             sess["pending"]["related"] = related[0][0]  # its ref only: the Stop hold names the line to keep it with

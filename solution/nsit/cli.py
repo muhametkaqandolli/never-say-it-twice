@@ -516,6 +516,14 @@ def cmd_drop(ctx, args):
     d = D.get(ctx.root, args.ref)
     if d is None:
         raise Fail("no open draft %s; `nsit drafts` lists them" % args.ref, EXIT_NOT_FOUND)
+    if (d.get("relayed") or d.get("sure")) and not clean_text(args.reason):
+        # Sonnet dropped "ISO in UTC, Priya on mobile said their parser chokes on epoch numbers" as part of the task,
+        # and a later session didn't know why created_at is a string.
+        what = ("passes on what %s needs, with the reason" % d["relayed"]) if d.get("relayed") else \
+            "says it lasts in so many words"
+        raise Fail('%s %s: "%s". That usually holds for later changes too. Keep it (`%s`), or, if the person said '
+                   "it was for this change only, drop it with --reason '<their words>'."
+                   % (d["id"], what, one_line(d["words"])[:160], D.keep_command(d)), EXIT_SIMILAR)
     if not args.dry_run:
         D.close(ctx.root, d["id"], ctx.redactor)
     print('Dropped draft %s: "%s"%s' % (d["id"], one_line(d["words"])[:120],

@@ -211,8 +211,13 @@ def leaves_no_doubt(sentence):
 
 # ---------- first guesses for the draft ----------
 
-def guess_why(sentence, after=""):
-    """The reason, in the person's words, when the sentence or the one after it gives one."""
+_PROBLEM = re.compile(
+    r"\b(?:last (?:time|week|month|year|quarter)|broke|burned|outage|incident|lost|cost|conflict|chokes?|fails?|eats?|"
+    r"rationale|leaked|misread\w*|confus\w+|complain\w*|keeps? (?:breaking|failing|getting)|got wrong|wrong)\b", re.I)
+
+
+def guess_why(sentence, after="", before=""):
+    """The reason, in the person's words, when the sentence, the one after it or the one before it gives one."""
     s = bare(sentence)
     m = re.search(r"\b(?:because|since|so that|otherwise|due to)\b\s+(.+)$", s, re.I)
     if m:
@@ -229,12 +234,23 @@ def guess_why(sentence, after=""):
     if m and m.start() > 0 and re.search(r"\b(?:said|says|told|chokes?|breaks?|fails?|crash\w*|reads|parses|"
                                          r"relies on|cuts|needs)\b", s[m.start():], re.I):
         return s[m.start():].rstrip(".! ")
-    a = bare(after)
-    if a and not is_rule(a) and not WORK.match(a) and re.search(
-            r"\b(?:last (?:time|week|month|year|quarter)|broke|burned|outage|incident|lost|cost|conflict|chokes?|fails?|"
-            r"eats?|rationale|leaked)\b", a, re.I):
-        return re.sub(r"^(?:rationale|reason|why)\s*:\s*", "", a, flags=re.I).rstrip(".! ")
+    for other in (bare(after), bare(before)):
+        if other and not is_rule(other) and not WORK.match(other) and not _QUESTION.search(other) \
+                and _PROBLEM.search(other):
+            other = re.sub(r"^(?:rationale|reason|why)\s*:\s*", "", other, flags=re.I)
+            return re.sub(r"^[^:]{0,40}\b(?:messaged|told|wrote|said)\b[^:]*:\s*", "", other, flags=re.I).rstrip(".! ")
     return ""
+
+
+def relayed_by(sentence):
+    """Who the sentence passes a requirement on from: "Priya on mobile said ..." -> Priya, "the client insists" -> the
+    client. Empty when it is the person's own."""
+    m = RELAYED.search(bare(sentence))
+    if not m:
+        return ""
+    who = m.group(0).split()[0]
+    return who if who[:1].isupper() and who.lower() not in {"the", "our", "we", "i"} else \
+        re.sub(r"\s+(?:insists?|wants?|asked|requires?|needs|consumes?|relies|audits?)\b.*$", "", m.group(0)).strip()
 
 
 def guess_until(sentence, after=""):
@@ -360,7 +376,8 @@ def find(prompt, root=None, most=3):
             words = words.rstrip(".! ") + ". " + bare(after)  # "ops will flip the flag when it's fixed" is its end
         out.append({
             "words": words,
-            "why": guess_why(s, after),
+            "why": guess_why(s, after, all_[i - 1] if i else ""),
+            "relayed": relayed_by(s),
             "until": until,
             "paths": guess_paths(s, root) if root else [],
             "on": guess_on(s),
@@ -570,7 +587,11 @@ def prompt_note(drafts, related=None, filtered="", same_line=""):
             lines.append("  first guess: " + "; ".join(guess))
         for ref, text, where in d.get("outdated") or []:
             lines.append('  it makes %s out of date: "%s". Replace that line rather than keep a second one beside '
-                         "it." % (ref, text[:160]))
+                         "it, and write the rule as it stands now: naming the command or value that is gone keeps it "
+                         "in the file." % (ref, text[:160]))
+        if d.get("relayed"):
+            lines.append("  it passes on what %s needs, with the reason: that holds for later changes of this kind "
+                         "too, unless the person said it is for this one only." % d["relayed"])
     lines.append("Before you finish this turn, complete each one or drop it:")
     for d in drafts:
         lines.append("  `%s`" % keep_command(d))

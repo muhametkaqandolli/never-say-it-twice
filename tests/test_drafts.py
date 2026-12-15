@@ -154,6 +154,29 @@ class Hooks(unittest.TestCase):
         self.assertNotIn("Indent with tabs", text)
         self.assertEqual(self.drafts(), {})
 
+    def test_a_replace_with_no_reason_is_not_held_when_none_was_given(self):
+        # Round one rerun: Sonnet replaced the line and was then held for a reason the person never gave.
+        note = self.say("fix the NaN bug please. fyi tabs are done for good, we're on 2-space indent now")
+        self.assertIn("write the rule as it stands now", note)
+        code, out, err = self.p.run("replace", "CLAUDE.md:5", "--draft", "d1", "--rule", "Indent JS files with 2 spaces")
+        self.assertEqual(code, 0, out + err)
+        self.assertIsNone(self.p.hook("Stop", session_id="s1", stop_hook_active=False))
+
+    def test_a_relayed_requirement_is_not_dropped_without_the_persons_words(self):
+        note = self.say("add created_at to orders. ISO strings in UTC please, Priya on mobile said their parser "
+                        "chokes on epoch numbers")
+        self.assertIn("it passes on what Priya needs", note)
+        code, out, err = self.p.run("drop", "d1")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn("usually holds for later changes too", out + err)
+        code, out, err = self.p.run("drop", "d1", "--reason", "only for this endpoint, they said")
+        self.assertEqual(code, 0, out + err)
+
+    def test_the_reason_can_come_in_the_sentence_before(self):
+        d = draft.find("Ana from design messaged me: customers misread return dates all the time. From now on dates "
+                       "customers see are written dd.MM.yyyy with dots.")
+        self.assertEqual([x["why"] for x in d], ["customers misread return dates all the time"])
+
     def test_add_from_the_same_prompt_settles_its_draft(self):
         self.say("from now on every release also gets a git tag")
         code, out, err = self.p.run("add", "--rule", "Every release gets a git tag", "--force")

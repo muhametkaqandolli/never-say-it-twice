@@ -151,13 +151,13 @@ Everything the plugin keeps is inside your project.
 | `.claude/never-say-it-twice/guard.py` | the commit check, generated from the rules' path and content patterns; written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
 
-**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context:
+**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show r1`, `nsit report`), so CLAUDE.md says each rule once:
 
 ```markdown
 ## Agreed rules
 
 - Never run supabase db reset. Why: it wipes the shared dev database.
-<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: prompt "never run supabase db reset, it wipes the shared dev database" | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
+<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show r1) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
 ```
 
 **A folder rule.** `paths` is the only field Claude Code reads; it ignores the rest:

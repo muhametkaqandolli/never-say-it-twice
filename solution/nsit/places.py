@@ -133,8 +133,17 @@ def meta_items(rec):
     return items
 
 
+SOURCE_KINDS_SAID = {"prompt": "the person's words", "correction": "a correction", "failure": "a failed command",
+                     "commit": "a commit", "file": "a line a person wrote", "conversation": "the conversation"}
+
+
 def comment_line(rec):
-    items = meta_items(rec)
+    # The source by its kind only: its words are in the rule's record (`nsit show`). Quoted here, they said the rule's
+    # key words a second time in CLAUDE.md ("we're on 2-space indent now" under "Indent with 2 spaces"), read in
+    # every session.
+    kind = (rec.get("source") or {}).get("kind") or "prompt"
+    items = [(k, "%s (nsit show %s)" % (SOURCE_KINDS_SAID.get(kind, kind), rec["id"]) if k == "source" else v)
+             for k, v in meta_items(rec)]
     if rec.get("origin") == "person" and rec.get("why") and rec["why"] not in rec["text"]:
         items = [("why", rec["why"])] + items  # a person's line keeps their words; the reason given later goes here
     body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in items])

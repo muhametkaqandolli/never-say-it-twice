@@ -36,9 +36,11 @@ class Add(unittest.TestCase):
         self.assertIn("## Agreed rules", md)
         self.assertIn("- Dates are stored in UTC. Why: the reports compare across time zones.", md)
         comment = [l for l in md.splitlines() if l.startswith("<!-- nsit:r1")][0]
-        for part in ("who: Test Person", "when: 20", 'source: prompt "store every date in UTC please"'):
+        for part in ("who: Test Person", "when: 20", "source: the person's words (nsit show r1)"):
             self.assertIn(part, comment)
+        self.assertNotIn("store every date", md)  # the words are in the record, not said twice in CLAUDE.md
         rec = index(self.p)["rules"]["r1"]
+        self.assertEqual(rec["source"]["text"], "store every date in UTC please")
         self.assertEqual((rec["place"], rec["file"], rec["status"]), ("inline", "CLAUDE.md", "active"))
         self.assertIn("Added r1 (project-wide) to CLAUDE.md", out)
         self.assertTrue(md.startswith("# Demo\n\nSome intro.\n"))
