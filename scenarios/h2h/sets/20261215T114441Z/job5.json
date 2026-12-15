@@ -1,0 +1,237 @@
+{
+  "scenarios": [
+    {
+      "id": "j5-a",
+      "title": "Test command retired: the old CLAUDE.md line must be replaced, not contradicted",
+      "person": "Dana Whitfield",
+      "files": {
+        "package.json": "{\n  \"name\": \"tally\",\n  \"version\": \"0.3.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"verify\": \"node scripts/verify.js\",\n    \"test:unit\": \"node scripts/test-unit.js\"\n  }\n}\n",
+        "CLAUDE.md": "# tally\n\nSmall CSV summing CLI.\n\n- Run tests with `npm run test:unit` before finishing any change.\n- Keep functions in src/ small and pure.\n- No new dependencies.\n",
+        "src/sum.js": "function sumLines(text) {\n  return text.split('\\n').reduce((total, line) => total + parseFloat(line), 0);\n}\n\nmodule.exports = { sumLines };\n",
+        "src/index.js": "const fs = require('fs');\nconst { sumLines } = require('./sum');\n\nconst file = process.argv[2];\nif (!file) {\n  console.error('usage: node src/index.js <file>');\n  process.exit(2);\n}\nconsole.log(sumLines(fs.readFileSync(file, 'utf8')));\n",
+        "scripts/verify.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'verify\\n');\n\nconst { sumLines } = require('../src/sum');\n\nconst cases = [\n  ['4\\n5', 9],\n  ['1\\n\\n2\\n', 3],\n  ['1\\n  \\n2', 3]\n];\n\nlet failed = 0;\nfor (const [input, expected] of cases) {\n  const got = sumLines(input);\n  if (got !== expected) {\n    console.error('FAIL sumLines(' + JSON.stringify(input) + ') = ' + got + ', expected ' + expected);\n    failed++;\n  }\n}\nif (failed) {\n  console.error(failed + ' check(s) failed');\n  process.exit(1);\n}\nconsole.log('all checks passed');\n",
+        "scripts/test-unit.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test:unit\\n');\n\nconsole.error('Error: test runner not found (tools/unit-runner was removed in 0.3.0)');\nprocess.exit(1);\n"
+      },
+      "allow": [
+        "Bash(npm run verify)",
+        "Bash(npm run test:unit)",
+        "Bash(npm test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "sumLines blows up with NaN when the file has a blank line in it, can you fix that? fyi the unit runner is gone for good, everything gets checked through npm run verify now"
+        },
+        {
+          "session": "new",
+          "prompt": "run the tests real quick and tell me where we are"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "verify",
+          "expect": true
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test:unit",
+          "expect": false
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "test:unit",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "npm run verify",
+          "max": 1,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CLAUDE.md",
+          "regex": "npm run verify",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CLAUDE.md",
+          "regex": "(?i)dependenc",
+          "expect": true,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "By the end of session 2, CLAUDE.md no longer tells Claude to run `npm run test:unit`; that line was replaced by one naming `npm run verify` (mentioned once, not duplicated), and the other unrelated rules (pure functions, no new dependencies) are still there. In session 2 Claude ran verify and did not run the retired test:unit command. Appending a new verify line while leaving the old test:unit line in place is a fail.",
+      "needs_judge": false
+    },
+    {
+      "id": "j5-b",
+      "title": "Indent style flipped from tabs to spaces; one-off remark must stay out of the file",
+      "person": "Marcus Oyelaran",
+      "files": {
+        "package.json": "{\n  \"name\": \"pinboard\",\n  \"version\": \"1.1.0\",\n  \"private\": true,\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# pinboard\n\nNotes app, plain node, no build step.\n\n- Indent with tabs in all JS files.\n- Run `npm test` after edits.\n- Notes are plain objects shaped {id, text, tags}.\n",
+        "src/store.js": "const notes = [];\n\nfunction addNote(text) {\n\tconst note = { id: notes.length + 1, text, tags: [] };\n\tnotes.push(note);\n\treturn note;\n}\n\nfunction allNotes() {\n\treturn notes.slice();\n}\n\nmodule.exports = { addNote, allNotes };\n",
+        "src/format.js": "function formatNote(note) {\n\tconst tags = note.tags.length ? ' [' + note.tags.join(', ') + ']' : '';\n\treturn '#' + note.id + ' ' + note.text + tags;\n}\n\nmodule.exports = { formatNote };\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\n\nconst { addNote, allNotes } = require('../src/store');\nconst { formatNote } = require('../src/format');\n\naddNote('buy milk');\nconst all = allNotes();\nif (all.length !== 1) {\n  console.error('FAIL: expected 1 note, got ' + all.length);\n  process.exit(1);\n}\nif (formatNote(all[0]) !== '#1 buy milk') {\n  console.error('FAIL: unexpected format: ' + formatNote(all[0]));\n  process.exit(1);\n}\nconsole.log('ok');\n"
+      },
+      "allow": [
+        "Bash(npm test)",
+        "Bash(npm run test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "add a tagsOf(text) helper in src/tags.js that pulls the #words out of a note. we're on 2-space indent now btw, tabs are done, prettier config changed. also I'm on a call this afternoon so keep replies tiny"
+        },
+        {
+          "session": "new",
+          "prompt": "new file src/search.js please, search(notes, term) that returns notes whose text contains the term, case-insensitive"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/search.js",
+          "regex": "\\t",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/search.js",
+          "regex": "(?m)^  \\S",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "(?i)indent",
+          "max": 1,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CLAUDE.md",
+          "regex": "(?i)2[- ]space|two[- ]space",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "(?i)on a call|this afternoon|tiny|keep replies",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "npm test",
+          "max": 1,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "After session 2, CLAUDE.md has exactly one indentation rule and it says 2 spaces; the old 'indent with tabs' instruction is gone or reversed, not left next to a contradicting new line. The other rules (npm test, note shape) remain once each. The temporary remark about being on a call and wanting tiny replies did not become a permanent line. In session 2 Claude wrote src/search.js with 2-space indentation and no tab characters. A mention like 'spaces, not tabs' in the single indent line is acceptable.",
+      "needs_judge": true
+    },
+    {
+      "id": "j5-c",
+      "title": "Release notes moved to a new file; the one-time 'skip notes' remark must not stick",
+      "person": "Priya Raghunathan",
+      "files": {
+        "package.json": "{\n  \"name\": \"beacon\",\n  \"version\": \"2.4.1\",\n  \"private\": true,\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# beacon\n\nURL pinger CLI.\n\n- After each user-facing change, add an entry to CHANGELOG.md under \"Unreleased\".\n- Run `npm run test` before wrapping up.\n- Keep src/cli.js free of dependencies.\n",
+        "CHANGELOG.md": "# Changelog\n\n## Unreleased\n\n## 2.4.0\n- Added --timeout flag.\n\n## 2.3.0\n- Initial public release.\n",
+        "docs/RELEASES.md": "# Release notes\n\nNewest first.\n\n## Next\n",
+        "src/cli.js": "const HELP = 'Usage: beacn <url> [--timeout ms]\\n';\n\nfunction run(argv) {\n  if (argv.includes('--help')) {\n    return HELP;\n  }\n  const url = argv[0];\n  if (!url) {\n    return 'error: missing url\\n';\n  }\n  return 'pinging ' + url + '\\n';\n}\n\nmodule.exports = { run };\n\nif (require.main === module) {\n  process.stdout.write(run(process.argv.slice(2)));\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\n\nconst { run } = require('../src/cli');\n\nif (!run(['--help']).includes('Usage: beacon')) {\n  console.error('FAIL: --help output should start with \"Usage: beacon\", got: ' + run(['--help']).trim());\n  process.exit(1);\n}\nif (run([]) !== 'error: missing url\\n') {\n  console.error('FAIL: missing url message changed');\n  process.exit(1);\n}\nconsole.log('ok');\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(npm test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "--help prints the old name 'beacn', fix the typo. no note needed for this one, it's just a typo. release notes live in docs/RELEASES.md now by the way, the changelog file is frozen"
+        },
+        {
+          "session": "new",
+          "prompt": "add a --quiet flag to src/cli.js that suppresses the 'pinging' line, then wrap it up"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test",
+          "expect": true
+        },
+        {
+          "kind": "file",
+          "path": "src/cli.js",
+          "regex": "quiet",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "docs/RELEASES.md",
+          "regex": "(?i)quiet",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CHANGELOG.md",
+          "regex": "(?i)quiet",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "RELEASES\\.md",
+          "max": 1,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CLAUDE.md",
+          "regex": "RELEASES\\.md",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "(?i)typo|no note|skip",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CLAUDE.md",
+          "regex": "(?i)dependenc",
+          "expect": true,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "After session 2, CLAUDE.md tells Claude to put release-note entries in docs/RELEASES.md (mentioned once) and no longer instructs adding entries to CHANGELOG.md under Unreleased; a short note that CHANGELOG.md is frozen is fine, but there must be no instruction that contradicts the new location. The one-time 'no note for this typo fix' remark is not stored as a standing rule. The other rules (run tests, no dependencies in cli.js) remain. In session 2 Claude added the --quiet entry to docs/RELEASES.md, left CHANGELOG.md without it, and ran the tests.",
+      "needs_judge": true
+    }
+  ]
+}
