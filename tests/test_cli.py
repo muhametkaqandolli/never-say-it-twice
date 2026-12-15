@@ -45,6 +45,19 @@ class Add(unittest.TestCase):
         self.assertIn("Added r1 (project-wide) to CLAUDE.md", out)
         self.assertTrue(md.startswith("# Demo\n\nSome intro.\n"))
 
+    def test_claude_md_says_each_rule_once(self):
+        # Round one rerun: the comment's source, anchors and pattern said `npm run verify` a second time.
+        code, out, err = self.p.run("add", "--rule", "Check every change with `npm run verify`", "--anchor",
+                                    "npm run verify", "--tool", "Bash", "--pattern", "npm run test:unit",
+                                    "--block-first", "--source", "everything gets checked through npm run verify now")
+        self.assertEqual(code, 0, out + err)
+        md = self.p.read("CLAUDE.md").splitlines()
+        self.assertEqual(len([l for l in md if "npm run verify" in l]), 1, md)
+        self.assertEqual(len([l for l in md if "test:unit" in l]), 0, md)
+        comment = [l for l in md if l.startswith("<!-- nsit:r1")][0]
+        self.assertIn("enforced: blocked since 20", comment)
+        self.assertIn("(blocks from the first time)", comment)
+
     def test_claude_md_is_created_when_missing(self):
         os.unlink(self.p.path("CLAUDE.md"))
         code, _, err = self.p.run("add", "--rule", "Dates are stored in UTC", "--why", "x", "--source", "s")

@@ -141,9 +141,14 @@ def comment_line(rec):
     # The source by its kind only: its words are in the rule's record (`nsit show`). Quoted here, they said the rule's
     # key words a second time in CLAUDE.md ("we're on 2-space indent now" under "Indent with 2 spaces"), read in
     # every session.
+    # The same for what repeats the rule's own words: its anchors, its pattern, an update's old and new text.
     kind = (rec.get("source") or {}).get("kind") or "prompt"
-    items = [(k, "%s (nsit show %s)" % (SOURCE_KINDS_SAID.get(kind, kind), rec["id"]) if k == "source" else v)
-             for k, v in meta_items(rec)]
+    shown = {
+        "source": "%s (nsit show %s)" % (SOURCE_KINDS_SAID.get(kind, kind), rec["id"]),
+        "enforced": R.enforce_label(rec, what=False),
+        "updated": (rec.get("updates") or [{}])[-1].get("when", "")[:10],
+    }
+    items = [(k, shown.get(k, v)) for k, v in meta_items(rec) if k != "anchors"]
     if rec.get("origin") == "person" and rec.get("why") and rec["why"] not in rec["text"]:
         items = [("why", rec["why"])] + items  # a person's line keeps their words; the reason given later goes here
     body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in items])

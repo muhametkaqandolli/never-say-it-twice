@@ -85,7 +85,9 @@ def scope_label(rec):
     return "; ".join(parts) or "project-wide"
 
 
-def enforce_label(rec):
+def enforce_label(rec, what=True):
+    """How the hooks enforce a rule; what=False leaves out the pattern (the CLAUDE.md comment, which would say the
+    rule's own words again)."""
     e = rec.get("enforce")
     if not e:
         return ""
@@ -95,7 +97,7 @@ def enforce_label(rec):
         how += " (blocks from the first time)" if e.get("block_first") else " after %d breaks" % n
     else:
         how = "reminds on a break (%d so far); blocks from the second" % n
-    return "%s: %s" % (enforce_what(e), how)
+    return "%s: %s" % (enforce_what(e), how) if what else how
 
 
 def enforce_what(e):
