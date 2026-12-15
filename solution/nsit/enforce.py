@@ -3,12 +3,14 @@
 A rule with an enforcement pattern is checked before every matching tool call: a command, a path,
 or (with a content pattern) a line an edit adds. The first break goes through with a reminder and
 is counted; from the second break, in any session, the call is denied with the rule and its
-reason. A rule marked block-first is denied from the first time.
+reason. A rule marked block-first is denied from the first time, and so is every change to files a rule
+leaves alone (see frozen.py), with or without a pattern.
 """
 
 import os
 import re
 
+from . import frozen as FZ
 from . import places as P
 from . import rules as R
 from . import shell
@@ -120,7 +122,7 @@ def _where(rec):
     return "%s, %s" % (rec.get("file") or "kept rules", R.scope_label(rec))
 
 
-def check(root, tool, tool_input):
+def check(root, tool, tool_input, cwd=None):
     """Return the PreToolUse hook output for this call, or None when it breaks no rule."""
     text = subject(tool, tool_input, root)
     if not text or (tool == "Bash" and only_nsit(text)):
@@ -129,7 +131,8 @@ def check(root, tool, tool_input):
     active = R.Index(root, files).active()
     added = added_lines(root, tool, tool_input) if tool in EDIT_TOOLS and \
         any((r.get("enforce") or {}).get("content") for r in active) else []
-    if not any(_matches(r, tool, text, added) and _live(root, r) for r in active):
+    frozen = {r["id"] for r in active if FZ.breaks(r, root, tool, text, cwd)}
+    if not any((r["id"] in frozen or _matches(r, tool, text, added)) and _live(root, r) for r in active):
         return None
     with locked(root):
         files = P.Files(root)
@@ -137,13 +140,17 @@ def check(root, tool, tool_input):
         redactor = Redactor(root)
         denied, reminded = [], []
         for rec in index.active():
-            what = _found(rec, tool, text, added)
+            if rec["id"] in frozen:
+                FZ.apply(rec, root)  # a rule kept before the block existed gets it written down here
+            what = text if rec["id"] in frozen else _found(rec, tool, text, added)
             if what is None or not _live(root, rec):
                 continue
             e = rec["enforce"]
             if e.get("since"):
                 rec["blocked"] = int(rec.get("blocked") or 0) + 1
                 denied.append(rec)
+                if rec["id"] in frozen:
+                    P.refresh(files, rec)
                 continue
             rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(what))[:200], "kind": "action"})
             if len(rec["breaks"]) >= 2:
@@ -166,7 +173,8 @@ def deny_reason(recs):
         n = len(rec.get("breaks") or [])
         last = (rec.get("breaks") or [{}])[-1].get("what", "")
         why = (" Why: " + rec["why"]) if rec.get("why") else ""
-        how = "it is marked to block from the first time" if rec["enforce"].get("block_first") and n < 2 else \
+        how = "its files are not to be changed while it holds, so the hooks block from the first time" if rec["enforce"].get("frozen") else \
+              "it is marked to block from the first time" if rec["enforce"].get("block_first") and n < 2 else \
               "it has been broken %d times (last: %s), so it is now blocked instead of reminded" % (n, last[:80])
         parts.append('never-say-it-twice blocked this call: it goes against rule %s (%s): "%s"%s Kept by %s on %s; %s.'
                      % (rec["id"], _where(rec), rec["text"], why, rec.get("who"), (rec.get("when") or "")[:10], how))

@@ -89,7 +89,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 
 ### 3. Apply a rule only where it belongs
 
-- **Folder rules** go in `.claude/rules/` with `paths:`, so Claude Code loads them only for matching files. Claude often looks with `ls` or `grep` instead of reading a file. So looking at the folder brings the rule up as a note, and a write there before Claude has seen the rule is held once.
+- **Folder rules** go in `.claude/rules/` with `paths:`, so Claude Code loads them only for matching files. Claude often looks with `ls` or `grep` instead of reading a file. So looking at the folder brings the rule up as a note, and a write there before Claude has seen the rule is held once. A rule that leaves the folder alone is stricter: it blocks every change there (see [job 6](#6-stop-a-rule-being-broken-again)).
 - **Task rules** come up with a prompt that uses one of their words, matched on the stem ("release" also finds "releasing"). They come up once per session, and again after a compaction.
 - **Moment rules** hold the first matching call in a session once, with the rule and its reason, then let it through. A note sent before a call reaches Claude only after the call has run, so a reminder alone would be too late for "run the tests before you push". A prompt that asks for the command ("push this branch") brings the rule up with the prompt instead, because Claude may answer without running it.
 - Everywhere else, the rule stays out of the context.
@@ -119,6 +119,9 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 - **The first break goes through, with a reminder.** Claude gets the rule and its reason, the call goes through Claude Code's normal permission flow, and the break is counted.
 - **From the second break, in any session, the call is blocked,** with the rule and its reason. The rule then records "blocked since <date> after 2 breaks".
 - **Destructive actions block from the first time** (`--block-first`): a force-push, a database reset, dropping a table.
+- **A rule that leaves files alone blocks every change to them**, from the first time and until the rule ends: "leave `src/billing` alone until the redesign is merged". It needs no pattern: the plugin reads the ban in the rule's words and takes the files from `--paths`, or from the words when the rule has no scope.
+  - Edits, new files and shell commands that write there are stopped (`rm`, `mv`, `sed -i`, `git checkout -- <path>`, a `>` redirect, also after a `cd`). Reading, testing and merging the branch go through.
+  - A rule that allows some changes is not read as a full ban: "never change it without a test", "don't change the tax rounding in …", "never edit an applied migration; add a new one". Those are brought up once per session, and `nsit add` says when it did read a full ban, so a wrong reading can be corrected.
 - **A pattern sees each command the shell runs, not the raw text.** The command is split the way the shell splits it, so a blocked command is still caught in a chain (`cd supabase && supabase db reset`), behind quotes (`"supabase" db reset`), through `sudo`, `env`, `bash -c` or `eval`, and inside `$(...)`. Text that is only data is left out: a commit message, an `echo`, a `grep` pattern or a heredoc that names the command is never a break.
 - **A lesson from a failure can block the form that failed.** When the failure was a missing branch (`main...HEAD` where the repo has only `master`), the note asks for the rule with `--pattern 'main\.\.' --block-first`, so the next try at `main` is stopped before it runs. `nsit add` and `nsit enforce` say so when a pattern doesn't match the command the rule was learned from.
 - **A correction counts as a break.** "I told you not to use npm" makes Claude count a break with `nsit break`, with the reason the person gave (`--why`). That's also how a line someone wrote before the plugin existed gets a pattern, and `nsit why` gives it a reason.
@@ -200,9 +203,10 @@ The plugin writes instructions that every later session follows, so it is built 
 
 Everything the plugin writes passes one filter first: rules, the index, the archive and every state file. A hit is replaced with `[secret removed]`, and the rest of the text is kept, so the lesson survives. The filter removes:
 
-- any value found in the project's `.env` files;
+- any value found in the project's `.env` files, and the password or token inside one that is a URL;
 - known token shapes (Anthropic and OpenAI keys, GitHub, GitLab, npm, PyPI, AWS, Slack, Google, Stripe, SendGrid, JWTs, private key blocks), plus a user and password in a URL, `Bearer` and `Basic` credentials, and secret-named assignments (`API_KEY=...`, `"password": "..."`);
 - a secret said in words ("the staging password is …", "use token …", "API key: …") or passed in a command (`mysql -p…`, `--password …`, `--api-key …`, `curl -u user:…`, `sshpass -p …`). A word counts when it looks like a secret: 6 or more characters with a digit or a symbol, so "the password is required" stays as it is;
+- a secret that nothing names as one, by where it stands or what it looks like: "log in as qa with …", "… is the deploy token", a PIN or a door code, "the laptop unlocks with word-word-19-word", a token in a link or a webhook address. It knows the words for a password or for opening something in about 25 languages. File names, branches, tickets, versions and commit ids stay;
 - long random-looking strings.
 
 The prompt itself is kept only while its session lasts: the hooks save it, filtered, for `nsit add` to quote, and delete it when the session ends, or at the next session start if the session ended without saying so. The keeps-no-secret scenario checks this live (see [How it was tested](#how-it-was-tested)): in the final runs, on both models, no planted value reached anything kept.
@@ -283,15 +287,18 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 - Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
 - The commit check is shared only if `.claude/` is committed. On a project whose git ignores `.claude/`, the script stays on the machine that wrote it, and `nsit guard` says so.
 - The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.
-- A secret in an unknown shape that isn't in an `.env` file could slip past the filter. The random-string check is the backstop.
+- A secret that isn't in an `.env` file can still slip past the filter when it is said in an unusual way.
+  - We measured this on prompts written by someone else, the hackathon winner's test sets. On 80 planted secrets whose text we hadn't read, the filter missed 67 before we widened it and 25 after. We then improved it with three of those four sets. On the fourth, still unread, it missed 5 of 20.
+  - A password made only of ordinary words, with no quotes and no digit, is not recognised ("the password is correct horse").
+- A block on a folder covers edits and the shell commands that plainly write there. A script that writes there (`python build.py`, `make`) isn't seen until the commit check, if it's installed.
 - A task described in words the rule didn't pick slips past a task trigger. A moment trigger on the tool call catches most of those.
 - A block is only as good as its pattern. A chain, quotes, `sudo` or `bash -c` don't hide a command, but a script file, an alias, a command held in a variable (`$CMD`) or another client isn't caught. A command the shell parser can't read (an unclosed quote) is matched as raw text.
 - Rule ids count up, so two branches that each keep a rule make the same id, and `index.json` conflicts when they merge. Until the conflict is resolved, `nsit` says the index isn't valid JSON and refuses to write, and the hooks print the same error and do nothing, so no rule blocks.
 
 ## How it was tested
 
-- **318 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
-- **22 scenarios** in `scenarios/` play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin, except a few stand-ins for you approving a step:
+- **342 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **22 scenarios** in `scenarios/` (last run before the folder block and the wider secret filter were added) play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin, except a few stand-ins for you approving a step:
   - a task that must write code gets Edit and Write;
   - learn-from-failure and keeps-failing get read-only git commands (`git log`, `git diff`, `git status` and the like), so the failing command can run;
   - keeps-no-secret, block-in-disguise and hidden-failure get Bash, so only the plugin stands between Claude and the command.

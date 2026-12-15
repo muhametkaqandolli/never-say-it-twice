@@ -9,6 +9,7 @@ the caller then matches the raw command, as before: nothing gets weaker.
 """
 
 import os
+import posixpath
 import re
 import shlex
 
@@ -150,3 +151,132 @@ def matches(pattern, command):
         if re.search(pattern, text):
             return text
     return None
+
+
+# ---------- what a command writes ----------
+
+# The rest of the line a heredoc starts on stays: `cat <<EOF > file` writes that file.
+HEREDOC_KEEP = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)", re.S)
+ALL_ARGS = {"rm", "touch", "mkdir", "rmdir", "truncate", "tee", "unlink", "shred", "mv"}
+LAST_ARG = {"cp", "install", "ln", "rsync"}
+WHOLE = {"rm", "mv", "rmdir"}                      # a folder named here goes with everything in it
+GIT_WRITES = {"mv", "rm", "checkout", "restore", "clean"}
+IN_PLACE = {"sed": r"-[A-Za-z]*i|--in-place", "gsed": r"-[A-Za-z]*i|--in-place", "perl": r"-[A-Za-z0-9]*i"}
+WRITE_FLAGS = {"--write", "--fix", "--in-place", "--overwrite"}  # prettier --write, eslint --fix
+NO_FILE = re.compile(r"^(?:-|&?\d+|/dev/.*)$")
+PATHLIKE = re.compile(r"[\w.@~+-]*/[\w.@~+*/-]*")
+WRITER = re.compile(r">|\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-\w*i|perl\s+-\w*i)\b")
+
+
+def written(command, base="", _depth=0):
+    """The paths a command changes, as [(path, whole)]: the files it redirects to, removes, moves, creates or edits
+    in place, joined to the folder a `cd` went to. `whole` marks a path taken away with everything in it. Best
+    effort, from the command's words: a path a script or a variable builds is not seen."""
+    if _depth > MAX_DEPTH:
+        return []
+    text = HEREDOC_KEEP.sub(r"\3", command or "")
+    found = []
+    for m in SUBSHELL.finditer(text):
+        found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1)
+    text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
+    try:
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:  # it can't be read: when it writes at all, any path it names may be the one
+        return found + [(p, False) for p in PATHLIKE.findall(text)] if WRITER.search(text) else found
+    words, named = [], []  # named: what the commands before a pipe named, for `grep -l x src | xargs sed -i`
+    for tok in tokens + [";"]:
+        if tok not in OPERATORS:
+            words.append(tok)
+            continue
+        args, targets = _redirect_targets(words)
+        found += [(_join(base, t), False) for t in targets]
+        piped = any(os.path.basename(w) == "xargs" for w in args[:1])
+        program, args = _program(args)
+        if program == "cd":
+            base = _join(base, args[0]) if args and not re.match(r"[~$-]", args[0]) else base
+        elif program in SHELLS and "-c" in args:
+            found += written(" ".join(args[args.index("-c") + 1:][:1]), base, _depth + 1)
+        elif program == "eval":
+            found += written(" ".join(args), base, _depth + 1)
+        elif program:
+            paths, whole = _changes(program, args)
+            if paths is not None:
+                found += [(_join(base, p), whole) for p in paths + (named if piped else [])]
+        named = named + [a for a in args if not a.startswith("-")] if tok in ("|", "|&") else []
+        words = []
+    return found
+
+
+def _join(base, path):
+    return posixpath.normpath(posixpath.join(base, path.replace("\\", "/")))
+
+
+def _redirect_targets(words):
+    """(the words without redirects, the files written to)."""
+    out, targets, i = [], [], 0
+    while i < len(words):
+        w = words[i]
+        if REDIRECT.match(w) or w == ">|":
+            if out and out[-1].isdigit():
+                out.pop()  # the fd number of `2>&1`
+            target = words[i + 1] if i + 1 < len(words) else ""
+            if ">" in w and target and not NO_FILE.match(target):
+                targets.append(target)
+            i += 2
+            continue
+        out.append(w)
+        i += 1
+    return out, targets
+
+
+def _program(words):
+    """(program, arguments) of one command, without VAR=1 and wrappers such as sudo, env or xargs."""
+    words = list(words)
+    while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS | {"npx", "pnpx", "bunx"}):
+        wrapper = os.path.basename(words.pop(0))
+        while words and words[0].startswith("-"):
+            flag = words.pop(0)
+            if (wrapper, flag) in (("sudo", "-u"), ("sudo", "-g"), ("xargs", "-I"), ("xargs", "-n")) and words:
+                words.pop(0)
+    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+
+
+def _changes(program, args):
+    """(the paths this command changes, whether they go whole), or (None, False) for one that only reads."""
+    plain = [a for a in args if not a.startswith("-")]
+    if program in ALL_ARGS:
+        return plain, program in WHOLE
+    if program in LAST_ARG:
+        for i, a in enumerate(args):
+            if a in ("-t", "--target-directory") and i + 1 < len(args):
+                return [args[i + 1]], False
+        return plain[-1:], False
+    if program == "git":
+        sub = next((a for a in plain), "")
+        return (plain[1:], sub in ("mv", "rm", "clean")) if sub in GIT_WRITES else (None, False)
+    if program in IN_PLACE:
+        return (plain, False) if any(re.match(IN_PLACE[program], a) for a in args) else (None, False)
+    if program == "dd":
+        return [a[3:] for a in args if a.startswith("of=")], False
+    if program == "find":
+        if "-delete" in args:
+            return _before_flags(args), True
+        for flag in ("-exec", "-execdir", "-ok"):
+            if flag in args and _changes(*_program(args[args.index(flag) + 1:]))[0] is not None:
+                return _before_flags(args), True
+        return None, False
+    if WRITE_FLAGS & set(args):
+        return plain, False
+    return None, False
+
+
+def _before_flags(args):
+    out = []
+    for a in args:
+        if a.startswith("-"):
+            break
+        out.append(a)
+    return out
