@@ -14,6 +14,8 @@ Run each `nsit` command on its own, with its text in single quotes. One plain `n
 
 A rule changes how future work is done here ("we use pnpm", "never edit generated files", "freeze the API until v2 ships"). A one-off request ("don't change this test in this PR") needs nothing kept.
 
+When a note says the person's words were **saved as a draft** (`d1`), the hook already wrote the sentence down with who said it and when. Settle each draft before the turn ends: `nsit keep d1 --rule '<one plain sentence>'` with the flags of section 2 (the note fills in its first guesses at the reason, place and end; correct them), or `nsit drop d1` when it was about this turn only. When the note says the draft makes a line out of date, run the `nsit replace FILE:LINE --draft d1 --rule '...'` it gives instead, so the old line goes. A draft left open is kept at the next session start only if its words leave no doubt ("never", "until ..."); otherwise it is asked about once more, then dropped. `nsit drafts` lists the open ones.
+
 A failed command teaches one too, when a different way works and would work next time: the base branch is `master`, not `main`; the tests run with `npx vitest run`, not `npm test`. Keep it as "Use X, not Y" with what fails as the why. A failing test fixed by changing the code is not one. Run a command on its own when you need to know whether it worked: `; echo $?`, `|| true` or a pipe into `head` hide its exit code.
 
 When a note says a command **keeps failing** (it failed the same way in an earlier session), keep an instruction even if you find no fix: what works if you find it, or else what not to do here and why ("This repo has no `origin` remote; compare with the local `master`"). Then the next session doesn't run it a third time.

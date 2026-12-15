@@ -14,6 +14,9 @@
   update    swap a reference that moved (a path, a script) in one line or rule, keeping the rest
   check     retire rules whose end came; list ends to judge, stale instructions and what to tidy
   move      give a rule a narrower place, such as a CLAUDE.md line for one folder into a paths: rule
+  keep      make a draft the hook saved from the person's words a rule (takes add's flags)
+  drop      drop a draft that was about one turn only
+  drafts    list the drafts nobody has kept or dropped yet
 
 Text can come as flags or as JSON on stdin (--json -), which avoids shell quoting.
 Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 similar rules found, 4 not found.
@@ -25,6 +28,7 @@ import os
 import re
 import sys
 
+from . import draft as D
 from . import ending as E
 from . import enforce as EN
 from . import frozen as FZ
@@ -240,6 +244,11 @@ class Ctx:
         if not self.args.dry_run:
             self.files.commit()
 
+    def candidates(self):
+        """Kept rules and lines a person wrote: (ref, text, where)."""
+        out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()]
+        return out + [(ref, text, f) for ref, text, f in P.human_lines(self.root, self.files)]
+
     def clean_record(self, rec):
         """Run a record through the secret filter before it is written anywhere."""
         cleaned = self.redactor.obj(rec)
@@ -366,7 +375,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if same or _keeps_origin(ctx, args, base):  # the same rule, or reworded while tidying: from the same place
         who, when, source = base["who"], base["when"], dict(base["source"])
     else:
-        who, when, source = _who(args, ctx.root), now_iso(), _source(args, ctx.root)
+        who, when, source = _who(args, ctx.root), getattr(args, "when", None) or now_iso(), _source(args, ctx.root)
     rec = R.new_record(
         rid or ctx.index.new_id(), rule, why, who, when, source,
         paths=paths, words=words, tools=tools, until=until,
@@ -438,9 +447,91 @@ def cmd_add(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
+    _settle_draft(ctx, rec)
     _say_if_frozen(rec)
     _warn_if_missed(ctx, rec)
     _warn_if_out_of_scope(ctx, rec)
+    return EXIT_OK
+
+
+def _settle_draft(ctx, rec, source=None):
+    """A rule kept, replaced or counted from the last prompt settles the draft the hook saved from it."""
+    if ctx.args.dry_run:
+        return
+    text = source if source is not None else (rec.get("source") or {}).get("text") or ""
+    d = D.settled_by(ctx.root, ctx.redactor.text(text), rec.get("text"))
+    if d is not None:
+        D.close(ctx.root, d["id"], ctx.redactor)
+        print("This settles draft %s." % d["id"])
+
+
+def _open_draft(ctx, did):
+    d = D.get(ctx.root, (did or "").strip())
+    if d is None:
+        raise Fail("no open draft %s; `nsit drafts` lists them" % did, EXIT_NOT_FOUND)
+    return d
+
+
+def _fill_from_draft(ctx, args, d):
+    """What a keep or a replace from a draft does not give comes from the draft and the person's words."""
+    if not clean_text(args.rule) or clean_text(args.rule).startswith("<"):
+        args.rule = d["words"]
+    if not args.why and d.get("why"):
+        args.why = d["why"]
+    if not (args.paths or args.words or args.on):
+        if d.get("paths"):
+            args.paths = [",".join(d["paths"])]
+        elif d.get("on"):
+            args.on = [d["on"]]
+    if not (args.until or args.until_text) and d.get("until"):
+        args.until_text = d["until"]
+    if not args.source:
+        last = R.load_last_prompt(ctx.root)  # the whole prompt while its session lasts, else the draft's sentence
+        args.source = last if last and D.prompt_key(last) == d.get("key") else d["words"]
+        args.source_kind = args.source_kind or "prompt"
+    if not args.who and d.get("who") and d["who"] != person(ctx.root):
+        args.who = d["who"]
+    args.when = d.get("when")
+
+
+def cmd_keep(ctx, args):
+    """A draft the hook saved becomes a rule."""
+    d = _open_draft(ctx, args.ref)
+    if not args.force:
+        stale = D.outdated(d["words"], ctx.candidates())
+        if stale:
+            for ref, text, where in stale:
+                print('%s says "%s" (%s)' % (ref, one_line(text)[:160], where))
+            raise Fail("the draft makes %s out of date: replace it, so the two don't contradict each other: "
+                       "`nsit replace %s --draft %s --rule '<one plain sentence>'`. If it is still right as it is, "
+                       "keep the draft with --force." % (stale[0][0], stale[0][0], d["id"]), EXIT_SIMILAR)
+    _fill_from_draft(ctx, args, d)
+    code = cmd_add(ctx, args)
+    if code == EXIT_OK and not args.dry_run:
+        D.close(ctx.root, d["id"], ctx.redactor)
+    return code
+
+
+def cmd_drop(ctx, args):
+    d = D.get(ctx.root, args.ref)
+    if d is None:
+        raise Fail("no open draft %s; `nsit drafts` lists them" % args.ref, EXIT_NOT_FOUND)
+    if not args.dry_run:
+        D.close(ctx.root, d["id"], ctx.redactor)
+    print('Dropped draft %s: "%s"%s' % (d["id"], one_line(d["words"])[:120],
+                                       " (%s)" % clean_text(args.reason) if clean_text(args.reason) else ""))
+    return EXIT_OK
+
+
+def cmd_drafts(ctx, args):
+    items = D.open_drafts(ctx.root)
+    if not items:
+        print("No open drafts.")
+        return EXIT_OK
+    for d in items:
+        print('%-4s %s  "%s"' % (d["id"], (d.get("when") or "")[:16], one_line(d["words"])[:110]))
+        print("     keep: %s" % D.keep_command(d))
+    print("Drop one with `nsit drop <id>`.")
     return EXIT_OK
 
 
@@ -492,6 +583,9 @@ def _warn_if_missed(ctx, rec):
 
 
 def cmd_replace(ctx, args):
+    d = _open_draft(ctx, args.draft) if getattr(args, "draft", None) else None
+    if d is not None:
+        _fill_from_draft(ctx, args, d)
     old, line = ctx.resolve(args.ref)
     if old is not None and old.get("status") != "active":
         raise Fail("%s is already %s" % (old["id"], old["status"]))
@@ -557,6 +651,12 @@ def cmd_replace(ctx, args):
     ctx.save()
     _print_changes(ctx, head, rule=rec)
     _say_if_frozen(rec)
+    if d is not None:
+        if not ctx.args.dry_run:
+            D.close(ctx.root, d["id"], ctx.redactor)
+        print("This settles draft %s." % d["id"])
+    else:
+        _settle_draft(ctx, rec)
     return EXIT_OK
 
 
@@ -654,6 +754,7 @@ def cmd_break(ctx, args):
             status += "\nThe pattern above is the command the rule names, and leaves its other forms alone."
     _print_changes(ctx, "Counted break %d of %s: %s" % (n, rec["id"], rec["text"]))
     print(status)
+    _settle_draft(ctx, rec, source=(R.load_last_prompt(ctx.root) or ""))
     if not rec.get("why"):
         print("%s has no reason, so a reader can't tell why it holds. If the person gave one (a correction usually "
               "does), add it now: nsit why %s '<the reason, in their words>'" % (rec["id"], rec["id"]))
@@ -1169,6 +1270,7 @@ def build_parser():
     p = sub.add_parser("replace", help="put a new rule in place of an old one")
     p.add_argument("ref", help="rule id (r3) or FILE:LINE")
     _rule_flags(p, replace=True)
+    p.add_argument("--draft", help="the draft (d3) this replace settles: its words, who and when come with it")
     p.set_defaults(func=cmd_replace)
 
     p = sub.add_parser("retire", help="end a rule and archive it")
@@ -1249,6 +1351,21 @@ def build_parser():
     p.add_argument("--leave", help="for a line that also describes the project: the description to leave in its place")
     p.set_defaults(func=cmd_move)
 
+    p = sub.add_parser("keep", help="make a draft the hook saved from the person's words a rule")
+    p.add_argument("ref", help="draft id (d3), from `nsit drafts`")
+    _rule_flags(p)
+    p.add_argument("--force", action="store_true", help="keep it even though similar rules exist")
+    p.add_argument("--when", help=argparse.SUPPRESS)
+    p.set_defaults(func=cmd_keep, project_wide=False)
+
+    p = sub.add_parser("drop", help="drop a draft that was about one turn only")
+    p.add_argument("ref", help="draft id (d3)")
+    p.add_argument("--reason", help="why it is no rule")
+    p.set_defaults(func=cmd_drop)
+
+    p = sub.add_parser("drafts", help="list drafts nobody kept or dropped yet")
+    p.set_defaults(func=cmd_drafts)
+
     p = sub.add_parser("failures", help="list failed commands the hooks saved")
     p.add_argument("--last", type=int, default=10, help="how many, newest last (default 10)")
     p.add_argument("--all", action="store_true", help="include failing tests and type or lint errors")
@@ -1272,7 +1389,7 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
-        readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures) or (
+        readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures, cmd_drafts) or (
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:
             return args.func(Ctx(args), args)
