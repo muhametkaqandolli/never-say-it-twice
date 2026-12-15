@@ -269,7 +269,8 @@ def user_prompt_submit(data, root):
         notes.append(capture.TIDY_NOTE)
     if drafts:
         notes.append(redactor.text(draft.prompt_note(
-            drafts, related, capture.FILTERED, capture.SAME_LINE % {"ref": related[0][0]} if related else "")))
+            drafts, related, capture.FILTERED, capture.SAME_LINE % {"ref": related[0][0]} if related else "",
+            draft.for_now_only(prompt))))
     elif found["strength"]:
         note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
         who = capture.relayed(prompt)

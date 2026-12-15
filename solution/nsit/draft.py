@@ -388,6 +388,19 @@ def find(prompt, root=None, most=3):
     return out
 
 
+def for_now_only(prompt, most=3):
+    """The sentences of a prompt said for this turn only ("no note needed for this one, it's just a typo"), so the
+    note can say to leave them out of the rule: Sonnet once kept "typo fixes need no entry" from one."""
+    out = []
+    for s in sentences(prompt):
+        b = bare(s)
+        if _QUESTION.search(b) or is_rule(b):
+            continue
+        if _HARD_NOW.search(b) or _NOW.search(b) or FOR_NOW.search(b):
+            out.append(b)
+    return out[:most]
+
+
 # ---------- lines a draft makes out of date ----------
 
 _THING = r"[\w.:@/-]+(?:\s+[\w.:@/-]+){0,2}?"
@@ -567,7 +580,7 @@ def keep_command(d):
     return cmd
 
 
-def prompt_note(drafts, related=None, filtered="", same_line=""):
+def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
     """Added to the prompt: the drafts just written, and how to complete or drop each before the turn ends."""
     lines = ["never-say-it-twice: this prompt reads like a lasting project rule, so its words were saved as %s, not "
              "yet %s:" % ("a draft" if len(drafts) == 1 else "%d drafts" % len(drafts),
@@ -592,6 +605,9 @@ def prompt_note(drafts, related=None, filtered="", same_line=""):
         if d.get("relayed"):
             lines.append("  it passes on what %s needs, with the reason: that holds for later changes of this kind "
                          "too, unless the person said it is for this one only." % d["relayed"])
+    if now_only:
+        lines.append("Said for this turn only, so leave it out of every rule: %s."
+                     % "; ".join('"%s"' % s[:160].rstrip(".!") for s in now_only))
     lines.append("Before you finish this turn, complete each one or drop it:")
     for d in drafts:
         lines.append("  `%s`" % keep_command(d))

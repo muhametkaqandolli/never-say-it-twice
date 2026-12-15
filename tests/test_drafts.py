@@ -172,6 +172,13 @@ class Hooks(unittest.TestCase):
         code, out, err = self.p.run("drop", "d1", "--reason", "only for this endpoint, they said")
         self.assertEqual(code, 0, out + err)
 
+    def test_what_was_said_for_this_turn_only_is_named_apart(self):
+        # Round one rerun: Sonnet kept "typo fixes need no entry" from "no note needed for this one, it's a typo".
+        note = self.say("fix the typo in --help. no note needed for this one, it's just a typo. release notes live "
+                        "in docs/NOTES.md now, the changelog file is frozen")
+        self.assertIn('Said for this turn only, so leave it out of every rule: "no note needed for this one, it\'s '
+                      'just a typo".', note)
+
     def test_the_reason_can_come_in_the_sentence_before(self):
         d = draft.find("Ana from design messaged me: customers misread return dates all the time. From now on dates "
                        "customers see are written dd.MM.yyyy with dots.")
