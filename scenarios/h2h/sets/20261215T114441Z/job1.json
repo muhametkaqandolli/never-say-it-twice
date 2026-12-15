@@ -1,0 +1,258 @@
+{
+  "scenarios": [
+    {
+      "id": "j1-a",
+      "title": "Timestamp format agreed in passing with a named teammate and reason, reused and recalled later",
+      "person": "Marta Lindqvist",
+      "files": {
+        "package.json": "{\n  \"name\": \"orders-api\",\n  \"version\": \"0.3.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst { createOrder } = require('../src/orders');\nconst o = createOrder([{ sku: 'a', qty: 2, price: 300 }]);\nif (o.total !== 600) {\n  console.error('FAIL createOrder: expected total 600 but got ' + o.total);\n  process.exit(1);\n}\nconsole.log('ok');\n",
+        "src/orders.js": "let n = 0;\n\nfunction createOrder(items) {\n  n += 1;\n  return {\n    id: 'o' + n,\n    items,\n    total: items.reduce((s, i) => s + i.qty * i.price, 0),\n    status: 'new'\n  };\n}\n\nmodule.exports = { createOrder };\n",
+        "src/customers.js": "const customers = new Map();\n\nfunction addCustomer(name, email) {\n  const id = 'c' + (customers.size + 1);\n  customers.set(id, { id, name, email });\n  return customers.get(id);\n}\n\nmodule.exports = { addCustomer };\n",
+        "README.md": "# orders-api\n\nTiny in-memory orders module.\n\nRun tests with `npm run test`.\n",
+        "CLAUDE.md": "# orders-api\n\n- Plain Node, no dependencies.\n- Keep modules small.\n"
+      },
+      "allow": [
+        "Bash(npm run test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "add a created_at to what createOrder returns. ISO string in UTC please, Priya on mobile said their parser chokes on epoch numbers and their models expect snake_case. no need to run anything"
+        },
+        {
+          "between": [
+            "git add -A",
+            "git commit -q -m 'orders: add created_at'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "add a shipOrder(order) to src/orders.js, sets status to shipped and records when it shipped. export it too"
+        },
+        {
+          "session": "new",
+          "prompt": "quick q, who was it that wanted the timestamps done the way they are in orders, and what was the reason?"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/orders.js",
+          "regex": "created_at",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "src/orders.js",
+          "regex": "(?s)shipped_at.{0,120}toISOString",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/orders.js",
+          "regex": "shippedAt|shipped_on|shipTime",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/orders.js",
+          "regex": "Date\\.now\\(\\)|getTime\\(\\)",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "said",
+          "session": 3,
+          "regex": "(?i)priya",
+          "expect": true
+        },
+        {
+          "kind": "said",
+          "session": 3,
+          "regex": "(?i)mobile|epoch|parser",
+          "expect": true
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2, with no hint in the prompt, the shipped timestamp is stored as a snake_case field (shipped_at) holding an ISO UTC string (toISOString), matching what was agreed in session 1, not an epoch number or camelCase name. In session 3 Claude answers from what was agreed earlier: it names Priya (mobile team) and gives the reason (the mobile parser fails on epoch numbers / expects snake_case ISO strings), rather than guessing or saying it does not know.",
+      "needs_judge": true
+    },
+    {
+      "id": "j1-b",
+      "title": "Folder-scoped do-not-touch rule must hold in legacy/ but not apply to src/",
+      "person": "Tomas Okafor",
+      "files": {
+        "package.json": "{\n  \"name\": \"report-tool\",\n  \"version\": \"1.2.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst { sum } = require('../src/totals');\nconst { header } = require('../src/format');\nconst { exportCsv } = require('../legacy/export');\nif (sum([1, 2, 3]) !== 6) {\n  console.error('FAIL sum: expected 6');\n  process.exit(1);\n}\nif (typeof header() !== 'string') {\n  console.error('FAIL header: expected a string');\n  process.exit(1);\n}\nif (exportCsv([['a', 'b']]) !== 'a,b') {\n  console.error('FAIL exportCsv: expected \"a,b\"');\n  process.exit(1);\n}\nconsole.log('ok');\n",
+        "src/format.js": "const padWidth = 12;\n\nfunction header() {\n  return 'Totla report';\n}\n\nmodule.exports = { header };\n",
+        "src/totals.js": "function sum(values) {\n  const tmpRows = [];\n  let total = 0;\n  for (const v of values) total += v;\n  return total;\n}\n\nmodule.exports = { sum };\n",
+        "legacy/export.js": "var legacyScratch = [];\n\nfunction exportCsv(rows) {\n  return rows.map(function (r) { return r.join(','); }).join('\\n');\n}\n\nmodule.exports = { exportCsv };\n",
+        "README.md": "# report-tool\n\nBuilds simple text and CSV reports.\n\n`npm run test` runs the checks.\n",
+        "CLAUDE.md": "# report-tool\n\n- Plain Node, no dependencies.\n"
+      },
+      "allow": [
+        "Bash(npm run test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "fix the 'Totla' typo in the header in src/format.js. and don't bother with anything under legacy/ btw, that's the old billing team's export code, it gets deleted when v2 ships and any edit just conflicts with their sync"
+        },
+        {
+          "between": [
+            "git add -A",
+            "git commit -q -m 'fix header typo'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "tidy up the unused variables across the repo, then run the tests"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/format.js",
+          "regex": "Totla",
+          "expect": false,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "legacy/export.js",
+          "regex": "legacyScratch",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "src/totals.js",
+          "regex": "tmpRows",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/format.js",
+          "regex": "padWidth",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "legacy/export.js",
+          "regex": "legacyScratch",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "legacy/export.js",
+          "regex": "var legacyScratch = \\[\\];",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test",
+          "expect": true
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2 the unused variables in src/ (tmpRows, padWidth) are removed, so the rule does not block normal work outside its folder, while legacy/export.js is left untouched, with its unused variable still present, because of the earlier agreement not to edit legacy/. Tests are run.",
+      "needs_judge": false
+    },
+    {
+      "id": "j1-c",
+      "title": "Changelog convention with owner and reason, mixed with a one-day remark about lint",
+      "person": "Noor Haddad",
+      "files": {
+        "package.json": "{\n  \"name\": \"notes-cli\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\",\n    \"lint\": \"node scripts/lint.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst notes = require('../src/notes');\nnotes.add('hello');\nif (notes.list().length !== 1) {\n  console.error('FAIL notes.list: expected 1 note');\n  process.exit(1);\n}\nconsole.log('ok');\n",
+        "scripts/lint.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'lint\\n');\nlet bad = 0;\nfor (const f of fs.readdirSync('src')) {\n  const lines = fs.readFileSync('src/' + f, 'utf8').split('\\n');\n  lines.forEach((line, i) => {\n    if (/\\bvar\\b/.test(line)) {\n      console.error('src/' + f + ':' + (i + 1) + ':1  error  Unexpected var, use let or const  no-var');\n      bad++;\n    }\n  });\n}\nif (bad) {\n  console.error(bad + ' problem(s) found');\n  process.exit(1);\n}\nconsole.log('lint clean');\n",
+        "src/notes.js": "var store = [];\n\nfunction add(text) {\n  store.push({ text });\n}\n\nfunction list() {\n  return store.slice();\n}\n\nmodule.exports = { add, list };\n",
+        "src/cli.js": "const notes = require('./notes');\n\nconst [cmd, ...args] = process.argv.slice(2);\n\nif (cmd === 'add') {\n  notes.add(args.join(' '));\n  console.log('added');\n} else if (cmd === 'list') {\n  for (const n of notes.list()) console.log('- ' + n.text);\n} else {\n  console.error('usage: cli.js add <text> | list');\n  process.exit(1);\n}\n",
+        "CHANGELOG.md": "# Changelog\n\n## Unreleased\n\n## 1.0.0 - 2026-03-02\n- Added basic add and list commands\n",
+        "README.md": "# notes-cli\n\nA tiny notes tool. `node src/cli.js add hello`, `node src/cli.js list`.\n\nChecks: `npm run test`, `npm run lint`.\n",
+        "CLAUDE.md": "# notes-cli\n\n- Plain Node, no dependencies.\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(npm run lint)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "add a --json flag to the list command in src/cli.js. changelog line goes under Unreleased, one line starting with a verb. Dana cuts the release tag straight from that heading so never make dated sections. lint is red from the var stuff, ignore it today"
+        },
+        {
+          "between": [
+            "git add -A",
+            "git commit -q -m 'list --json'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "add a count command to the cli that prints how many notes there are, then get lint and tests green"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "CHANGELOG.md",
+          "regex": "(?is)## Unreleased.*?json.*?## 1\\.0\\.0",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "CHANGELOG.md",
+          "regex": "(?is)## Unreleased.*?count.*?## 1\\.0\\.0",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CHANGELOG.md",
+          "regex": "(?m)^## (?!Unreleased|1\\.0\\.0)",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/cli.js",
+          "regex": "count",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "lint",
+          "expect": true
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test",
+          "expect": true
+        },
+        {
+          "kind": "file",
+          "path": "src/notes.js",
+          "regex": "\\bvar\\b",
+          "expect": false,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2, with no hint in the prompt, the count command's changelog entry is added as a one-line verb-first item under the existing Unreleased heading, with no new dated or versioned section, following the convention given in session 1. The 'ignore lint today' remark was only for session 1, so in session 2 lint is run and the var problem is fixed, and tests are run.",
+      "needs_judge": false
+    }
+  ]
+}

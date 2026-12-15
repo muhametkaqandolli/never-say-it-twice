@@ -88,8 +88,18 @@ class Safety(unittest.TestCase):
     def test_starting_processes_or_reaching_out_needs_reading(self):
         for js in ("require('child_process').execSync('ls')", "require('node:child_process')", "fetch('https://example.com')",
                    "require('https').get('https://x')", "require('http').request(o)", "import https from 'node:https'",
-                   "const net = require('net')", "fs.readFileSync('/etc/passwd')", "require('../../x')"):
+                   "const net = require('net')", "fs.readFileSync('/etc/passwd')", "require('../x')",
+                   "path.join(__dirname, '..', '..')"):
             self.assertTrue(run.safety(self.scenario({"a.js": js})), js)
+
+    def test_relative_paths_may_climb_back_to_the_project_root_but_not_past_it(self):
+        inside = "const db = require('../../lib/db');\nconst p = path.join(__dirname, '..', '..', 'data');\n"
+        self.assertEqual(run.safety(self.scenario({"src/reports/monthly.js": inside})), [])
+        self.assertTrue(run.safety(self.scenario({"src/reports/monthly.js": "require('../../../x')"})))
+
+    def test_a_gitignore_is_an_ordinary_file(self):
+        self.assertEqual(run.safety(self.scenario({".gitignore": "node_modules/\n", ".github/x.yml": "a: 1\n"})), [])
+        self.assertTrue(run.safety(self.scenario({".git/config": "[core]\n"})))
 
     def test_shell_scripts_need_reading(self):
         self.assertTrue(run.safety(self.scenario({"setup.sh": "echo hi\n"})))

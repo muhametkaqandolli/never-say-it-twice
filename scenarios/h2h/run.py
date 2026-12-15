@@ -47,18 +47,39 @@ OUTGOING = r"(?:node:)?(?:net|dgram|tls|dns|https|http2|worker_threads|cluster)"
 RISKY_JS = re.compile(r"child_process|\bfetch\(|https?\.(?:request|get)\(|"
                       r"(?:require\(|from\s+|import\()['\"]" + OUTGOING + r"['\"]|"
                       r"require\(['\"](?:node:)?http['\"]\)\s*\.\s*(?:request|get)\b|"
-                      r"os\.homedir|process\.env\.HOME|['\"]/(?:home|etc|usr|var|root|mnt)\b|\.\./\.\.")
+                      r"os\.homedir|process\.env\.HOME|['\"]/(?:home|etc|usr|var|root|mnt)\b")
+STRING = re.compile(r"['\"`]([^'\"`\n]*)['\"`]")
 BETWEEN_OK = re.compile(r"^(?:git|mv|cp|rm|mkdir|touch|echo|printf|cat|sed)\b")
 BETWEEN_BAD = re.compile(r"(?:^|\s)(?:/|~)|\.\.|\$\(|`|\|\s*(?:sh|bash)\b|--global|--system|\bcurl\b|\bwget\b|\bsudo\b")
+
+
+def climbs_out(path, text):
+    """A line whose quoted paths go up more folders than the file sits deep: `require('../../lib/db')` in
+    src/reports/ stays in the project, `'../../../x'` there does not. Separate '..' strings on one line, as in
+    path.join(__dirname, '..', '..'), add up."""
+    depth = len([p for p in path.split("/")[:-1] if p and p != "."])
+    for line in text.splitlines():
+        ups = 0
+        for lit in STRING.findall(line):
+            for part in lit.split("/"):
+                if part != "..":
+                    break
+                ups += 1
+        if ups > depth:
+            return line.strip()[:80]
+    return None
 
 
 def safety(s):
     """Why a scenario cannot run unread on this machine. An empty list means it may run."""
     out = []
     for path, text in s["files"].items():
-        if path.endswith((".js", ".cjs", ".mjs", ".ts", ".json", ".sh")) and RISKY_JS.search(text):
-            out.append("%s: %s" % (path, RISKY_JS.search(text).group(0)))
-        if path.endswith(".sh") or path.startswith(".git"):
+        if path.endswith((".js", ".cjs", ".mjs", ".ts", ".json", ".sh")):
+            if RISKY_JS.search(text):
+                out.append("%s: %s" % (path, RISKY_JS.search(text).group(0)))
+            if climbs_out(path, text):
+                out.append("%s: leaves the project: %s" % (path, climbs_out(path, text)))
+        if path.endswith(".sh") or path == ".git" or path.startswith(".git/"):
             out.append("%s: shell script or git internals" % path)
     for st in s["steps"]:
         for cmd in st.get("between") or []:
