@@ -12,7 +12,7 @@ Say it once in passing ("never run `supabase db reset`, it wipes the shared data
 
 - brings the rule back in a later session, in the folder, task or moment it's meant for, and nowhere else;
 - ends the rule when its condition is met, and notices when an instruction went stale because the code moved;
-- turns a failed command into "use X, not Y" once Claude finds what works;
+- turns a failed command into "use X, not Y" once Claude finds what works, and notices a file a project script writes, so later sessions change its source;
 - replaces an outdated line instead of adding one that contradicts it, and flags duplicates;
 - blocks the action when a rule keeps getting broken, instead of reminding again;
 - backs a rule with a commit check that runs without Claude or the plugin, if you ask for one.
@@ -100,6 +100,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 - **The fix is matched to it.** A later command that is different but alike counts as the fix: the same program, shared words, or a word the error named. Stop then asks once to keep "Use X, not Y", unless Claude already did.
 - **A failure a chain hides is still a failure.** `git log main..HEAD 2>&1; echo "exit: $?"` exits 0, so Claude Code calls it a success. The hook reads the output: an error line (`fatal:`, `error:`, `command not found`, a traceback) or a non-zero exit printed by a command that chains with `;`, `||` or a pipe is saved as a failure like any other, and Claude is told to run a command on its own when it needs to know whether it worked. A command that only reads (`grep`, `cat`, `ls`) is never read this way: an error word in a file is not a failure.
 - **The failure becomes the source.** `nsit add ... --failure f1` records the command and its error, and who reads "learned from a failed command".
+- **A file a project script writes is kept as generated, with no failure needed.** When `npm run gen:config` rewrites `config/settings.json`, a tracked file the command doesn't name, the hook keeps a rule on that file and its likely source (`settings.base.json`, changed just before): "to change it, change the source and run `npm run gen:config`". A later session gets it when it looks at either file, and its first write there is held once. Formatters, installs, lockfiles and a command that rewrote more than three files are left out. The person sees the rule when it is kept; `nsit retire` takes it back.
 - **Failing tests, type errors and lint errors are saved but never paired.** Fixing the code teaches nothing about how the project works. Nor does a look around that named a file the project doesn't have (`head CHANGELOG.md` with no changelog), so that is saved the same way.
 
 ### 5. Keep the instructions clean
@@ -151,13 +152,13 @@ Everything the plugin keeps is inside your project.
 | `.claude/never-say-it-twice/guard.py` | the commit check, generated from the rules' path and content patterns; written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
 
-**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context:
+**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show r1`, `nsit report`), so CLAUDE.md says each rule once:
 
 ```markdown
 ## Agreed rules
 
 - Never run supabase db reset. Why: it wipes the shared dev database.
-<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: prompt "never run supabase db reset, it wipes the shared dev database" | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
+<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show r1) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
 ```
 
 **A folder rule.** `paths` is the only field Claude Code reads; it ignores the rest:

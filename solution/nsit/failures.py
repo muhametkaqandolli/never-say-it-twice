@@ -291,7 +291,8 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
         fid = "f%d" % data["next_id"]
         data["next_id"] += 1
         item = {"id": fid, "when": now_iso(), "session": sid, "tool": tool,
-                "command": redactor.text(one_line(command))[:300], "key": key(command, error),
+                # the key is made from the filtered command: `curl deploy:<password>` lower-cased is still the password
+                "command": redactor.text(one_line(command))[:300], "key": key(redactor.text(command), error),
                 "error": error_text(redactor.text(str(error or ""))), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
