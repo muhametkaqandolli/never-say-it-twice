@@ -236,6 +236,14 @@ These come from checks run during this work, not from the interview.
 - The 22 live scenarios last ran in full before today's folder block and secret filter: Sonnet 66 of 66 ($6.17), Haiku 65 of 66 ($0.43). They have not been run again since.
 - Nothing has been run on Python 3.8.
 
+**proof-kit (step 4):**
+- **Tests:** 21 tests pass with Claude Code's own test runner (`claude plugin test`), on Windows (2.1.345) and in Ubuntu (2.1.340). They run the real hooks: Stop, session start, Bash, PowerShell, Edit, Write, the command and the tool. The type check is clean, and `claude plugin validate` passes.
+- **Live runs:** four short Haiku sessions in Ubuntu, with proof-kit loaded as a plugin folder, cost under one cent in all.
+  - A hand-in command was blocked with the open limit in the brief's words.
+  - The session-start note reached Claude.
+  - After a limit was broken mid-session, "The project is complete and ready to hand in." was held once. Claude then took it back.
+- **A bug the live runs found:** the first run held "I can't say the project is complete and ready to hand in". It is fixed, with tests.
+
 **Other checks:**
 - README length: ours 7,232 words, Precedent's 3,221.
 - The video limit of 3 minutes was in our own design docs, and a 2:56 cut existed on 7 December. The video we handed in ran 4:04.
@@ -255,7 +263,9 @@ These come from checks run during this work, not from the interview.
 - **Blind-set writers see too much.** The agents that write blind sets must see the brief only: neither our code nor Precedent's, nor either plugin's tests.
 - **Converting existing projects** (q10). Moving from one shared index to one file per rule could lose a rule. To prevent it, the conversion is automatic, keeps a copy of the old index, and is tested on a copy first.
 - **PowerShell is parsed in a different way** (q11). PowerShell has its own ways to disguise a command (aliases, `-EncodedCommand`, the call operator `&`, backticks), which need their own tests.
-- **The hook launcher on Windows (not checked).** The hooks start through `sh scripts/nsit-hook`, which runs `python3`. Whether `sh` and `python3` exist when Claude Code runs a hook on Windows still has to be checked.
+- **The hook launcher on Windows (not checked).** Our plugin's hooks start through `sh scripts/nsit-hook`, which runs `python3`. Whether `sh` and `python3` exist when Claude Code runs a hook on Windows still has to be checked. proof-kit doesn't have this risk: it runs inside Claude Code.
+- **Done claims worded another way** (step 4). The hand-in check notices "done" by its words, in English. A claim worded another way is not held. The session start still shows what is open, and the hand-in commands are still blocked.
+- **Slow test suites at hand-in** (step 4). A `command` limit runs at every done claim and every blocked hand-in command, up to its own timeout (5 minutes unless the file says otherwise). A slow suite makes those moments slow.
 - **A fix that passes the free checks can fail live** (q17). The README says that the last live score is the one that counts.
 - **Missing checks:** Python 3.8 is untested, and the live scenarios have not run again since today's fixes.
 - **Merges take time.** Six to eight merges each wait for the owner's approval.
@@ -266,12 +276,49 @@ These come from checks run during this work, not from the interview.
 - **Our plugin on in all the owner's projects** (q3 D). Held back until Windows support is in and passes on Windows. Reopen after the Windows step is merged and the final head-to-head is done.
 - **proof-kit in its own public repo** (q6 C). Reopen when the owner wants it on a second machine or wants to share it.
 
+## Settled while building
+
+Open threads that the work itself settled. Each says the step that settled it.
+
+**The limits file (step 4).** It is `.claude/limits.json`, a JSON file that code reads and people can read too:
+- **Each limit** has an `id`, `said` (the brief's exact words) and a `check`.
+- **The checks code runs:**
+  - `file`: there and not empty;
+  - `words` and `bytes`: a count or a size;
+  - `media`: a video's length, with `ffprobe`;
+  - `contains`: a file holds some text;
+  - `command`: a command exits 0, such as the brief's examples as tests.
+- **`person`:** for what only a person can judge.
+- **Paths** may end in a `*` for a file not made yet (`demo/*.mp4`).
+- **Beside the limits:**
+  - the deadline and a time plan (when building stops, when testing starts, a cap for each extra), with times that carry their offset;
+  - `hand_in`, the commands that hand the work in;
+  - `examples` and `every_time`, from the start skill.
+- **Format:** the start skill holds it, with an example.
+
+**How the hand-in check notices "done" and "handing in" (step 4).** It acts only in a project with a limits file:
+- **Done claims:** a Stop hook reads the turn's last message. When the message says the *whole* work is done or ready to hand in, and a limit is not met, the turn is held once. The hold lists each open limit in the brief's words and what was measured. A word check decides what counts as a claim:
+  - "ready to hand in" and "the project is complete" count;
+  - "Done. Job 4 is fixed" doesn't;
+  - neither does a sentence that negates it or puts it off ("I can't say…", "once the video is cut, …").
+- **Hand-in commands:** commands listed under `hand_in` are blocked in Bash and in PowerShell, wherever they sit in a longer line and however the program is spelled (`& "C:\…\gh.exe"`).
+- **What counts as open:** a limit not measured (no `ffprobe`, say) is open, not quietly met. A limits file code cannot read holds everything.
+
+**Who may loosen a limit (step 4).**
+- **The person's command:** only the person says a limit is ok (`/proof-kit ok <id> <why>`) or agrees the limits (`/proof-kit agree`).
+- **After agreeing:** Claude may add limits, but taking one out, changing its words or check, or dropping a hand-in command is refused.
+- **Changes from the shell:** a shell command that would change the file is sent to Edit or Write, where the change can be checked.
+- **Claude Code's own protection:** Claude Code itself treats files under `.claude/` as sensitive and asks the person before Claude writes one, even when writing is otherwise allowed.
+
+**How proof-kit runs (step 4).** As a mod (TypeScript hooks that run inside Claude Code), not as command hooks. So it needs no `sh` or `python3`, and the Windows launcher risk below does not apply to it. Claude also gets a `check` tool, and the person gets `/proof-kit check`.
+
+**Backups for proof-kit (step 4).** `~/.claude` is already a local git repository with no remote, and the owner's other two mods are tracked in it. proof-kit is committed there as well. A copy off this computer is still open, together with the deferred public repo (q6 C).
+
+**Release naming (step 1).** The hand-in version is tagged `hand-in`. The next release's version number is still open.
+
 ## Open threads
 
 These were discussed but are not yet decided; each is settled while building.
 
-- **The limits file:** its name and format. It must be readable by code (deadline, video length, required files, the brief's examples) and keep the brief's exact words.
-- **How the hand-in check notices "done" and "handing in":** for example, a Stop hook that holds a turn once when it claims the work is finished while a limit is broken, plus a block on the commands that hand in.
-- **Release naming:** the tag name for the hand-in version (proposed: `hand-in`) and the version number of the next release.
-- **Backups for proof-kit:** whether `~/.claude/mods` is under version control, or needs a backup, since proof-kit will live only on this computer.
+- **The next release's version number.**
 - **CLAUDE.md conflicts:** two people adding a line at the same spot can still get a git conflict. This is a known limit for every option in locked decision 3, and nothing was chosen to fix it.

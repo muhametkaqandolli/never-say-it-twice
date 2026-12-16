@@ -258,3 +258,7 @@
 {"at": "2026-12-15T17:13:09Z", "what": "h2h j4-c ours try 2 session 2", "cost": 0.0362}
 {"at": "2026-12-15T17:13:11Z", "what": "h2h j4-b ours try 2 session 2", "cost": 0.042}
 {"at": "2026-12-15T17:13:21Z", "what": "h2h j4-b ours try 2 session 3", "cost": 0.0343}
+{"at": "2026-12-15T19:10:10Z", "what": "proof-kit live check: stop note (haiku)", "cost": 0.0028}
+{"at": "2026-12-15T19:10:20Z", "what": "proof-kit live check: hand-in block (haiku)", "cost": 0.0018}
+{"at": "2026-12-15T19:11:28Z", "what": "proof-kit live check: write limits mid-session, refused as sensitive (haiku)", "cost": 0.0021}
+{"at": "2026-12-15T19:11:55Z", "what": "proof-kit live check: done claim held once (haiku)", "cost": 0.0026}
