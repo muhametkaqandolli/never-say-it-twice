@@ -1,4 +1,4 @@
-# The unit tests on the systems the README promises: macOS and Linux, python3 3.8 or newer.
+# The unit tests on the systems the README promises: macOS, Linux and Windows, Python 3.8 or newer.
 # The live scenarios (scenarios/) need a signed-in Claude Code and cost usage, so they run by hand.
 name: tests
 
@@ -13,6 +13,9 @@ jobs:
   unit:
     name: ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash  # Git Bash on Windows, as Claude Code runs the hooks there
     strategy:
       fail-fast: false
       matrix:
@@ -20,12 +23,19 @@ jobs:
           - name: Linux, Python 3.8 (the oldest the README promises)
             os: ubuntu-22.04
             python: "3.8"
+            py: python3
           - name: Linux, Python 3.13
             os: ubuntu-latest
             python: "3.13"
+            py: python3
           - name: macOS, its own python3 (Xcode's 3.9)
             os: macos-latest
             python: ""
+            py: python3
+          - name: Windows, Python 3.13 (python, no python3), Git Bash and PowerShell
+            os: windows-latest
+            python: "3.13"
+            py: python
     steps:
       - uses: actions/checkout@v4
         with:
@@ -42,8 +52,8 @@ jobs:
           git config --global user.name "CI"
           git config --global user.email "ci@localhost"
           git config --global init.defaultBranch main
-      - run: python3 --version
+      - run: ${{ matrix.py }} --version
       - name: Unit tests
-        run: python3 -m unittest discover -s tests -t .
+        run: ${{ matrix.py }} -m unittest discover -s tests -t .
       - name: The kit's hand-in check
         run: ./check
