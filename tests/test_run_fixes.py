@@ -133,7 +133,8 @@ class FullPath(unittest.TestCase):
         from nsit import own
         for command in (own.OWN_BIN + " retire r1 --reason 'no longer true'",
                         "sh " + own.OWN_BIN + " list",
-                        os.path.dirname(own.OWN_BIN) + "/../bin/nsit list 2>&1"):
+                        os.path.dirname(own.OWN_BIN) + "/../bin/nsit list 2>&1",
+                        own.OWN_BIN + ".ps1 list"):  # PowerShell's launcher, next to it
             with self.subTest(command=command):
                 self.assertTrue(own.only_nsit(command))
                 self.assertTrue(own.own_call(command))

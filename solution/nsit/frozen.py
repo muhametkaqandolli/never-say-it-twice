@@ -222,11 +222,11 @@ def breaks(rec, root, tool, subject, cwd=None):
     if tool in EDIT_TOOLS:
         rel = inside(root, subject) if subject else None
         return rel if rel and re.search(found["pattern"], rel) else None
-    if tool != "Bash":
-        return None
     from . import shell
+    if tool not in shell.SHELL_TOOLS:
+        return None
     bases = [re.split(r"[*?\[{]", g[2:] if g.startswith("./") else g)[0].rstrip("/") for g in found["globs"]]
-    for path, whole in shell.written(subject):
+    for path, whole in shell.writes(subject, tool):
         rel = inside(root, path, cwd)
         if rel is None:
             continue

@@ -580,11 +580,11 @@ def _warn_if_missed(ctx, rec):
     from . import shell
     e = rec.get("enforce") or {}
     fid = (rec.get("source") or {}).get("failure")
-    if not (e.get("pattern") and fid and (e.get("tool") or "Bash") in ("Bash", "*")):
+    if not (e.get("pattern") and fid and (e.get("tool") or "Bash") in shell.SHELL_TOOLS + ("*",)):
         return
     item = F.get(ctx.root, fid)
     try:
-        missed = item and shell.matches(e["pattern"], item["command"]) is None
+        missed = item and shell.matches(e["pattern"], item["command"], item.get("tool") or "Bash") is None
     except re.error:
         return
     if missed:
@@ -1258,7 +1258,7 @@ def _rule_flags(p, replace=False):
     p.add_argument("--until", help="checkable end: branch-merged:NAME, tag:NAME, path-exists:P, path-gone:P, date:YYYY-MM-DD")
     p.add_argument("--until-text", dest="until_text", help="an end condition in words, judged at session start")
     p.add_argument("--anchor", dest="anchors", action="append", help="a path, command or name the rule depends on")
-    p.add_argument("--tool", help="tool the enforcement pattern checks (default Bash)")
+    p.add_argument("--tool", help="tool the enforcement pattern checks (default Bash, which covers PowerShell too)")
     p.add_argument("--pattern", help="regex that catches a break in the tool's command or path: the hooks block it "
                    "after two breaks. The rule stays where it is")
     p.add_argument("--content", help="regex that catches a break in a line an edit adds (tool Edit; --pattern narrows the paths)")
@@ -1315,7 +1315,7 @@ def build_parser():
     p = sub.add_parser("enforce", help="give a rule a pattern the hooks check")
     p.add_argument("ref")
     p.add_argument("--tool")
-    p.add_argument("--pattern", help="regex for the command (Bash) or the path (Edit)")
+    p.add_argument("--pattern", help="regex for the command (Bash or PowerShell) or the path (Edit)")
     p.add_argument("--content", help="regex for a line an edit adds")
     p.add_argument("--block-first", dest="block_first", action="store_true")
     p.add_argument("--why", help="the reason, when the rule has none yet")

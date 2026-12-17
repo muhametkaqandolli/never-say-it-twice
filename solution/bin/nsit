@@ -1,9 +1,16 @@
 #!/bin/sh
-# nsit: the never-say-it-twice CLI that keeps project rules. Runs the Python CLI,
-# or says plainly that python3 is missing.
+# nsit: the never-say-it-twice CLI that keeps project rules. Runs the Python CLI in Python 3.8 or newer
+# (python3, python, or Windows' py -3, each only once it has really run), or says plainly that none is there.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "never-say-it-twice: python3 is not installed, so rules cannot be kept. Install Python 3.8 or newer." >&2
-  exit 127
-fi
-exec python3 -I "$root/nsit/__main__.py" "$@"
+for name in python3 python py; do
+  command -v "$name" >/dev/null 2>&1 || continue
+  flag=
+  [ "$name" = py ] && flag=-3
+  # Only on Windows can a python3 be the Store's stand-in; elsewhere it runs at once, as starting it twice is slow.
+  if { [ "${OS:-}" != Windows_NT ] && [ "$name" = python3 ]; } ||
+     "$name" $flag -I -S -c 'import sys; sys.exit(sys.version_info < (3, 8))' </dev/null >/dev/null 2>&1; then
+    exec "$name" $flag -I "$root/nsit/__main__.py" "$@"
+  fi
+done
+echo "never-say-it-twice: no Python 3.8 or newer was found (python3, python or py -3), so rules cannot be kept. Install Python 3.8 or newer." >&2
+exit 127

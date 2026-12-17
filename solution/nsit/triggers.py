@@ -23,6 +23,7 @@ from . import ending
 from . import rules as R
 from .enforce import subject, tool_matches
 from .own import only_nsit
+from .shell import SHELL_TOOLS, matches
 from .state import STATE, _path, _safe, read_json, write_json
 from .util import locked, now_iso
 
@@ -54,7 +55,8 @@ def _tool_hit(rec, tool, text):
         if not tool_matches(t.get("tool"), tool):
             continue
         try:
-            if re.search(t.get("pattern") or "", text):
+            pattern = t.get("pattern") or ""
+            if re.search(pattern, text) or (tool == "PowerShell" and matches(pattern, text, tool) is not None):
                 return "%s:%s" % (t.get("tool"), t.get("pattern"))
         except re.error:
             continue
@@ -91,7 +93,7 @@ def _command_hit(rec, prompt):
     """A moment rule on a command also comes up with a prompt that asks for that command ("push this
     branch"): Claude may answer without running it, and the rule belongs in that answer too."""
     for t in rec["scope"].get("tools") or []:
-        if (t.get("tool") or "Bash") not in ("Bash", "*"):
+        if (t.get("tool") or "Bash") not in SHELL_TOOLS + ("*",):
             continue
         word = command_word(t.get("pattern"))
         p = word_pattern(word) if word else None
@@ -117,7 +119,7 @@ def for_prompt(root, files, sid, prompt):
 def for_tool(root, files, sid, tool, tool_input):
     """Store rules whose tool pattern this call matches and that were not shown this session: [(rec, trigger)]."""
     text = subject(tool, tool_input, root)
-    if not text or (tool == "Bash" and only_nsit(text)):
+    if not text or (tool in SHELL_TOOLS and only_nsit(text)):
         return []
     shown = _shown(root, sid)
     found = []
@@ -152,10 +154,12 @@ def _paths_in(tool, tool_input, root):
         return [p] if p else []
     if tool in ("Glob", "Grep", "LS"):
         return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
-    if tool == "Bash":
+    if tool in SHELL_TOOLS:
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command):
             return []
+        if tool == "PowerShell":
+            command = command.replace("\\", "/")  # src\app is the folder src/app
         named = re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)
         # A bare folder name is a path too (`grep -rn ... src`), when the project has that folder.
         named += [t for t in re.findall(r"(?<![\w/.=-])([A-Za-z_][\w.-]*)(?![\w/=-])", command)

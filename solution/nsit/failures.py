@@ -20,6 +20,7 @@ import re
 import subprocess
 
 from .own import only_nsit, unquoted
+from .shell import SHELL_TOOLS
 from .state import STATE, read_json, write_json
 from .util import locked, now_iso, one_line
 
@@ -160,15 +161,15 @@ ERROR_WORD = re.compile(r"\b(?:errors?|fatal|failed|failure|denied|refused|canno
                         r"not found|unknown|abort(?:ed)?|panic|exception|traceback|timed out)\b", re.I)
 
 
-def quiet_look(command, error):
+def quiet_look(command, error, tool="Bash"):
     """True when a chain ended on a look (ls, cat, grep, echo, test) and printed no error at all: its exit code is
     that look's, so a file or a match wasn't there (`...; git tag; ls .github/workflows 2>/dev/null`, or
     `git rev-parse --verify -q main && echo yes`). Haiku was held for a lesson from both, and there is none."""
-    from .shell import SUBSHELL, simple_commands
+    from .shell import SUBSHELL, commands_of
     # The exit code is the last list item's: what follows the last `;` or new line (quoted text blanked first).
     items = [i for i in re.split(r";|\n", unquoted(SUBSHELL.sub(" x ", command or ""))) if i.strip()]
     items = [i for i in items if i.split()[0] not in CLOSERS]
-    steps = simple_commands(items[-1]) if items else None
+    steps = commands_of(items[-1], tool) if items else None
     if not steps:
         return False
     for step in steps:
@@ -185,11 +186,11 @@ def quiet_look(command, error):
     return not ERROR_WORD.search(text) and not any(ERROR_LINE.search(l) for l in text.splitlines())
 
 
-def only_looked(command):
+def only_looked(command, tool="Bash"):
     """True when every command in it only reads or prints (`ls a; cat .npmrc`, `grep -r foo src`): when such a
     command fails, a file or a match wasn't there. Haiku kept "don't ls files that don't exist" from one."""
-    from .shell import simple_commands  # a command inside $(...) is listed on its own; "x" stands in for it
-    found = simple_commands(command or "")
+    from .shell import commands_of  # a command inside $(...) is listed on its own; "x" stands in for it
+    found = commands_of(command or "", tool)
     if not found:
         return False
     for step in found:
@@ -284,7 +285,7 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
     (REPEATS sessions or more), and `covered_by`: a kept rule that already speaks to it.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool != "Bash" or not command.strip() or only_nsit(command):
+    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command):
         return None
     with locked(root):
         data = _load(root)
@@ -296,7 +297,7 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
                 "error": error_text(redactor.text(str(error or ""))), "code": looks_like_code(error)}
         if not item["code"] and looks_like_missing_file(error):
             item["missing"] = True
-        elif not item["code"] and (only_looked(command) or quiet_look(command, error)):
+        elif not item["code"] and (only_looked(command, tool) or quiet_look(command, error, tool)):
             item["looked"] = True
         missing, instead = base_branch_instead(root, command, item["error"])
         if instead:
@@ -348,7 +349,7 @@ def record_success(root, sid, tool, tool_input):
     This runs after every tool call, so it returns before doing any work when there is nothing open.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool != "Bash" or not command.strip() or only_nsit(command):
+    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command):
         return
     sess = read_json(_session_path(root, sid))
     if not any(not f.get("asked") for f in sess.get("failures", [])):
