@@ -120,11 +120,41 @@ def locked(root):
         try:
             import fcntl  # macOS and Linux
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-        except ImportError:  # Windows, used only while developing
-            pass
+        except ImportError:  # Windows: hooks of parallel tool calls run at once there too
+            _lock_windows(f)
         yield
     finally:
+        if os.name == "nt":
+            _unlock_windows(f)
         f.close()
+
+
+LOCK_WAIT = 60  # seconds; a hook's own timeout ends it sooner
+
+
+def _lock_windows(f):
+    """Lock the lock file's first byte, waiting while another process holds it."""
+    import msvcrt
+    import time
+    give_up = time.time() + LOCK_WAIT
+    while True:
+        f.seek(0)
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+            return
+        except OSError:
+            if time.time() > give_up:
+                raise OSError("never-say-it-twice: another process has held the state lock for %d seconds" % LOCK_WAIT)
+            time.sleep(0.02)
+
+
+def _unlock_windows(f):
+    import msvcrt
+    try:
+        f.seek(0)
+        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+    except OSError:  # it was never taken
+        pass
 
 
 def ensure_gitignore(root):

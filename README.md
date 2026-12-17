@@ -21,10 +21,10 @@ It makes **no model calls and no network calls**. It's plain Python (standard li
 
 ## Requirements
 
-- macOS or Linux, with Claude Code.
-- **python3 3.8 or newer**, and **git**. Nothing to install with pip.
+- macOS, Linux or Windows, with Claude Code. On Windows the hooks run through Git Bash, which Claude Code needs there anyway, and a rule holds in both its Bash and PowerShell tools.
+- **Python 3.8 or newer** (`python3`, `python` or Windows' `py -3`), and **git**. Nothing to install with pip.
 
-Without python3 the plugin turns itself off: it says so at the start of each session and never blocks anything.
+Without Python the plugin turns itself off: it says so at the start of each session and never blocks anything.
 
 ## Install
 
@@ -49,7 +49,7 @@ To try it from a clone of this repo without installing it, run `./try-plugin ~/s
 
 ## How it works
 
-Claude keeps the rules itself, through a small command, `nsit`, that the plugin puts on the Bash tool's PATH. The hooks decide when a rule comes up, when it ends and when to block. They also make sure Claude keeps what it should.
+Claude keeps the rules itself, through a small command, `nsit`, that the plugin puts on the Bash and PowerShell tools' PATH. The hooks decide when a rule comes up, when it ends and when to block. They also make sure Claude keeps what it should.
 
 - **Claude writes the rule, because it has the whole conversation.** It knows who is talking and usually why. A cheap word check nudges it, and a skill (`keep-rules`) teaches it the flags.
 - **`nsit` does the bookkeeping that must not go wrong.** It picks the file from the scope and writes who, when and the source. It updates the index, removes anything that looks like a secret, and lists similar rules so Claude replaces one instead of adding another.
@@ -214,7 +214,7 @@ The prompt itself is kept only while its session lasts: the hooks save it, filte
 
 ### Model and network calls
 
-None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a timeout: 15 seconds at session start, 5 at session end, 10 for the rest. A normal run takes about 35 ms on Linux, most of it Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, Write and NotebookEdit.
+None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a timeout: 15 seconds at session start, 5 at session end, 10 for the rest. A normal run takes about 35 ms on Linux, most of it Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, PowerShell, Write and NotebookEdit.
 
 ### Permissions
 
@@ -293,12 +293,12 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
   - A password made only of ordinary words, with no quotes and no digit, is not recognised ("the password is correct horse").
 - A block on a folder covers edits and the shell commands that plainly write there. A script that writes there (`python build.py`, `make`) isn't seen until the commit check, if it's installed.
 - A task described in words the rule didn't pick slips past a task trigger. A moment trigger on the tool call catches most of those.
-- A block is only as good as its pattern. A chain, quotes, `sudo` or `bash -c` don't hide a command, but a script file, an alias, a command held in a variable (`$CMD`) or another client isn't caught. A command the shell parser can't read (an unclosed quote) is matched as raw text.
+- A block is only as good as its pattern. A chain, quotes, `sudo` or `bash -c` don't hide a command, and neither do PowerShell's aliases and cmdlets (`ri -r` is `rm -r`), `&`, backticks, `iex`, `-EncodedCommand`, `cmd /c` or `wsl`. But a script file, a shell alias, a command built or read at run time or another client isn't caught. A command the shell parser can't read (an unclosed quote) is matched as raw text.
 - Rule ids count up, so two branches that each keep a rule make the same id, and `index.json` conflicts when they merge. Until the conflict is resolved, `nsit` says the index isn't valid JSON and refuses to write, and the hooks print the same error and do nothing, so no rule blocks.
 
 ## How it was tested
 
-- **342 unit tests** (Python's `unittest`, run by CI on Linux and macOS) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
+- **Unit tests** (Python's `unittest`, run by CI on Linux, macOS and Windows) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **22 scenarios** in `scenarios/` (last run before the folder block and the wider secret filter were added) play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin, except a few stand-ins for you approving a step:
   - a task that must write code gets Edit and Write;
   - learn-from-failure and keeps-failing get read-only git commands (`git log`, `git diff`, `git status` and the like), so the failing command can run;

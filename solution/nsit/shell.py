@@ -6,6 +6,10 @@ a heredoc. `simple_commands` splits the command at `&&`, `||`, `;`, `|` and new 
 backticks, `bash -c` and `eval` as commands of their own, takes quotes and wrappers (`sudo`, `env`, `VAR=1`)
 away, and leaves out the arguments that are only data. It returns None when it can't read the command, and
 the caller then matches the raw command, as before: nothing gets weaker.
+
+The PowerShell tool's commands are read by pwsh.py into the same simple commands, so one rule holds in both
+shells: `commands_of`, `matches` and `writes` take the tool. From Bash, `powershell -Command ...`, `cmd /c ...`
+and `wsl ...` are read as the commands they run, and `git.exe` is `git`.
 """
 
 import os
@@ -23,16 +27,53 @@ SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 REDIRECT = re.compile(r"^[<>&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MAX_DEPTH = 4
+SHELL_TOOLS = ("Bash", "PowerShell")  # a rule for one shell's commands holds in the other too
 
 
-def simple_commands(command, _depth=0):
-    """The simple commands `command` runs, each as one normalised string, or None if it can't be read."""
+def commands_of(command, tool="Bash", both=False):
+    """The simple commands a Bash or PowerShell call runs, or None if it can't be read."""
+    if tool == "PowerShell":
+        from . import pwsh
+        return pwsh.simple_commands(command, both=both)
+    return simple_commands(command, both=both)
+
+
+def writes(command, tool="Bash", base=""):
+    """The paths a Bash or PowerShell call changes, as [(path, whole)]."""
+    if tool == "PowerShell":
+        from . import pwsh
+        return pwsh.written(command, base)
+    return written(command, base)
+
+
+def _base(word):
+    """A program's name: any folder left out, and .exe on Windows (`/c/Program Files/Git/cmd/git.exe` is git)."""
+    return re.sub(r"\.exe$", "", re.split(r"[\\/]", word)[-1], flags=re.I)
+
+
+def _runs_line(program, args):
+    """("pwsh" or "bash", the command line) when a Windows shell is started from Bash with one, or None."""
+    low = program.lower()
+    if low in ("powershell", "pwsh"):
+        return "pwsh", args
+    if low == "cmd":
+        i = next((i for i, a in enumerate(args) if a.lower() in ("/c", "/k", "/r", "//c", "//k")), None)
+        return ("bash", " ".join(args[i + 1:])) if i is not None else None
+    if low == "wsl":
+        from .pwsh import wsl_line
+        return "bash", wsl_line(args)
+    return None
+
+
+def simple_commands(command, _depth=0, both=False):
+    """The simple commands `command` runs, each as one normalised string, or None if it can't be read. With both,
+    a cmdlet in a PowerShell command line it starts is also listed by its full name (see pwsh.py)."""
     if _depth > MAX_DEPTH:
         return None
     text = HEREDOC.sub(" ", command or "")  # a heredoc body is data
     inner = []
     for m in SUBSHELL.finditer(text):
-        found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1)
+        found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1, both)
         if found is None:
             return None
         inner += found
@@ -47,7 +88,7 @@ def simple_commands(command, _depth=0):
     out, words = [], []
     for tok in tokens + [";"]:
         if tok in OPERATORS:
-            found = _one(words, _depth)
+            found = _one(words, _depth, both)
             if found is None:
                 return None
             out += found
@@ -57,7 +98,7 @@ def simple_commands(command, _depth=0):
     return [c for c in out + inner if c]
 
 
-def _one(words, depth):
+def _one(words, depth, both=False):
     """Normalise one simple command's words; a shell `-c` script or an `eval` is read as commands of its own."""
     words = _without_redirects(words)
     while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS):
@@ -68,13 +109,19 @@ def _one(words, depth):
                 words.pop(0)
     if not words:
         return []
-    program = os.path.basename(words[0])
+    program = _base(words[0])
     args = words[1:]
+    line = _runs_line(program, args)
+    if line is not None:
+        if line[0] == "pwsh":
+            from . import pwsh
+            return pwsh.from_bash(program, args, depth, both)
+        return simple_commands(line[1], depth + 1, both)
     if program in SHELLS and "-c" in args:
         i = args.index("-c")
-        return simple_commands(args[i + 1], depth + 1) if i + 1 < len(args) else []
+        return simple_commands(args[i + 1], depth + 1, both) if i + 1 < len(args) else []
     if program == "eval":
-        return simple_commands(" ".join(args), depth + 1)
+        return simple_commands(" ".join(args), depth + 1, both)
     return [" ".join([program] + _data_left_out(program, args))]
 
 
@@ -144,9 +191,10 @@ def _without_pattern(args):
     return out
 
 
-def matches(pattern, command):
-    """True when `pattern` finds a simple command `command` runs, or the raw command when it can't be read."""
-    pieces = simple_commands(command)
+def matches(pattern, command, tool="Bash"):
+    """The simple command `pattern` finds among those `command` runs (the raw command when it can't be read),
+    or None. A PowerShell cmdlet is tried by its Unix name and by its own full name."""
+    pieces = commands_of(command, tool, both=True)
     for text in (pieces if pieces is not None else [command]):
         if re.search(pattern, text):
             return text
@@ -195,8 +243,15 @@ def written(command, base="", _depth=0):
         found += [(_join(base, t), False) for t in targets]
         piped = any(os.path.basename(w) == "xargs" for w in args[:1])
         program, args = _program(args)
+        line = _runs_line(program, args) if program else None
         if program == "cd":
             base = _join(base, args[0]) if args and not re.match(r"[~$-]", args[0]) else base
+        elif line is not None:
+            if line[0] == "pwsh":
+                from . import pwsh
+                found += pwsh.bash_written(args, base, _depth)
+            else:
+                found += written(line[1], base, _depth + 1)
         elif program in SHELLS and "-c" in args:
             found += written(" ".join(args[args.index("-c") + 1:][:1]), base, _depth + 1)
         elif program == "eval":
@@ -241,7 +296,7 @@ def _program(words):
             flag = words.pop(0)
             if (wrapper, flag) in (("sudo", "-u"), ("sudo", "-g"), ("xargs", "-I"), ("xargs", "-n")) and words:
                 words.pop(0)
-    return (os.path.basename(words[0]), words[1:]) if words else ("", [])
+    return (_base(words[0]), words[1:]) if words else ("", [])
 
 
 def _changes(program, args):

@@ -12,7 +12,7 @@ from nsit import hooks
 PLUGIN = os.path.join(ROOT, "solution")
 EVENTS = ["SessionStart", "SessionEnd", "UserPromptSubmit", "PreToolUse", "PostToolUse", "PostToolUseFailure", "Stop"]
 # Tool events that run only for the tools their handler works with (each hook is a fresh Python).
-MATCHERS = {"PostToolUse": "Bash|Write|NotebookEdit", "PostToolUseFailure": "Bash"}
+MATCHERS = {"PostToolUse": "Bash|PowerShell|Write|NotebookEdit", "PostToolUseFailure": "Bash|PowerShell"}
 
 
 class HooksConfig(unittest.TestCase):
@@ -26,8 +26,10 @@ class HooksConfig(unittest.TestCase):
                 self.assertEqual(group.get("matcher"), MATCHERS.get(event), event)
                 for h in group["hooks"]:
                     self.assertEqual(h["type"], "command")
-                    self.assertEqual(h["command"], "sh")  # exec form: no shell quoting of the plugin path
-                    self.assertEqual(h["args"], ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", event])
+                    # A line for the shell, the path quoted. Not `sh` spawned directly with `args`: on Windows sh
+                    # is not on PATH outside Git Bash, so that form ran no hook at all ("Executable not found").
+                    self.assertEqual(h["command"], 'sh "${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook" %s' % event)
+                    self.assertNotIn("args", h)
                     self.assertLessEqual(h["timeout"], 15)
         self.assertTrue(os.path.isfile(os.path.join(PLUGIN, "scripts", "nsit-hook")))
 
@@ -38,14 +40,17 @@ class HooksConfig(unittest.TestCase):
 
     def test_each_matcher_covers_the_tools_its_handler_uses(self):
         import re
-        for tool in ("Bash", "Write", "NotebookEdit"):
+        for tool in ("Bash", "PowerShell", "Write", "NotebookEdit"):
             self.assertTrue(re.fullmatch(MATCHERS["PostToolUse"], tool))
+        for tool in ("Bash", "PowerShell"):
+            self.assertTrue(re.fullmatch(MATCHERS["PostToolUseFailure"], tool))
         for tool in ("Read", "Grep", "Glob", "Edit", "Task", "WebFetch"):
             self.assertIsNone(re.fullmatch(MATCHERS["PostToolUse"], tool))
 
     def test_only_the_cli_is_on_claudes_path(self):
-        # Claude Code puts a plugin's bin/ on the Bash tool's PATH (seen in the spike), so keep it to `nsit`.
-        self.assertEqual(sorted(os.listdir(os.path.join(PLUGIN, "bin"))), ["nsit"])
+        # Claude Code puts a plugin's bin/ on the Bash and PowerShell tools' PATH (seen live), so keep it to `nsit`:
+        # the sh script for Bash, and nsit.ps1, which PowerShell picks for `nsit` on Windows.
+        self.assertEqual(sorted(os.listdir(os.path.join(PLUGIN, "bin"))), ["nsit", "nsit.ps1"])
 
 
 class HookEntry(unittest.TestCase):
@@ -96,7 +101,7 @@ class HookEntry(unittest.TestCase):
         self.assertEqual((code, out), (0, ""))
 
 
-@unittest.skipUnless(shutil.which("sh") and shutil.which("python3") and os.name == "posix", "needs sh and python3")
+@unittest.skipUnless(shutil.which("sh"), "needs sh (Git Bash's on Windows)")
 class Wrappers(unittest.TestCase):
     def test_cli_wrapper_runs_from_anywhere(self):
         p = Project(claude_md="# Demo\n")
@@ -121,7 +126,7 @@ class Wrappers(unittest.TestCase):
         env = {"PATH": bindir}
         sh = shutil.which("sh")
         self.addCleanup(shutil.rmtree, bindir, True)
-        for event, expect in (("SessionStart", "python3 is not installed"), ("PreToolUse", "")):
+        for event, expect in (("SessionStart", "no Python 3.8 or newer was found"), ("PreToolUse", "")):
             out = subprocess.run([sh, os.path.join(PLUGIN, "scripts", "nsit-hook"), event], input="{}", env=env,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
             self.assertEqual(out.returncode, 0, out.stderr)
@@ -130,6 +135,34 @@ class Wrappers(unittest.TestCase):
             else:
                 self.assertEqual(out.stdout, "")
 
+
+    def test_a_python3_that_only_prints_how_to_install_python_is_passed_over(self):
+        # Windows' Microsoft Store stand-in for python3 prints this and exits: the next name that runs is used.
+        import sys
+        import tempfile
+        bindir = tempfile.mkdtemp(prefix="nsit-storepython-")
+        self.addCleanup(shutil.rmtree, bindir, True)
+        tried = os.path.join(bindir, "tried")
+        stubs = {
+            "python3": '#!/bin/sh\necho x >> "%s"\necho "Python was not found; run without arguments to install '
+                       'from the Microsoft Store" >&2\nexit 49\n' % tried.replace("\\", "/"),
+            "python": '#!/bin/sh\nexec "%s" "$@"\n' % sys.executable,
+        }
+        for name, text in stubs.items():
+            with open(os.path.join(bindir, name), "w", newline="\n") as f:
+                f.write(text)
+            os.chmod(os.path.join(bindir, name), 0o755)
+        tools = os.path.dirname(shutil.which("dirname"))
+        env = dict(os.environ, PATH=bindir + os.pathsep + tools, OS="Windows_NT")  # where the stand-in exists
+        for script, args, expect in (("scripts/nsit-hook", ["SessionStart"], ""),
+                                     ("bin/nsit", ["--help"], "usage: nsit")):
+            out = subprocess.run([shutil.which("sh"), os.path.join(PLUGIN, *script.split("/"))] + args, input="{}",
+                                 env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual(out.returncode, 0, out.stderr)
+            self.assertNotIn("no Python", out.stdout + out.stderr)
+            self.assertIn(expect, out.stdout)
+        with open(tried) as f:
+            self.assertEqual(len(f.read().split()), 2)  # tried each time, never used
 
 if __name__ == "__main__":
     unittest.main()
