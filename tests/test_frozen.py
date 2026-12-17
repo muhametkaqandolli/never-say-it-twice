@@ -92,11 +92,10 @@ class EveryChangeIsStopped(Case):
 
     def test_a_rule_kept_before_this_existed_is_held_to_as_well(self):
         self.add(*(LEAVE + ["--paths", "src/billing/**"]))
-        path = ".claude/never-say-it-twice/index.json"
         import json
-        data = self.p.index()
-        data["rules"]["r1"]["enforce"] = None
-        self.p.write(path, json.dumps(data))
+        rec = self.p.index()["rules"]["r1"]
+        rec["enforce"] = None
+        self.p.write(".claude/never-say-it-twice/records/r1.json", json.dumps(rec))
         for _ in range(3):
             self.assertBlocked(self.edit())
 

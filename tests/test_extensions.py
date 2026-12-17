@@ -92,7 +92,7 @@ class KeepsFailing(unittest.TestCase):
 
 def scan(p):
     files = P.Files(p.root)
-    return T.scan(p.root, files, R.Index(p.root, files))
+    return p.mapped(T.scan(p.root, files, R.Index(p.root, files)))
 
 
 class NeverComesUp(unittest.TestCase):

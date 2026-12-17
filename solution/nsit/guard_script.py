@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Checks a commit against this project's kept rules (never-say-it-twice).
 
-Generated from the rules the plugin keeps. `nsit` rewrites it whenever a rule with a pattern is
-added, replaced, enforced or retired, so change the rules, not this file. It needs python3 and git.
+It reads the rules the plugin keeps, one file each in records/ beside it, every time it runs, so it
+is the same file whatever the rules are: change the rules, not this file. It needs python3 and git.
 
   python3 .claude/never-say-it-twice/guard.py                    the staged changes (the pre-commit hook)
   python3 .claude/never-say-it-twice/guard.py --range A...B      the changes between two commits (CI)
@@ -13,16 +13,81 @@ matching file) and a content pattern (no added line may match). A pattern for co
 to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
 """
 
+import json
 import os
 import re
 import subprocess
 import sys
 
-RULES = []  # filled in by nsit
-SKIPPED = []  # filled in by nsit
-
-ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+HERE = os.path.dirname(os.path.abspath(__file__))
+RECORDS = os.path.join(HERE, "records")
+ROOT = os.path.dirname(os.path.dirname(HERE))
 SHOWN = 5  # matching lines shown per rule
+EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+
+
+class RecordError(Exception):
+    pass
+
+
+def load(folder=RECORDS):
+    """Every kept rule's record, by id. One git can't read stops the check: a commit must not pass by accident."""
+    rules = {}
+    for name in sorted(os.listdir(folder)) if os.path.isdir(folder) else []:
+        if not name.endswith(".json"):
+            continue
+        try:
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError) as e:
+            raise RecordError("can't read the rule in records/%s (%s)" % (name, e))
+        if isinstance(rec, dict):
+            rec["id"] = name[:-5]
+            rules[rec["id"]] = rec
+    return rules
+
+
+def _valid(pattern):
+    try:
+        re.compile(pattern)
+        return True
+    except (re.error, TypeError):
+        return False
+
+
+def _order(rec):
+    rid = rec.get("id") or ""
+    return (rec.get("when") or "", int(rid[1:]) if re.fullmatch(r"r\d+", rid) else 0, rid)
+
+
+def split(rules):
+    """(checked, skipped) entries for the active rules that have a pattern, oldest first."""
+    checked, skipped = [], []
+    recs = [r for r in rules.values() if r.get("status") == "active" and (r.get("enforce") or {})]
+    for rec in sorted(recs, key=_order):
+        e = rec["enforce"]
+        tool, path, content = (e.get("tool") or "Bash").strip(), e.get("pattern") or "", e.get("content") or ""
+        if e.get("frozen"):  # a rule that leaves files alone: any change to them, whatever pattern it was given
+            tool, path = "Edit", e["frozen"]
+        base = {"id": rec["id"], "text": _one_line(rec.get("text"))}
+        if not (path or content):
+            continue
+        if tool not in EDIT_TOOLS:
+            reason = "a command pattern" if tool in ("Bash", "PowerShell") else \
+                "a pattern for any tool call" if tool == "*" else "a pattern for %s calls" % tool
+            skipped.append(dict(base, reason=reason))
+            continue
+        if not all(_valid(p) for p in (path, content) if p):
+            skipped.append(dict(base, reason="a pattern Python can't read"))
+            continue
+        checked.append(dict(base, why=_one_line(rec.get("why")), who=rec.get("who") or "",
+                            when=(rec.get("when") or "")[:10], file=rec.get("file") or "",
+                            path=path, content=content))
+    return checked, skipped
+
+
+def _one_line(text):
+    return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
 class GitError(Exception):
@@ -111,10 +176,10 @@ def changes(diff_range=None):
     return touched, added
 
 
-def broken(touched, added):
+def broken(checked, touched, added):
     """[(rule, [what was found])] for every rule the change breaks."""
     out = []
-    for rule in RULES:
+    for rule in checked:
         where = re.compile(rule["path"]) if rule.get("path") else None
         found = []
         if rule.get("content"):
@@ -143,19 +208,19 @@ def report(hits):
             lines.append("  ... and %d more" % (len(found) - SHOWN))
         lines.append("")
     lines.append("Change it so it keeps the rule. If a rule no longer fits, change it with `nsit replace` or "
-                 "`nsit retire` (this check is rewritten); `git commit --no-verify` skips the check once.")
+                 "`nsit retire` (this check reads them); `git commit --no-verify` skips the check once.")
     return "\n".join(lines)
 
 
-def listing():
-    lines = ["Checked in each commit:" if RULES else "No kept rule has a pattern a commit can show."]
-    for r in RULES:
+def listing(checked, skipped):
+    lines = ["Checked in each commit:" if checked else "No kept rule has a pattern a commit can show."]
+    for r in checked:
         what = ("lines added matching /%s/" % r["content"]) + (" in files matching /%s/" % r["path"] if r.get("path") else "") \
             if r.get("content") else "changes to files matching /%s/" % r["path"]
-        lines.append('  %-5s %s: "%s"' % (r["id"], what, r["text"]))
-    if SKIPPED:
+        lines.append('  %s  %s: "%s"' % (r["id"], what, r["text"]))
+    if skipped:
         lines.append("Not checked (a commit can't show these):")
-        lines += ['  %-5s %s: "%s"' % (r["id"], r["reason"], r["text"]) for r in SKIPPED]
+        lines += ['  %s  %s: "%s"' % (r["id"], r["reason"], r["text"]) for r in skipped]
     return "\n".join(lines)
 
 
@@ -169,8 +234,13 @@ def main(argv=None):
     if argv[:1] in (["-h"], ["--help"]):
         print(__doc__.strip())
         return 0
+    try:
+        checked, skipped = split(load())
+    except RecordError as e:
+        print("never-say-it-twice guard: %s" % e, file=sys.stderr)
+        return 2
     if argv[:1] == ["--list"]:
-        print(listing())
+        print(listing(checked, skipped))
         return 0
     diff_range = None
     if argv[:1] == ["--range"] and len(argv) == 2:
@@ -178,11 +248,11 @@ def main(argv=None):
     elif argv:
         print("usage: guard.py [--range A...B | --list]", file=sys.stderr)
         return 2
-    if not RULES:
+    if not checked:
         return 0
     _fix_env()
     try:
-        hits = broken(*changes(diff_range))
+        hits = broken(checked, *changes(diff_range))
     except GitError as e:
         print("never-say-it-twice guard: %s" % e, file=sys.stderr)
         return 2

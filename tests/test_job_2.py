@@ -205,7 +205,7 @@ class Stale(unittest.TestCase):
         from nsit import places as P
         from nsit import rules as R
         files = P.Files(self.p.root)
-        return ST.scan(self.p.root, files, R.Index(self.p.root, files))
+        return self.p.mapped(ST.scan(self.p.root, files, R.Index(self.p.root, files)))
 
     def test_nothing_is_stale_while_the_code_is_where_the_lines_say(self):
         self.assertEqual(self.scan(), [])
@@ -325,7 +325,7 @@ class Check(unittest.TestCase):
             code, out, err = p.run("check")
             self.assertEqual(code, 0, out + err)
             self.assertIn("No rule's end has come.", out)
-            self.assertIn('r1    "Freeze the booking API."  ends: v2 ships', out)
+            self.assertIn('r1  "Freeze the booking API."  ends: v2 ships', out)
             self.assertIn("CLAUDE.md:6: `src/old.ts` moved to `src/new.ts`", out)
             self.assertIn("fix: nsit update CLAUDE.md:6 --from 'src/old.ts' --to 'src/new.ts'", out)
         finally:

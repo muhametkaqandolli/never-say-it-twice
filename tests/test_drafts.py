@@ -231,7 +231,7 @@ class NextSession(unittest.TestCase):
         out = self.p.hook("SessionStart", session_id="c", source="startup")
         self.assertIn("dropped a draft", out["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(json.loads(self.p.read(DRAFTS))["items"], {})
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json") and self.p.index().get("rules"))
+        self.assertFalse(self.p.index().get("rules"))
 
 
 if __name__ == "__main__":

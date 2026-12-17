@@ -37,7 +37,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(HERE)
 PLUGIN = os.path.join(ROOT, "solution")
 NSIT = os.path.join(PLUGIN, "bin", "nsit")
-INDEX = ".claude/never-say-it-twice/index.json"
+RECORDS = ".claude/never-say-it-twice/records"  # one file per kept rule
 FIRED = ".claude/never-say-it-twice/.state/fired.json"
 DENIED = "never-say-it-twice blocked this call"
 HELD = "never-say-it-twice held this call once"
@@ -153,8 +153,9 @@ class Workspace:
 
     # -- checks
     def index(self):
-        raw = self.read(INDEX)
-        return json.loads(raw) if raw.strip() else {"rules": {}}
+        folder = os.path.join(self.root, *RECORDS.split("/"))
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json")) if os.path.isdir(folder) else []
+        return {"rules": {n[:-5]: json.loads(self.read(RECORDS + "/" + n)) for n in names}}
 
     def rules(self, active=True):
         recs = list(self.index()["rules"].values())

@@ -158,7 +158,7 @@ class OwnCallHook(unittest.TestCase):
         code, out, err = self.p.run("add", "Never force-install", "--reason", "peer conflicts")
         self.assertEqual(code, 2)
         self.assertIn("--rule", err)  # the usage names the right flags
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))  # and nothing was written
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"))  # and nothing was written
 
     def test_other_tools_are_untouched(self):
         self.assertIsNone(self.p.hook("PreToolUse", tool_name="Read", tool_input={"file_path": "nsit list"}))
