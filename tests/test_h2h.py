@@ -191,5 +191,32 @@ class Harness(unittest.TestCase):
         self.assertEqual(run.widened(["Bash(git log:*)"]), ["Bash(git log)", "Bash(git log:*)"])
 
 
+class StopAtSpend(unittest.TestCase):
+    """The estimate is checked only before a run. A run dearer than estimated stops starting tries at the limit,
+    and a scenario's try runs for every opponent or for none."""
+
+    def jobs(self):
+        return [({"id": sid}, o, n) for n in (1, 2) for sid in ("j1-a", "j1-b") for o in ("ours", "precedent", "none")]
+
+    def test_every_job_runs_under_the_limit(self):
+        recs, skipped = run.run_jobs(self.jobs(), lambda j: j, lambda: 3.0, 24.0, 1)
+        self.assertEqual(len(recs), 12)
+        self.assertEqual(skipped, [])
+
+    def test_no_new_try_starts_once_the_limit_is_reached(self):
+        ledger = [20.0]
+
+        def play(job):
+            ledger[0] += 1.5
+            return job
+        recs, skipped = run.run_jobs(self.jobs(), play, lambda: ledger[0], 24.0, 1)
+        # j1-a try 1 starts at $20 and plays all three; j1-b try 1 starts at $24.50 and is skipped whole
+        self.assertEqual([(s["id"], o, n) for s, o, n in recs],
+                         [("j1-a", "ours", 1), ("j1-a", "precedent", 1), ("j1-a", "none", 1)])
+        self.assertEqual({(s["id"], n) for s, _, n in skipped}, {("j1-b", 1), ("j1-a", 2), ("j1-b", 2)})
+        for key in {(s["id"], n) for s, _, n in recs}:
+            self.assertEqual(len([r for r in recs if (r[0]["id"], r[2]) == key]), 3)
+
+
 if __name__ == "__main__":
     unittest.main()
