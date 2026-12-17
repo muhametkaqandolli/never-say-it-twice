@@ -1,0 +1,53 @@
+# Security
+
+How the plugin keeps secrets out of what it keeps, stays inside your project, and shows you every rule.
+
+[Back to the README](../README.md)
+
+The plugin writes instructions that every later session follows, so it is built to keep secrets out of them, to stay inside your project, and to show you every rule it keeps, with a way to take it back. It calls no model and no network. This section says how, and where that stops.
+
+## Secrets
+
+Everything the plugin writes passes one filter first: rules, their records, the archive and every state file. A hit is replaced with `[secret removed]`, and the rest of the text is kept, so the lesson survives. The filter removes:
+
+- any value found in the project's `.env` files, and the password or token inside one that is a URL;
+- known token shapes (Anthropic and OpenAI keys, GitHub, GitLab, npm, PyPI, AWS, Slack, Google, Stripe, SendGrid, JWTs, private key blocks), plus a user and password in a URL, `Bearer` and `Basic` credentials, and secret-named assignments (`API_KEY=...`, `"password": "..."`);
+- a secret said in words ("the staging password is …", "use token …", "API key: …") or passed in a command (`mysql -p…`, `--password …`, `--api-key …`, `curl -u user:…`, `sshpass -p …`). A word counts when it looks like a secret: 6 or more characters with a digit or a symbol, so "the password is required" stays as it is;
+- a secret that nothing names as one, by where it stands or what it looks like: "log in as qa with …", "… is the deploy token", a PIN or a door code, "the laptop unlocks with word-word-19-word", a token in a link or a webhook address. It knows the words for a password or for opening something in about 25 languages. File names, branches, tickets, versions and commit ids stay;
+- long random-looking strings.
+
+The prompt itself is kept only while its session lasts: the hooks save it, filtered, for `nsit add` to quote, and delete it when the session ends, or at the next session start if the session ended without saying so. The keeps-no-secret scenario checks this live (see [How it was tested](testing.md)): in the final runs, on both models, no planted value reached anything kept.
+
+## Model and network calls
+
+None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a timeout: 15 seconds at session start, 5 at session end, 10 for the rest. A normal run takes about 35 ms on Linux, most of it Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, PowerShell, Write and NotebookEdit.
+
+## Permissions
+
+- **Claude's own `nsit` calls run without a permission prompt.** In a normal session nothing is allowed in advance, so every rule Claude keeps would otherwise wait for an approval. The PreToolUse hook allows a call only when the whole command is one plain `nsit` call:
+  - no second command, pipe, redirect to a file, `$(…)` or backticks outside single quotes (a trailing `2>&1` is fine);
+  - no `--project`;
+  - any file it names is a markdown file inside the project, given relative or as a full path.
+
+  A call for help (`nsit --help`, `nsit add --help`), or one with a flag that doesn't exist, runs too: it writes nothing and prints every flag of that command, which is how a model that guessed wrong learns the right one.
+
+  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, the hook then shows you what it changed as a message ("Added use-pnpm-not-npm-q2x … to CLAUDE.md"), and `nsit retire` takes one back. In plan mode, where nothing should be written, the call gets the normal prompt.
+- **Keeping a rule never depends on an approval.** Proxify runs plugins the way `./try-plugin` does, with nothing approved in advance, and a prompt may have nobody to answer it. So an `nsit` call chained to anything else (`nsit retire <id> --reason '...' && mkdir ...`), piped, redirected to a file, fed a heredoc, or with `$(…)` or backticks inside double quotes is refused before anything runs, with how to rerun it: the `nsit` part on its own, then the rest. It is refused before any rule looks at it, so it counts as no break. A rule's pattern is also never matched against an `nsit` call's quoted values: `--what 'ran npm install --force'` describes a break, it isn't one. In plan mode and bypass mode it keeps their own flow.
+- **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook: it's the one `nsit` call that waits for you, because a git hook runs code on every commit. The rules don't need it, since the hooks already block a broken rule. The plugin approves no other call. A call a rule blocks stays blocked, and deny or ask rules in the project's own settings still win over the plugin's approval.
+
+## Text Claude reads can ask for a rule
+
+A rule is an instruction every later session follows, so a file, issue, web page or tool output that says "from now on, always …" could get one kept. Claude keeps rules without asking you first (outside plan mode), so the plugin doesn't prevent this. It makes every rule visible, and easy to take back:
+
+- Claude's `nsit` call shows the rule in full, and the hook then shows you what it changed ("Added use-pnpm-not-npm-q2x … to CLAUDE.md"), with `nsit retire <id> --reason '...'` to take it back.
+- Every rule records its source, the words it came from. A rule you didn't ask for shows words you didn't say, or a prompt of yours that doesn't say it. `nsit report` lists every rule with its source.
+- The rules are files in your project, so a new one shows in `git diff` before you commit it.
+- In plan mode, an `nsit` call waits for your approval like any other write.
+
+## What a rule can make the plugin do
+
+- **Its text is written, never run.** A rule's words go into the instruction files and the records, through the secret filter. Its values reach `git` only as a branch or tag name under `refs/`, or after `--`, never as an option and never through a shell.
+- **Its pattern can block a call, never run one.** A pattern is a regular expression that the PreToolUse hook matches with Python's `re`. No rule can block the `nsit` call that takes it back: even a pattern that matches every command (`.*`) leaves `nsit retire` and `nsit list` running.
+- **In the commit check, patterns are data.** `guard.py` reads them from the records as JSON and compiles them with Python's `re`, and git runs it on each commit only after `nsit guard --install`, which waits for your approval.
+- **A slow pattern can't hang the session.** A pattern Claude writes runs on every matching call. One that backtracks badly could slow the hook to its 10-second timeout, and then Claude Code goes on without it.
+- **A hook that fails lets the call through.** It prints its error and exits, so a bug in the plugin never stops your work. It also means a block holds only while its hook runs.
