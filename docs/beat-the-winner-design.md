@@ -354,6 +354,12 @@ Open threads that the work itself settled. Each says the step that settled it.
 - **"Kept since this prompt"** no longer means "a higher number". The hooks remember which ids were there before and compare.
 - **What still can clash:** a line in CLAUDE.md, when two people add a rule for the whole project at the same spot, and two edits to the same rule.
 
+**The README (step 7).** Decision q8 as built. The README went from 7,508 words to 1,268, of which 1,139 are prose: about five minutes at an average reading speed. The rest is the example rule and the folder tree, which people skim. Precedent's README has 3,221.
+- **What stays:** the six jobs in one line each, install, how it works with the table of where each rule goes, an example rule, what it writes and where, five everyday commands, safety, the main limits and the tested numbers. `./check` asks for what it does, how to install it, and what it writes and where.
+- **What moved, word for word:** the six jobs and the extensions to `docs/jobs.md`; files, hooks and every `nsit` command to `docs/reference.md`; security to `docs/security.md`; every limit to `docs/limits.md`; how it was tested to `docs/testing.md`.
+- **Fixed on the way:** drafts (step 3) were described nowhere, so job 1, the hooks table, the command list and `.state/` now cover them. The commit check and the secret filter still talked about the shared index and patterns built into `guard.py`, from before step 6.
+- **The tested numbers stay those of the code handed in** (9 December), labelled with their date. The full head-to-head (#198) brings new ones.
+
 **Release naming (step 1).** The hand-in version is tagged `hand-in`. The next release's version number is still open.
 
 ## Open threads
