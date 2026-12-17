@@ -283,8 +283,7 @@ class Launcher(unittest.TestCase):
         claude_md = p.read("CLAUDE.md")
         self.assertIn('Run lint & tests, 100% sure: say "yes"', claude_md)
         self.assertIn("x&y %PATH% a<b>c^d", claude_md)
-        with open(p.path(".claude/never-say-it-twice/index.json"), encoding="utf-8") as f:
-            rules = json.load(f)["rules"]
+        rules = p.index()["rules"]
         self.assertEqual([r["enforce"]["pattern"] for r in rules.values()], [r"\bnpm\s+(install|i)\b"])
 
 

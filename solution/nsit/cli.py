@@ -1,7 +1,7 @@
 """nsit: the command Claude uses to keep project rules.
 
   add       keep a new rule (lists similar rules first, so an old one is replaced instead)
-  replace   put a new rule in place of an old one: a rule id (r3) or a line a person wrote (CLAUDE.md:12)
+  replace   put a new rule in place of an old one: a rule id (use-pnpm-k4f) or a line a person wrote (CLAUDE.md:12)
   retire    end a rule; it moves to the archive with the date and reason
   similar   list rules that say the same thing or speak about the same subject
   break     count a break of a rule (an action against it, or a correction from the person)
@@ -261,14 +261,15 @@ class Ctx:
     def resolve(self, ref, allow_line=True):
         """A rule id, or FILE:LINE. Returns (record or None, (path, line_index) or None)."""
         ref = (ref or "").strip()
-        if re.fullmatch(r"r\d+", ref):
+        if R.ID_RE.fullmatch(ref):
             rec = self.index.get(ref)
             if not rec:
                 raise Fail("no rule %s; `list --all` shows them" % ref, EXIT_NOT_FOUND)
             return rec, None
         m = REF_LINE.match(ref)
         if not (allow_line and m):
-            raise Fail("expected a rule id like r3 or FILE:LINE like CLAUDE.md:12, got %r" % ref)
+            raise Fail("expected a rule id like no-db-reset-k4f (from `nsit list`) or FILE:LINE like CLAUDE.md:12, "
+                       "got %r" % ref)
         path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
         if path.startswith("/") or re.match(r"^[A-Za-z]:", path):  # grep printed the whole path
             from .own import under
@@ -300,12 +301,12 @@ class Ctx:
 
 def _print_changes(ctx, head, rule=None):
     print(head + (" (dry run: nothing written)" if ctx.args.dry_run else ""))
-    if not ctx.args.dry_run and any(not ch.path.endswith("index.json") for ch in ctx.changes):
+    if not ctx.args.dry_run and any(not ch.path.startswith(R.RECORDS + "/") for ch in ctx.changes):
         from . import state
         said = head + (': "%s"' % one_line(rule["text"]) if rule else "")
         state.announce(ctx.root, ctx.redactor.text(said), ctx.redactor)  # the hook shows it to the person
     for ch in ctx.changes:
-        if ch.path.endswith("index.json"):
+        if ch.path.startswith(R.RECORDS + "/"):
             continue
         print("  %s %s" % (ch.action, ch.path))
         for line in ch.before:
@@ -379,7 +380,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
     else:
         who, when, source = _who(args, ctx.root), getattr(args, "when", None) or now_iso(), _source(args, ctx.root)
     rec = R.new_record(
-        rid or ctx.index.new_id(), rule, why, who, when, source,
+        rid or ctx.index.new_id(rule), rule, why, who, when, source,
         paths=paths, words=words, tools=tools, until=until,
         anchors=_anchors(ctx.root, rule + " " + (why or ""), _list_arg(args.anchors)),
         enforce=_enforce_from(args),
@@ -820,11 +821,11 @@ def cmd_guard(ctx, args):
     for r in checked:
         what = "lines added matching /%s/" % r["content"] + (" in /%s/" % r["path"] if r["path"] else "") \
             if r["content"] else "changes to files matching /%s/" % r["path"]
-        print('  %-5s %s: "%s"' % (r["id"], what, r["text"]))
+        print('  %s  %s: "%s"' % (r["id"], what, r["text"]))
     if skipped:
         print("Not checked in a commit (%s):" % ", ".join(sorted({r["reason"] for r in skipped})))
         for r in skipped:
-            print('  %-5s "%s"' % (r["id"], r["text"]))
+            print('  %s  "%s"' % (r["id"], r["text"]))
     print("Run it: python3 %s   (in CI: --range origin/main...HEAD)" % G.GUARD)
     if G.ignored(ctx.root):
         print("Note: git ignores %s here, so the check stays on this machine and is not shared with the team." % G.GUARD)
@@ -860,14 +861,12 @@ def cmd_adopt(ctx, args):
 
 
 def cmd_list(ctx, args):
-    shown = 0
-    for rec in ctx.index.rules.values():
-        if not args.all and rec.get("status") != "active":
-            continue
-        shown += 1
+    shown = [rec for rec in ctx.index.rules.values() if args.all or rec.get("status") == "active"]
+    w = max([5] + [len(rec["id"]) for rec in shown])  # ids differ in length: the column fits the longest
+    for rec in shown:
         status = "" if rec.get("status") == "active" else " [%s]" % rec["status"]
-        print("%-5s %-44s %s%s" % (rec["id"], (rec.get("file") or "")[:44], one_line(rec["text"])[:90], status))
-        print("      %s" % R.scope_label(rec) + ("; " + R.enforce_label(rec) if rec.get("enforce") else ""))
+        print("%-*s %-44s %s%s" % (w, rec["id"], (rec.get("file") or "")[:44], one_line(rec["text"])[:90], status))
+        print(" " * (w + 1) + R.scope_label(rec) + ("; " + R.enforce_label(rec) if rec.get("enforce") else ""))
     if not shown:
         print("No rules kept yet." if not ctx.index.rules else "No active rules; --all shows ended ones.")
     lines = sum(1 for _ in P.human_lines(ctx.root, ctx.files))
@@ -920,7 +919,7 @@ def cmd_update(ctx, args):
     ref = args.ref.strip()
     m = REF_LINE.match(ref)
     rec = None
-    if m and not re.fullmatch(r"r\d+", ref):
+    if m and not R.ID_RE.fullmatch(ref):
         path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
         path = path[2:] if path.startswith("./") else path
         text = ctx.files.read(path)
@@ -987,14 +986,14 @@ def cmd_check(ctx, args):
         ctx.save()
         print("Retired, because their end came:")
         for rec, evidence in done:
-            print('  %-5s "%s": %s' % (rec["id"], one_line(rec["text"])[:90], evidence))
+            print('  %s  "%s": %s' % (rec["id"], one_line(rec["text"])[:90], evidence))
     else:
         print("No rule's end has come.")
     found = E.judged(ctx.root, ctx.files, ctx.index, mark=False, everything=True)
     if found:
         print("Ends in words, to judge against the log (retire one with `nsit retire <ref> --reason ...`):")
         for ref, text, end, log in found:
-            print('  %-5s "%s"%s' % (ref, one_line(text)[:90], ("  ends: " + end) if end else ""))
+            print('  %s  "%s"%s' % (ref, one_line(text)[:90], ("  ends: " + end) if end else ""))
             for line in log[:5]:
                 print("        " + line)
     items = ST.scan(ctx.root, ctx.files, ctx.index)
@@ -1043,7 +1042,7 @@ def cmd_move(ctx, args):
         rule, _, why = P.strip_mark(before).partition(" Why: ")
         b = P.blame(ctx.root, path, i + 1)
         who, when = b if b else (person(ctx.root), now_iso())
-        rec = R.new_record(ctx.index.new_id(), rule, why, who, when,
+        rec = R.new_record(ctx.index.new_id(rule), rule, why, who, when,
                            {"kind": "file", "text": "%s:%d, written %s" % (path, i + 1, "by " + b[0] if b else "before the plugin")},
                            paths=paths, words=words, tools=tools, anchors=_anchors(ctx.root, rule, []), origin="person")
         rec["text"] = rule.strip()
@@ -1094,10 +1093,6 @@ def cmd_show(ctx, args):
 
 REPORT_MARK = "<!-- nsit report: written by `nsit report --out`, which rewrites this file each run -->"
 REPORT_NEVER = {"claude.md", "claude.local.md", "agents.md"}
-
-
-def _rid_order(rec):
-    return int(rec["id"][1:]) if re.fullmatch(r"r\d+", rec.get("id") or "") else 1 << 30
 
 
 def _cell(text):
@@ -1163,7 +1158,7 @@ def report_text(ctx, everything=False):
     from .triggers import fired
     from .util import today
     counts = fired(ctx.root)
-    recs = sorted(ctx.index.rules.values(), key=_rid_order)
+    recs = sorted(ctx.index.rules.values(), key=R.order)
     active = [r for r in recs if r.get("status") == "active"]
     shown = recs if everything else active
     ended = len(recs) - len(active)
@@ -1279,7 +1274,7 @@ def build_parser():
     p.set_defaults(func=cmd_add, project_wide=False)
 
     p = sub.add_parser("replace", help="put a new rule in place of an old one")
-    p.add_argument("ref", help="rule id (r3) or FILE:LINE")
+    p.add_argument("ref", help="rule id (use-pnpm-k4f) or FILE:LINE")
     _rule_flags(p, replace=True)
     p.add_argument("--draft", help="the draft (d3) this replace settles: its words, who and when come with it")
     p.set_defaults(func=cmd_replace)

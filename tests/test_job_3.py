@@ -82,12 +82,12 @@ class Hooks(unittest.TestCase):
         self.assertIn('"release"', note)
         self.assertEqual(self.prompt("And for the release notes?"), "")  # already in this session
         self.assertIn("CHANGELOG.md", self.prompt("Releasing the hotfix now", sid="s2"))  # a new session
-        self.assertEqual(T.fired(self.p.root)["r1"]["count"], 2)
+        self.assertEqual(self.p.mapped(T.fired(self.p.root))["r1"]["count"], 2)
 
     def test_the_task_rule_stays_out_of_other_prompts(self):
         self.assertEqual(self.prompt("What does src/lib/i18n.ts export?"), "")
         self.assertNotIn("CHANGELOG", self.prompt("Push this branch"))
-        self.assertNotIn("r1", T.fired(self.p.root))
+        self.assertNotIn("r1", self.p.mapped(T.fired(self.p.root)))
 
     def test_a_moment_rule_comes_with_a_prompt_that_asks_for_its_command(self):
         # Asked to push, Claude may answer without pushing (no remote yet): the rule belongs in that answer.
@@ -154,7 +154,7 @@ class Hooks(unittest.TestCase):
                 self.assertIn("For files in `supabase/migrations/**`", out["additionalContext"])
                 self.assertIn("Start every new migration with a -- Purpose: comment line", out["additionalContext"])
                 self.assertEqual(self.tool(tool, tool_input, sid=tool), {})  # once per session
-        fired = T.fired(self.p.root)
+        fired = self.p.mapped(T.fired(self.p.root))
         self.assertEqual((fired["r3"]["count"], fired["r3"]["how"]), (3, "file"))
 
     def test_writing_there_first_holds_the_write_once(self):
@@ -174,7 +174,7 @@ class Hooks(unittest.TestCase):
                 out = self.tool(tool, tool_input)
                 self.assertNotIn("additionalContext", out)  # no folder rule came up
                 self.assertNotEqual(out.get("permissionDecision"), "deny")
-        self.assertNotIn("r3", T.fired(self.p.root))
+        self.assertNotIn("r3", self.p.mapped(T.fired(self.p.root)))
 
     def test_paths_starting_with_a_dot_folder(self):
         self.assertTrue(T._glob(".github/workflows/ci.yml", ".github/workflows/**"))
@@ -190,7 +190,7 @@ class Hooks(unittest.TestCase):
         a, b = "07b90fe3-ef31-4000-882b-28d68d37c486", "dede89e4-0f15-4b63-8157-178d53e1530a"
         self.prompt("cut a release", sid=a)
         self.prompt("cut a release", sid=b)
-        sessions = T.fired(self.p.root)["r1"]["sessions"]
+        sessions = self.p.mapped(T.fired(self.p.root))["r1"]["sessions"]
         self.assertEqual(len(set(sessions)), 2)
         self.assertTrue(all(len(s) == 12 and "secret" not in s for s in sessions), sessions)
         self.assertNotIn(a, self.p.kept_text())

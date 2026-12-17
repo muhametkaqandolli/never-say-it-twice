@@ -65,16 +65,21 @@ def session_start(data, root):
     if P.instruction_files(root) or os.path.isdir(os.path.join(root, ".claude")):
         state.note_session(root, sid, redactor)  # extension: rules that never come up, counted in sessions
     notes, out = [], {}
+    converted = R.convert_once(root)  # before anything reads the rules
+    if converted:  # the person hears of it now, not after the next tool call
+        state.take_announcements(root)
+        out["systemMessage"] = "never-say-it-twice: " + converted
     retired = ending.retire_ended_now(root, redactor)
     if retired:
         notes.append(ending.retired_note(retired))
-        out["systemMessage"] = redactor.text(ending.retired_message(retired))
+        said = redactor.text(ending.retired_message(retired))
+        out["systemMessage"] = out["systemMessage"] + "\n" + said if out.get("systemMessage") else said
     files = P.Files(root)
     index = R.Index(root, files)
     found = ending.judged(root, files, index, mark=True, redactor=redactor)
     if found:
         notes.append(ending.judged_note(found))
-        kept = [ref for ref, _, _, _ in found if re.match(r"^r\d+$", ref)]  # kept rules only, not a person's lines
+        kept = [ref for ref, _, _, _ in found if R.ID_RE.fullmatch(ref)]  # kept rules only, not a person's lines
         if kept:
             sess = state.session(root, sid)
             sess["judged"] = {"keys": kept, "revision": index.revision, "asked": False}
@@ -108,8 +113,7 @@ def _drafts_left(root, sid, redactor):
         if int(d.get("asked") or 0) >= 1:
             dropped.append(d)
         elif d.get("sure") and _keep_quietly(root, d["id"]):
-            rid = _last_rule_id(root)
-            kept.append((rid, d["words"]))
+            kept.append((_keep_quietly.last, d["words"]))
         else:
             asked.append(d)
     if dropped:
@@ -127,8 +131,11 @@ def _drafts_left(root, sid, redactor):
 
 def _keep_quietly(root, did):
     """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
-    related rule exists: then Claude is asked instead)."""
-    return _nsit_quietly(root, ["keep", did])[0] == 0
+    related rule exists: then Claude is asked instead). The id it was kept as is in `_keep_quietly.last`."""
+    code, said = _nsit_quietly(root, ["keep", did])
+    m = ADDED.search(said) if code == 0 else None
+    _keep_quietly.last = m.group(1) if m else None
+    return code == 0
 
 
 def _nsit_quietly(root, args):
@@ -140,11 +147,6 @@ def _nsit_quietly(root, args):
     with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
         code = cli.main(["--project", root] + list(args))
     return code, sink.getvalue()
-
-
-def _last_rule_id(root):
-    index = R.Index(root, P.Files(root))
-    return "r%d" % _last_id(index)
 
 
 # What the session-start pass reports, and Stop checks was seen to.
@@ -203,15 +205,6 @@ def session_end(data, root):
     return None
 
 
-def _number(rid):
-    return int(rid[1:]) if re.match(r"^r\d+$", rid or "") else 0
-
-
-def _last_id(index):
-    """The highest rule number so far: a rule above it was kept after this prompt."""
-    return max([_number(rid) for rid in index.rules] or [0])
-
-
 def _unblocked_breaks(index, since):
     """A rule broken twice, the second time this turn, with no pattern: the next break would go through unblocked.
     Haiku counted both breaks of the --force line and never ran the `nsit enforce` the break's note asked for."""
@@ -260,7 +253,7 @@ def user_prompt_submit(data, root):
                            "when": now_iso(),  # never the prompt itself
                            # with drafts, a reason the draft found; the whole prompt's shape says too little
                            "reason": any(d.get("why") for d in drafts) if drafts else capture.gives_reason(prompt),
-                           "last_id": _last_id(index),
+                           "known": sorted(index.rules),  # a rule not among them was kept after this prompt
                            "drafts": [d["id"] for d in drafts]}
         if related and not found["correction"]:
             sess["pending"]["related"] = related[0][0]  # its ref only: the Stop hold names the line to keep it with
@@ -332,7 +325,7 @@ def rules_before(data, root):
     A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
     or a folder rule before a write) holds the call once instead.
     """
-    if not os.path.isfile(os.path.join(root, *STATE_DIR.split("/"), "index.json")):
+    if not R.has_rules(root):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     command = tool_input.get("command") if tool in SHELL_TOOLS else None
@@ -415,7 +408,7 @@ def _with_kept(root, note, event, out=None):
     return out
 
 
-ADDED = re.compile(r"^Added (r\d+)\b", re.M)
+ADDED = re.compile(r"^Added ([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])", re.M)
 
 
 def _generated(data, root, sid):
@@ -542,7 +535,7 @@ def stop(data, root):
         # Haiku kept Ana's date rule with no --why and passed over nsit's "no reason given" note, though the prompt
         # said why (customers misread the dates). A rule kept with its reason is followed better.
         bare = [rec for rec in index.active() if not rec.get("why") and rec.get("origin") != "person"
-                and _number(rec["id"]) > pending.get("last_id", 10 ** 9)]
+                and "known" in pending and rec["id"] not in pending["known"]]
         if bare:
             # Held once, Haiku answered "you didn't give a reason": it took the cause, a sentence of its own, for
             # background. So the hold quotes the prompt (saved as the rule's source, through the secret filter).

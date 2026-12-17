@@ -13,7 +13,7 @@ BASE = "# Demo\n\n## Rules\n\n"
 
 def scan(p, everything=True):
     files = P.Files(p.root)
-    return T.scan(p.root, files, R.Index(p.root, files), everything=everything)
+    return p.mapped(T.scan(p.root, files, R.Index(p.root, files), everything=everything))
 
 
 def context(out):

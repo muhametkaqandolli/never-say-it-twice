@@ -44,7 +44,7 @@ class WrongGuesses(unittest.TestCase):
         for flag in ("--rule", "--why", "--paths", "--pattern"):
             self.assertIn(flag, err)
         self.assertIn("unrecognized arguments: Never force-install --reason", err)
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"))
 
     def test_help_for_a_command_runs(self):
         code, out, err = self.p.run("break", "--help")
@@ -62,7 +62,7 @@ class WrongGuesses(unittest.TestCase):
         code, out, err = self.p.run("adopt", ".claude/rules/api.md:2")
         self.assertEqual(code, 2)
         self.assertIn("the file's front matter", err)
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))  # nothing was adopted
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"))  # nothing was adopted
         self.assertEqual(self.p.read("CLAUDE.md"), CLAUDE_MD)
 
     def test_the_rule_line_and_a_command_in_a_code_block_still_work(self):
@@ -115,7 +115,7 @@ class WrongGuesses(unittest.TestCase):
         self.assertIn("nsit break %s --correction --what '<what was done>' --tool Bash --pattern 'npm\\s+install.*--force'"
                       % ref, out)
         self.assertIn("nsit enforce %s --tool Bash --pattern 'npm\\s+install.*--force'" % ref, out)
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"))
 
     def test_a_replace_in_the_persons_words_keeps_it_theirs(self):
         line = "Never use `npm install --force`; it hides peer dependency conflicts."

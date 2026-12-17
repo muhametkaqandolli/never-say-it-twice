@@ -30,7 +30,7 @@ def rules(p):
 def run_guard(p, *args, cwd=None):
     out = subprocess.run([sys.executable, p.path(GUARD)] + list(args), cwd=cwd or p.root,
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-    return out.returncode, out.stdout + out.stderr
+    return out.returncode, p.shown(out.stdout + out.stderr)
 
 
 class Generated(unittest.TestCase):
@@ -48,9 +48,9 @@ class Generated(unittest.TestCase):
         rules(self.p)
         code, out = run_guard(self.p, "--list")
         self.assertEqual(code, 0, out)
-        self.assertIn("r1    changes to files matching /^src/api/generated//", out)
-        self.assertIn(r"r2    lines added matching /console\.log\(/ in files matching /^src//", out)
-        self.assertIn('r3    a command pattern: "Never push with --force."', out)
+        self.assertIn("r1  changes to files matching /^src/api/generated//", out)
+        self.assertIn(r"r2  lines added matching /console\.log\(/ in files matching /^src//", out)
+        self.assertIn('r3  a command pattern: "Never push with --force."', out)
 
     def test_rewritten_when_a_rule_is_retired_or_enforced(self):
         rules(self.p)
@@ -59,7 +59,7 @@ class Generated(unittest.TestCase):
         self.assertNotIn("r2", out)
         self.p.run("enforce", "r3", "--tool", "Edit", "--pattern", r"^\.github/workflows/")
         code, out = run_guard(self.p, "--list")
-        self.assertIn(r"r3    changes to files matching /^\.github/workflows//", out)
+        self.assertIn(r"r3  changes to files matching /^\.github/workflows//", out)
 
     def test_a_pattern_for_other_tools_is_skipped(self):
         self.p.run("add", "--rule", "Read only the public docs", "--tool", "WebFetch", "--pattern", "internal", "--force")
@@ -164,6 +164,7 @@ class Install(unittest.TestCase):
         try:
             app = Project.__new__(Project)
             app.root = sub.path("app")
+            app.ids()
             code, out, err = app.run("add", "--rule", "No console.log", "--content", r"console\.log", "--force")
             self.assertEqual(code, 0, out + err)
             self.assertIn("guard='app/.claude/never-say-it-twice/guard.py'", G.hook_text(app.root))
