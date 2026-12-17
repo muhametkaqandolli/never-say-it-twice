@@ -58,7 +58,7 @@ Claude keeps the rules itself, through a small command, `nsit`, that the plugin 
 | Scope | Where it goes | How it reaches Claude |
 |---|---|---|
 | Project-wide | `CLAUDE.md`, under `## Agreed rules` | Claude Code loads it every session |
-| A folder or files (`--paths`) | `.claude/rules/never-say-it-twice/rN-*.md` with `paths:` | Claude Code loads it when Claude reads a matching file. The hooks also bring it up when Claude looks at the folder another way (`ls`, `grep`) |
+| A folder or files (`--paths`) | `.claude/rules/never-say-it-twice/<id>.md` with `paths:` | Claude Code loads it when Claude reads a matching file. The hooks also bring it up when Claude looks at the folder another way (`ls`, `grep`) |
 | A task (`--words release`) | the plugin's store | added to a prompt that uses one of the words |
 | A moment (`--on 'Bash:git push'`) | the plugin's store | added right before a matching tool call |
 
@@ -105,7 +105,7 @@ Each `nsit` call is a Bash command that shows the rule, the reason and the scope
 
 ### 5. Keep the instructions clean
 
-- **`nsit add` stops on a related rule** and lists it: nearly the same words, the same kind of tool under another name (npm and pnpm), or another rule about the same path. Claude then adds nothing, replaces the old rule in place with `nsit replace r3` or `nsit replace CLAUDE.md:12`, or adds with `--force` when the two really differ. It never leaves both.
+- **`nsit add` stops on a related rule** and lists it: nearly the same words, the same kind of tool under another name (npm and pnpm), or another rule about the same path. Claude then adds nothing, replaces the old rule in place with `nsit replace <id>` or `nsit replace CLAUDE.md:12`, or adds with `--force` when the two really differ. It never leaves both.
 - **A tidy pass** reads every line a person wrote and every kept rule, at session start and in `nsit check`:
   - **contradictions**, such as "install with `yarn install`" next to "use npm, not yarn". When the code shows which side holds (a lockfile, `package.json`), the evidence says so;
   - **duplicates**: the fix retires the weaker copy, and a rule with a reason outranks a bare line. A step of a numbered list, a line about a different command, and a line in a sibling folder's `CLAUDE.md` are not duplicates;
@@ -145,20 +145,20 @@ Everything the plugin keeps is inside your project.
 | Path | What it holds | Commit it? |
 |---|---|---|
 | `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link | yes |
-| `.claude/rules/never-say-it-twice/rN-<slug>.md` | folder rules, with `paths:` | yes |
-| `.claude/never-say-it-twice/store/rN-<slug>.md` | task and moment rules | yes |
-| `.claude/never-say-it-twice/index.json` | every rule the plugin knows, by id: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`) | yes |
-| `.claude/never-say-it-twice/archive.md` | retired, replaced, moved and updated rules, with when and why | yes |
-| `.claude/never-say-it-twice/guard.py` | the commit check, generated from the rules' path and content patterns; written once a rule has a pattern | yes, so the team and CI run it |
+| `.claude/rules/never-say-it-twice/<id>.md` | folder rules, with `paths:` | yes |
+| `.claude/never-say-it-twice/store/<id>.md` | task and moment rules | yes |
+| `.claude/never-say-it-twice/records/<id>.json` | one file per rule: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`). There is no shared index, so rules kept on two branches merge without a conflict | yes |
+| `.claude/never-say-it-twice/archive.md` | retired, replaced, moved and updated rules, with when and why. Its `.gitattributes` gives it git's built-in union merge, so two branches' entries are both kept | yes |
+| `.claude/never-say-it-twice/guard.py` | the commit check; it reads the records when it runs, so it is the same file whatever the rules are. Written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
 
-**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show r1`, `nsit report`), so CLAUDE.md says each rule once:
+**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show no-db-reset-k4f`, `nsit report`), so CLAUDE.md says each rule once:
 
 ```markdown
 ## Agreed rules
 
 - Never run supabase db reset. Why: it wipes the shared dev database.
-<!-- nsit:r1 | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show r1) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
+<!-- nsit:no-db-reset-k4f | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show no-db-reset-k4f) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
 ```
 
 **A folder rule.** `paths` is the only field Claude Code reads; it ignores the rest:
@@ -167,7 +167,7 @@ Everything the plugin keeps is inside your project.
 ---
 paths:
   - "supabase/migrations/**"
-nsit-id: "r2"
+nsit-id: "every-migration-starts-purpose-p7m"
 who: "Sam"
 when: "2026-12-04T20:45Z"
 source: "prompt \"every migration starts with a -- Purpose: comment, reviewers read that first\""
@@ -225,15 +225,15 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 
   A call for help (`nsit --help`, `nsit add --help`), or one with a flag that doesn't exist, runs too: it writes nothing and prints every flag of that command, which is how a model that guessed wrong learns the right one.
 
-  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, the hook then shows you what it changed as a message ("Added r5 … to CLAUDE.md"), and `nsit retire` takes one back. In plan mode, where nothing should be written, the call gets the normal prompt.
-- **Keeping a rule never depends on an approval.** Proxify runs plugins the way `./try-plugin` does, with nothing approved in advance, and a prompt may have nobody to answer it. So an `nsit` call chained to anything else (`nsit retire r3 --reason '...' && mkdir ...`), piped, redirected to a file, fed a heredoc, or with `$(…)` or backticks inside double quotes is refused before anything runs, with how to rerun it: the `nsit` part on its own, then the rest. It is refused before any rule looks at it, so it counts as no break. A rule's pattern is also never matched against an `nsit` call's quoted values: `--what 'ran npm install --force'` describes a break, it isn't one. In plan mode and bypass mode it keeps their own flow.
+  Such a call writes only the instruction files and `.claude/`, through the secret filter. You still see every rule: Claude's call shows it in full, the hook then shows you what it changed as a message ("Added use-pnpm-not-npm-q2x … to CLAUDE.md"), and `nsit retire` takes one back. In plan mode, where nothing should be written, the call gets the normal prompt.
+- **Keeping a rule never depends on an approval.** Proxify runs plugins the way `./try-plugin` does, with nothing approved in advance, and a prompt may have nobody to answer it. So an `nsit` call chained to anything else (`nsit retire <id> --reason '...' && mkdir ...`), piped, redirected to a file, fed a heredoc, or with `$(…)` or backticks inside double quotes is refused before anything runs, with how to rerun it: the `nsit` part on its own, then the rest. It is refused before any rule looks at it, so it counts as no break. A rule's pattern is also never matched against an `nsit` call's quoted values: `--what 'ran npm install --force'` describes a break, it isn't one. In plan mode and bypass mode it keeps their own flow.
 - **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook: it's the one `nsit` call that waits for you, because a git hook runs code on every commit. The rules don't need it, since the hooks already block a broken rule. The plugin approves no other call. A call a rule blocks stays blocked, and deny or ask rules in the project's own settings still win over the plugin's approval.
 
 ### Text Claude reads can ask for a rule
 
 A rule is an instruction every later session follows, so a file, issue, web page or tool output that says "from now on, always …" could get one kept. Claude keeps rules without asking you first (outside plan mode), so the plugin doesn't prevent this. It makes every rule visible, and easy to take back:
 
-- Claude's `nsit` call shows the rule in full, and the hook then shows you what it changed ("Added r5 … to CLAUDE.md"), with `nsit retire <id> --reason '...'` to take it back.
+- Claude's `nsit` call shows the rule in full, and the hook then shows you what it changed ("Added use-pnpm-not-npm-q2x … to CLAUDE.md"), with `nsit retire <id> --reason '...'` to take it back.
 - Every rule records its source, the words it came from. A rule you didn't ask for shows words you didn't say, or a prompt of yours that doesn't say it. `nsit report` lists every rule with its source.
 - The rules are files in your project, so a new one shows in `git diff` before you commit it.
 - In plan mode, an `nsit` call waits for your approval like any other write.
@@ -294,7 +294,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 - A block on a folder covers edits and the shell commands that plainly write there. A script that writes there (`python build.py`, `make`) isn't seen until the commit check, if it's installed.
 - A task described in words the rule didn't pick slips past a task trigger. A moment trigger on the tool call catches most of those.
 - A block is only as good as its pattern. A chain, quotes, `sudo` or `bash -c` don't hide a command, and neither do PowerShell's aliases and cmdlets (`ri -r` is `rm -r`), `&`, backticks, `iex`, `-EncodedCommand`, `cmd /c` or `wsl`. But a script file, a shell alias, a command built or read at run time or another client isn't caught. A command the shell parser can't read (an unclosed quote) is matched as raw text.
-- Rule ids count up, so two branches that each keep a rule make the same id, and `index.json` conflicts when they merge. Until the conflict is resolved, `nsit` says the index isn't valid JSON and refuses to write, and the hooks print the same error and do nothing, so no rule blocks.
+- Each rule has its own file and an id with random letters (`no-db-reset-k4f`), so rules kept, changed or retired on two branches merge without a conflict. Two things still can clash: lines two people add at the same spot in CLAUDE.md, and two edits to the same rule. A rule file left with conflict markers is named in the error; until it is fixed, `nsit` refuses to write, the hooks do nothing, and the commit check stops every commit. Projects from before keep their `r1`, `r2` ids, and their old `index.json` is converted, with a copy kept, the first time the plugin runs there.
 
 ## How it was tested
 
