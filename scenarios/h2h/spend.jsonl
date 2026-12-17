@@ -262,3 +262,8 @@
 {"at": "2026-12-15T19:10:20Z", "what": "proof-kit live check: hand-in block (haiku)", "cost": 0.0018}
 {"at": "2026-12-15T19:11:28Z", "what": "proof-kit live check: write limits mid-session, refused as sensitive (haiku)", "cost": 0.0021}
 {"at": "2026-12-15T19:11:55Z", "what": "proof-kit live check: done claim held once (haiku)", "cost": 0.0026}
+{"at": "2026-12-17T00:09:22Z", "what": "Windows live check: exec-form hooks never started, sh not on PATH (haiku)", "cost": 0.0081}
+{"at": "2026-12-17T00:09:22Z", "what": "Windows live check: shell-form hooks start (haiku)", "cost": 0.0023}
+{"at": "2026-12-17T00:09:22Z", "what": "Windows live check: block-first rule via PowerShell, found nsit silently not running (haiku)", "cost": 0.0062}
+{"at": "2026-12-17T00:09:22Z", "what": "Windows live check: push through PowerShell, failure saved (haiku)", "cost": 0.0034}
+{"at": "2026-12-17T00:09:22Z", "what": "Windows live check: -EncodedCommand held by a Bash rule (haiku)", "cost": 0.0031}

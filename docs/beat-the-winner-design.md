@@ -244,6 +244,19 @@ These come from checks run during this work, not from the interview.
   - After a limit was broken mid-session, "The project is complete and ready to hand in." was held once. Claude then took it back.
 - **A bug the live runs found:** the first run held "I can't say the project is complete and ready to hand in". It is fixed, with tests.
 
+**Windows (step 5):**
+- **Live runs:** five short Haiku sessions with `claude -p` 2.1.345 on Windows, 3 cents in all.
+  - Before the fix, no hook started: `Executable not found in $PATH: "sh"`.
+  - After it, every hook ran.
+  - `claude -p` offers both the Bash and the PowerShell tool.
+  - Claude Code puts the plugin's `bin` on the PowerShell tool's PATH too.
+  - There `nsit drop d1` and `nsit list` printed nothing and did nothing. PowerShell had opened the extensionless sh script as a document. `nsit.ps1` fixes it.
+  - A failed `git push` through PowerShell was saved as a failure.
+  - A rule kept for Bash (`supabase db reset`) held `powershell -NoProfile -EncodedCommand …` through the PowerShell tool. Haiku read the hold and asked first.
+- **PowerShell and a .cmd:** with `nsit` and `nsit.cmd` side by side, PowerShell runs `nsit.cmd`, and a `.ps1` comes before both. Arguments with `|`, `&`, `%VAR%` or `<>` don't survive a `.cmd`, but they reach Python intact through `nsit.ps1`, in PowerShell 7.7 and in Windows PowerShell 5.1.
+- **Unit tests:** 417 on Windows (Python 3.14) and 417 in Ubuntu (Python 3.10), all pass. Windows skips one git-hook test that needs POSIX, and Ubuntu skips the PowerShell launcher test.
+- **`./check`** runs on Windows in Git Bash with the same warnings as in Ubuntu.
+
 **Other checks:**
 - README length: ours 7,232 words, Precedent's 3,221.
 - The video limit of 3 minutes was in our own design docs, and a 2:56 cut existed on 7 December. The video we handed in ran 4:04.
@@ -262,8 +275,8 @@ These come from checks run during this work, not from the interview.
 - **The judge can still guess which run is ours.** Plugin names, command prefixes (`/precedent:`, `nsit`) and folder names in a run would give it away. Strip them before the judge sees a run.
 - **Blind-set writers see too much.** The agents that write blind sets must see the brief only: neither our code nor Precedent's, nor either plugin's tests.
 - **Converting existing projects** (q10). Moving from one shared index to one file per rule could lose a rule. To prevent it, the conversion is automatic, keeps a copy of the old index, and is tested on a copy first.
-- **PowerShell is parsed in a different way** (q11). PowerShell has its own ways to disguise a command (aliases, `-EncodedCommand`, the call operator `&`, backticks), which need their own tests.
-- **The hook launcher on Windows (not checked).** Our plugin's hooks start through `sh scripts/nsit-hook`, which runs `python3`. Whether `sh` and `python3` exist when Claude Code runs a hook on Windows still has to be checked. proof-kit doesn't have this risk: it runs inside Claude Code.
+- **A PowerShell command built at run time** (q11). The reader in step 5 reads aliases, `-EncodedCommand`, `&`, backticks, `iex`, `cmd /c`, `wsl` and a variable set to a string in the same command. It can't read a command built from pieces (`iex ('gi' + 't push')`) or read from a file. Bash has the same limit, and the README says so.
+- **`nsit` in Windows PowerShell 5.1.** `nsit.ps1` needs an execution policy that lets a local script run. Claude Code's PowerShell tool ran with Bypass, but where scripts are turned off, `nsit` fails with PowerShell's own error. Bash still works then. In 5.1, an empty argument is dropped and a `"` inside an argument is lost. PowerShell 7 passes both as they are.
 - **Done claims worded another way** (step 4). The hand-in check notices "done" by its words, in English. A claim worded another way is not held. The session start still shows what is open, and the hand-in commands are still blocked.
 - **Slow test suites at hand-in** (step 4). A `command` limit runs at every done claim and every blocked hand-in command, up to its own timeout (5 minutes unless the file says otherwise). A slow suite makes those moments slow.
 - **A fix that passes the free checks can fail live** (q17). The README says that the last live score is the one that counts.
@@ -313,6 +326,15 @@ Open threads that the work itself settled. Each says the step that settled it.
 **How proof-kit runs (step 4).** As a mod (TypeScript hooks that run inside Claude Code), not as command hooks. So it needs no `sh` or `python3`, and the Windows launcher risk below does not apply to it. Claude also gets a `check` tool, and the person gets `/proof-kit check`.
 
 **Backups for proof-kit (step 4).** `~/.claude` is already a local git repository with no remote, and the owner's other two mods are tracked in it. proof-kit is committed there as well. A copy off this computer is still open, together with the deferred public repo (q6 C).
+
+**Windows (step 5).** The plugin runs on Windows and holds its rules in both of Claude Code's shells:
+- **Hooks start through the shell form** (`sh "${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook" Event`), not `sh` spawned directly with `args`. On Windows, Claude Code runs a hook's command line through Git Bash, where `sh` is found. Spawned directly, `sh` was not on the PATH, and no hook ran at all.
+- **Python is the first that really runs:** `python3`, `python`, then `py -3`, each checked for 3.8 or newer. Windows' `python3` can be the Microsoft Store's stand-in, which only prints how to install Python. The `nsit` command and its PowerShell launcher choose Python the same way.
+- **PowerShell gets its own reader** (`pwsh.py`). It turns a PowerShell command into the same simple commands the Bash reader makes, so one rule holds in both shells. A rule kept for Bash applies to PowerShell, and the other way round. A cmdlet is read as the Unix command it does (`Remove-Item -Recurse` is `rm -r`). It is also listed by its full name, so a pattern written for PowerShell matches every alias. The disguises it reads through are listed in the module and covered by tests.
+- **From Bash,** `powershell -Command`, `-EncodedCommand`, `cmd /c` and `wsl` are read as the commands they run, and `git.exe` is `git`.
+- **`nsit` in PowerShell is `bin/nsit.ps1`.** PowerShell picks it over the sh script. A `.cmd` was tried and dropped: cmd reads the arguments again, so a pattern with `|` broke, `%PATH%` was expanded, and `x&y` ran `y`.
+- **The state lock holds on Windows** (`msvcrt`). Before, it did nothing there, and the hooks of parallel tool calls could lose a write.
+- **CI runs the unit tests on Windows** too, with `python` and no `python3`, through Git Bash.
 
 **Release naming (step 1).** The hand-in version is tagged `hand-in`. The next release's version number is still open.
 
