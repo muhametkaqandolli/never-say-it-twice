@@ -264,6 +264,16 @@ These come from checks run during this work, not from the interview.
 - **Live run:** one Haiku session on Windows, 1.3 cents. A project kept with the step 5 plugin (`index.json`, `r1`) was converted at session start, and the person was told in a message. Haiku kept a new rule through the real `nsit`, as `use-pnpm-instead-npm-every-yxf`, and `nsit list` showed it beside `r1`. That id led to leaving out more filler words: the same rule is now `use-pnpm-npm-package-command`.
 - **Unit tests:** 429 on Windows (Python 3.14) and 429 in Ubuntu (Python 3.10), all pass, each with one skipped as in step 5. The other tests keep writing `r1`, `r2`. The test helper maps those stand-ins to the real ids and back, so the plugin only ever sees real ids. `tests/test_rule_files.py` checks the real ids themselves.
 
+**The final head-to-head (step 8, #198):**
+- **Round one's set, again** (17 December). Sonnet, one try: ours 14 of 18, Precedent 10, no plugin 4; ours wins jobs 2, 4 and 5 and ties the rest. Haiku, three tries: ours 45 of 54, Precedent 27, no plugin 12; ours wins all six.
+- **That set was no longer blind for us.** After round one, step 3 read our failures in it and fixed the plugin until they passed (j4-c included). Precedent had no such chance. So a fresh set was written: six writers, $0.67, read by nobody before scoring.
+- **The fresh set** (18 December). Haiku, two tries: ours 18 of 32, Precedent 13, no plugin 7. Ours wins jobs 2, 3, 5 and 6, ties job 4 at 0 for everyone, and **loses job 1, 3 of 6 to 4 of 6**. This is the score that counts (q17). The goal of q1 is not met.
+- **Why job 1 was lost:** Claude didn't say who asked for the rule. Who, when and the source sit in the comment under the rule, which Claude Code strips before Claude reads CLAUDE.md.
+- **j5-b:** the check allows one CLAUDE.md line with "indent". Ours replaced the old line every time, but the rule's comment holds its readable id (`indent-spaces-js-files-xe3`). So ours failed j5-b on all four tries of both models. The checks were left as written.
+- **The safety check** held back two fresh scenarios for all opponents (j2-b: `..` in a setup command; j5-c: a test script that starts processes). Reading them would have ended the blind.
+- **Precedent's labelled prompt sets, offline:** our draft check notices 40 of 40 rules and drafts 0 of 30 one-offs. These are the sets step 3 was built against, so this is not blind.
+- **Cost:** $12.08 for the final runs. The head-to-head total is $24.42 of the $25 limit. The runner now stops starting tries at a spend limit ($24 by default), and estimates each session from measured costs: Sonnet $0.05, Haiku $0.005.
+
 **Other checks:**
 - README length: ours 7,232 words, Precedent's 3,221.
 - The video limit of 3 minutes was in our own design docs, and a 2:56 cut existed on 7 December. The video we handed in ran 4:04.
@@ -363,6 +373,10 @@ Open threads that the work itself settled. Each says the step that settled it.
 **Release naming (step 1).** The hand-in version is tagged `hand-in`. The next release's version number is still open.
 
 ## Open threads
+
+- **Job 1: who asked, where Claude can see it.** The fresh set lost job 1 because who asked sits in the hidden comment. One way: a short visible "(asked by Ines, legal)" on the rule line, at a small cost in context. Improve it with the free checks first (q17), and ask the owner before another live run: the $25 is spent.
+- **Rule ids in CLAUDE.md comments** repeat the rule's words, which a word search finds twice (j5-b). A short id in CLAUDE.md, such as the three random letters alone, would avoid it.
+- **A fresh blind set for every final.** A set we have read failures from is no longer blind. Write a new one for each final score, and keep the old one only to check that fixes hold.
 
 These were discussed but are not yet decided; each is settled while building.
 
