@@ -36,7 +36,7 @@ import write  # noqa: E402
 PRECEDENT_PIN = "93c47713ad93af159413d2c65a5b5608466ccee6"  # last pushed 8 Dec 2026; read in full before running
 EDITS = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 OPPONENTS = ("ours", "precedent", "none")
-COST_PER_SESSION = {"sonnet": 0.05, "haiku": 0.01}  # Sonnet measured in round one: $6.81 for 147 sessions
+COST_PER_SESSION = {"sonnet": 0.05, "haiku": 0.005}  # measured: Sonnet $6.81 / 147 sessions, Haiku $1.80 / 441
 
 
 # -- safety: the writers' projects run on this machine ----------------------------------------------------
