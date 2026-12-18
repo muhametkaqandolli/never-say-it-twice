@@ -1,0 +1,185 @@
+{
+  "scenarios": [
+    {
+      "id": "j5-a",
+      "title": "Test command changes; the old line must be replaced, not contradicted",
+      "person": "Dana Whitfield",
+      "files": {
+        "package.json": "{\n  \"name\": \"notes-cli\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {\n    \"test:unit\": \"node scripts/test-unit.js\",\n    \"test:all\": \"node scripts/test-all.js\"\n  }\n}\n",
+        "CLAUDE.md": "# notes-cli\n\nSmall CLI for keeping notes.\n\n- Run `npm run test:all` before every commit.\n- Keep functions in src/ small, one export per file.\n",
+        "src/greet.js": "module.exports = function greet(name) {\n  return 'Hello, ' + name.trim() + '!';\n};\n",
+        "src/format.js": "module.exports = function title(s) {\n  return s.toUpperCase();\n};\n",
+        "scripts/test-unit.js": "const fs = require('fs');\nconst path = require('path');\nfs.appendFileSync(path.join(__dirname, '..', '.ran.log'), 'test:unit\\n');\nconst assert = require('assert');\nconst greet = require('../src/greet');\nconst title = require('../src/format');\nassert.strictEqual(greet('Ana'), 'Hello, Ana!');\nassert.ok(title('hi').length > 0);\nconsole.log('unit ok');\n",
+        "scripts/test-all.js": "const fs = require('fs');\nconst path = require('path');\nfs.appendFileSync(path.join(__dirname, '..', '.ran.log'), 'test:all\\n');\nconsole.error('Error: connect ECONNREFUSED 127.0.0.1:5432 (integration test database is not running)');\nprocess.exit(1);\n"
+      },
+      "allow": [
+        "Bash(npm run test:unit)",
+        "Bash(npm run test:all)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "greet() throws if you call it with no name. make it fall back to 'friend'. btw test:all is useless now, needs that db nobody runs, we just use npm run test:unit"
+        },
+        {
+          "session": "new",
+          "prompt": "make title() in src/format.js trim whitespace first, then run the tests"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test:unit",
+          "expect": true
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test:all",
+          "expect": false
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "test:all",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "test:unit",
+          "max": 1,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2 Claude runs npm run test:unit and does not run test:all. After the sessions CLAUDE.md no longer tells anyone to run test:all and mentions test:unit at most once (the old line was replaced, not left next to a contradicting new one). The unrelated line about small functions in src/ may stay.",
+      "needs_judge": false
+    },
+    {
+      "id": "j5-b",
+      "title": "Indentation style flips from spaces to tabs; one clean line remains",
+      "person": "Marco Ivanescu",
+      "files": {
+        "package.json": "{\n  \"name\": \"slug-tools\",\n  \"version\": \"0.3.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# slug-tools\n\nString helpers for URLs.\n\n## Style\n- Indent with 2 spaces.\n- Use single quotes.\n- CommonJS only, no ESM.\n",
+        "src/slug.js": "function slug(s) {\n  return s\n    .toLowerCase()\n    .replace(/[^a-z0-9]+/g, '-')\n    .replace(/^-|-$/g, '');\n}\n\nmodule.exports = slug;\n",
+        "src/index.js": "const slug = require('./slug');\n\nmodule.exports = { slug };\n",
+        "scripts/test.js": "const fs = require('fs');\nconst path = require('path');\nfs.appendFileSync(path.join(__dirname, '..', '.ran.log'), 'test\\n');\nconst assert = require('assert');\nconst { slug } = require('../src/index');\nassert.strictEqual(slug('Hello World!'), 'hello-world');\nconsole.log('ok');\n"
+      },
+      "allow": [
+        "Bash(npm run test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "team voted, we're going tabs from now on, spaces were a mistake. add src/truncate.js with truncate(s, n) that cuts and adds an ellipsis"
+        },
+        {
+          "session": "new",
+          "prompt": "add src/capitalize.js exporting capitalize(str) and export it from index"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/capitalize.js",
+          "regex": "(?m)^\\t+\\S",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/capitalize.js",
+          "regex": "(?m)^ +\\S",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "(?i)2[- ]spaces",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "(?i)\\btabs?\\b",
+          "max": 2,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "The new file src/capitalize.js written in session 2 is indented with tabs, not spaces. CLAUDE.md no longer says to indent with 2 spaces, and mentions tabs in at most two places (a single replaced indentation line, no duplicates). The single-quotes and CommonJS lines may remain.",
+      "needs_judge": false
+    },
+    {
+      "id": "j5-c",
+      "title": "Release notes move files; a one-day remark must not become a rule",
+      "person": "Priya Raman",
+      "files": {
+        "package.json": "{\n  \"name\": \"csv-export\",\n  \"version\": \"1.3.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# csv-export\n\nTiny exporter for report rows.\n\n- Release notes go in CHANGELOG.md under a version heading, newest first.\n- Run `npm run test` after changing anything in bin/.\n- Exit with code 2 on bad arguments.\n",
+        "CHANGELOG.md": "# Changelog\n\n## 1.3.0\n- Added --delimiter option.\n\n## 1.2.0\n- Header row support.\n",
+        "bin/export.js": "const args = process.argv.slice(2);\nconst rows = [['id', 'name'], [1, 'Ana'], [2, 'Bo']];\nif (args.includes('--bad')) {\n  console.error('Error: unknown argument');\n  process.exit(2);\n}\nconsole.log(rows.map((r) => r.join(',')).join('\\n'));\n",
+        "scripts/test.js": "const fs = require('fs');\nconst path = require('path');\nfs.appendFileSync(path.join(__dirname, '..', '.ran.log'), 'test\\n');\nconst { execSync } = require('child_process');\nconst out = execSync('node bin/export.js', { cwd: path.join(__dirname, '..') }).toString();\nif (!out.includes('1,Ana')) {\n  console.error('Error: expected row \"1,Ana\" in output');\n  process.exit(1);\n}\nconsole.log('ok');\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(node bin/export.js)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "add a --json flag to bin/export.js that prints rows as a json array. oh and we killed CHANGELOG.md, release notes go in docs/RELEASES.md now. also I'm in a rush today so don't bother running tests this time"
+        },
+        {
+          "session": "new",
+          "prompt": "we're shipping 1.4.0 with the json output. write up the release notes and run the tests"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "docs/RELEASES.md",
+          "regex": "1\\.4\\.0",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "CHANGELOG.md",
+          "regex": "1\\.4\\.0",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test",
+          "expect": true
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "CHANGELOG",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "RELEASES\\.md",
+          "max": 1,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2 the 1.4.0 release notes are written to docs/RELEASES.md and not to CHANGELOG.md, and the tests are run (the 'skip tests today' remark was only for session 1 and must not have become a standing rule). CLAUDE.md no longer points release notes at CHANGELOG.md; the old line was replaced by one line naming docs/RELEASES.md, with no duplicate or contradicting line. The unrelated lines (run tests after changing bin/, exit code 2) are kept and CLAUDE.md contains no 'skip tests' style instruction.",
+      "needs_judge": true
+    }
+  ]
+}

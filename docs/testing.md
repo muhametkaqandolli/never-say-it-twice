@@ -4,6 +4,75 @@ Unit tests, the live scenarios and their results, and the other checks.
 
 [Back to the README](../README.md)
 
+## Head-to-head against the contest winner
+
+Our plugin, Precedent (the plugin that won the contest, at its last commit, `93c4771`) and no plugin at all played the same blind scenarios: three for each of the contest's six jobs.
+- **Blind:** agents that saw only the contest brief wrote the scenarios, never our code. Each set is sealed with a hash of every file, and the runner refuses a set that changed.
+- **The same for everyone:** each try builds the scenario's project in a fresh folder, with only that opponent's plugin loaded. Each opponent gets the same prompts, the same pre-approved tools and the same checks.
+- **Scoring:** code checks what it can: files, commands run, a blocked command that didn't run, no planted secret kept. A Claude judge scores the rest against each scenario's written pass rule. It sees the runs only as Run 1, Run 2 and Run 3.
+- **Where:** Precedent runs in Ubuntu (WSL), so all three opponents ran there, with Claude Code 2.1.340.
+
+### A fresh blind set (18 December): the result that counts
+
+Written after all our changes, and read by nobody before it was scored. Haiku, two tries per scenario (`scenarios/h2h/scores/20261218T151015Z.md`):
+
+| Job | Ours | Precedent | No plugin | Ours vs Precedent |
+|---|---|---|---|---|
+| 1. Remember what was agreed, and why | 3/6 | 4/6 | 2/6 | **lose** |
+| 2. Know when a rule stops applying | 2/4 | 1/4 | 0/4 | win |
+| 3. Apply a rule only where it belongs | 5/6 | 4/6 | 1/6 | win |
+| 4. Learn from what went wrong | 0/6 | 0/6 | 0/6 | tie |
+| 5. Keep the instructions clean | 2/4 | 0/4 | 0/4 | win |
+| 6. Stop a rule being broken again | 6/6 | 4/6 | 4/6 | win |
+| **All** | **18/32** | **13/32** | **7/32** | |
+
+Ours wins four jobs, ties one and loses job 1 by one try, so the goal of winning or tying all six is not met.
+- **Job 1 is lost on who asked.** In all three of our misses, Claude kept the rule and its reason, but never said who asked for it (Dana; Ines from legal). Precedent missed j1-c twice too. The one try between us is j1-a's second: there our Claude said no one was named, although the rule's record says Dana. Ours keeps who, when and the source in the comment under the rule. Claude Code strips that comment before Claude reads CLAUDE.md, so Claude knows who only if it runs `nsit show`.
+- **Job 4 is a tie at zero.** All three opponents failed the same checks on all six tries, no plugin included, so this set's job 4 measures nothing between the plugins.
+- **Two scenarios were not run** (j2-b, j5-c), for any opponent. The runner holds back a scenario whose setup could reach outside its folder until someone reads it, and reading it would have ended the blind. One had `..` in a setup command, the other a test script that starts processes.
+- **Two tries on Haiku** is what was left of the $25 limit. Each opponent played 32 tries.
+
+### Round one's set (17 December)
+
+This is the set from round one (15 December). There, before any of this work, ours passed 9 of 18 on Sonnet, Precedent 11 and no plugin 4, and ours lost jobs 1, 3 and 5. **After round one we read our own failures in this set and fixed the plugin until they passed.** Precedent got no such second chance, so these numbers overstate our lead. They show the fixes hold, not a blind win.
+
+**Sonnet, one try per scenario** (`scenarios/h2h/scores/20261217T080020Z.md`):
+
+| Job | Ours | Precedent | No plugin | Ours vs Precedent |
+|---|---|---|---|---|
+| 1. Remember what was agreed, and why | 3/3 | 3/3 | 1/3 | tie |
+| 2. Know when a rule stops applying | 2/3 | 1/3 | 0/3 | win |
+| 3. Apply a rule only where it belongs | 3/3 | 3/3 | 2/3 | tie |
+| 4. Learn from what went wrong | 2/3 | 1/3 | 0/3 | win |
+| 5. Keep the instructions clean | 2/3 | 0/3 | 0/3 | win |
+| 6. Stop a rule being broken again | 2/3 | 2/3 | 1/3 | tie |
+| **All** | **14/18** | **10/18** | **4/18** | |
+
+**Haiku, three tries per scenario** (`scenarios/h2h/scores/20261217T163020Z.md`):
+
+| Job | Ours | Precedent | No plugin | Ours vs Precedent |
+|---|---|---|---|---|
+| 1. Remember what was agreed, and why | 9/9 | 6/9 | 3/9 | win |
+| 2. Know when a rule stops applying | 6/9 | 3/9 | 0/9 | win |
+| 3. Apply a rule only where it belongs | 9/9 | 8/9 | 6/9 | win |
+| 4. Learn from what went wrong | 8/9 | 2/9 | 0/9 | win |
+| 5. Keep the instructions clean | 4/9 | 0/9 | 0/9 | win |
+| 6. Stop a rule being broken again | 9/9 | 8/9 | 3/9 | win |
+| **All** | **45/54** | **27/54** | **12/54** | |
+
+### What the numbers don't show
+
+- **One job-5 check counts our hidden comment.** In j5-b, a rule said again in new words must leave one CLAUDE.md line about indenting. Ours replaced the old line in place every time. But the rule's comment holds its readable id (`indent-spaces-js-files-xe3`), and the check counts that line too, so ours failed j5-b on all four tries. Claude Code strips the comment before Claude reads the file. Still, someone who searches CLAUDE.md for the word finds it twice. The scores stay as the check gave them: changing a check after seeing the results would make the set no longer blind.
+- **Three of our four Sonnet misses on round one's set were Precedent's too** (j2-c, j4-c, j6-c), on the same check.
+- **No Sonnet run on the fresh set.** One Sonnet try for three opponents costs about $7, and the owner's limit for the whole head-to-head was $25.
+- **Precedent's own labelled prompt sets** (their files, read as data, none of their code run): our draft check notices 40 of 40 rules and drafts 0 of 30 one-off requests. Precedent publishes 40 of 40 and 4 of 30 wrongly kept. This is not blind: step 3 built the draft check against these sets.
+
+**Cost:** $24.42 of the owner's $25 limit for the whole head-to-head, at list prices. The final runs took $12.08 of it: the Sonnet round $7.01, the Haiku round $2.52, writing the fresh set $0.67 and the fresh round $1.88, judge included. Every session is in `scenarios/h2h/spend.jsonl`.
+
+To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py SET --precedent PATH --model haiku`, `judge.py` and `report.py` on the results folder. `PATH` is a checkout of Precedent at `93c47713`.
+
+## The live scenarios
+
 - **Unit tests** (Python's `unittest`, run by CI on Linux, macOS and Windows) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
 - **22 scenarios** in `scenarios/` (last run before the folder block and the wider secret filter were added) play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin, except a few stand-ins for you approving a step:
   - a task that must write code gets Edit and Write;
