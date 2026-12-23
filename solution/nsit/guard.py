@@ -33,6 +33,8 @@ def split(rules):
     for rec in sorted(recs, key=lambda r: int(re.sub(r"\D", "", r["id"]) or 0)):
         e = rec["enforce"]
         tool, path, content = (e.get("tool") or "Bash").strip(), e.get("pattern") or "", e.get("content") or ""
+        if e.get("frozen"):  # a rule that leaves files alone: any change to them, whatever pattern it was given
+            tool, path = "Edit", e["frozen"]
         base = {"id": rec["id"], "text": one_line(rec.get("text"))}
         if not (path or content):
             continue

@@ -27,6 +27,7 @@ import sys
 
 from . import ending as E
 from . import enforce as EN
+from . import frozen as FZ
 from . import failures as F
 from . import guard as G
 from . import places as P
@@ -372,8 +373,8 @@ def _new_from_args(ctx, args, rid=None, base=None):
         anchors=_anchors(ctx.root, rule + " " + (why or ""), _list_arg(args.anchors)),
         enforce=_enforce_from(args),
     )
-    if base is not None and rec["enforce"] is None and base.get("enforce"):
-        rec["enforce"] = dict(base["enforce"])
+    if base is not None and rec["enforce"] is None and FZ.given(base):
+        rec["enforce"] = dict(FZ.given(base))
         rec["breaks"] = list(base.get("breaks") or [])
     if same:  # its breaks still count, a block stays a block, and a person's line stays theirs
         rec["origin"] = base.get("origin") or rec["origin"]
@@ -381,6 +382,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
         since = (base.get("enforce") or {}).get("since")
         if rec["enforce"] and since and not rec["enforce"].get("since"):
             rec["enforce"]["since"] = since
+    FZ.apply(rec, ctx.root)  # "leave src/billing alone" blocks every change there, with or without a pattern
     if not rec["why"]:
         ctx.notes.append("Note: no reason given. A rule with its why is followed better; add one with replace %s --why ..." % rec["id"])
     return rec
@@ -436,9 +438,18 @@ def cmd_add(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
+    _say_if_frozen(rec)
     _warn_if_missed(ctx, rec)
     _warn_if_out_of_scope(ctx, rec)
     return EXIT_OK
+
+
+def _say_if_frozen(rec):
+    """The rule leaves files alone, so every change to them is blocked: say so, and how to mean less."""
+    e = rec.get("enforce") or {}
+    if e.get("frozen"):
+        print("The hooks now block every change to files matching /%s/ while this rule holds. If the person ruled "
+              "out only some changes, say which ones: `nsit replace %s --rule '...'`." % (e["frozen"], rec["id"]))
 
 
 def _warn_if_out_of_scope(ctx, rec):
@@ -545,6 +556,7 @@ def cmd_replace(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, head, rule=rec)
+    _say_if_frozen(rec)
     return EXIT_OK
 
 
@@ -619,6 +631,7 @@ def cmd_break(ctx, args):
     if enforce:
         enforce["since"] = (rec.get("enforce") or {}).get("since") or enforce["since"]
         rec["enforce"] = enforce
+    FZ.apply(rec, ctx.root)
     n = len(rec["breaks"])
     e = rec.get("enforce")
     if e and not e.get("since") and n >= 2:
@@ -676,6 +689,7 @@ def cmd_enforce(ctx, args):
     if n >= 2 and not enforce["since"]:
         enforce["since"] = now_iso()
     rec["enforce"] = enforce
+    FZ.apply(rec, ctx.root)
     ctx.changes += P.refresh(ctx.files, rec)
     ctx.save()
     _print_changes(ctx, "%s is now checked: %s" % (rec["id"], R.enforce_label(rec)))
@@ -831,6 +845,7 @@ def cmd_update(ctx, args):
     if until.get("kind") in ("path-exists", "path-gone") and old in until.get("value", ""):
         until["value"] = until["value"].replace(old, new)
         until["text"] = until["text"].replace(old, new)
+    FZ.apply(rec, ctx.root)  # its block follows the files
     rec.setdefault("updates", []).append({"when": now_iso(), "from": old, "to": new, "reason": ctx.redactor.text(reason)})
     if rec.get("place") == "inline":
         lines, nl = P._split(ctx.files.read(rec["file"]))
@@ -920,6 +935,7 @@ def cmd_move(ctx, args):
                            {"kind": "file", "text": "%s:%d, written %s" % (path, i + 1, "by " + b[0] if b else "before the plugin")},
                            paths=paths, words=words, tools=tools, anchors=_anchors(ctx.root, rule, []), origin="person")
         rec["text"] = rule.strip()
+        FZ.apply(rec, ctx.root)
         ctx.clean_record(rec)
         leave = clean_text(args.leave) if args.leave else None
         if leave and T.DIRECTIVE.search(leave):
@@ -944,6 +960,7 @@ def cmd_move(ctx, args):
         before = "%s in %s (%s)" % (rec["text"], rec.get("file"), R.scope_label(rec))
         ctx.changes += P.unplace(ctx.files, rec)
         rec["scope"] = {"paths": paths, "words": words, "tools": tools}
+        FZ.apply(rec, ctx.root)
         ctx.changes += P.place(ctx.files, rec)
         rec.setdefault("updates", []).append({"when": now_iso(), "from": before, "to": rec["file"], "reason": reason})
         ref = rec["id"]

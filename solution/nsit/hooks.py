@@ -257,7 +257,7 @@ def rules_before(data, root):
         if known:  # a range on a base branch a kept rule says this repo doesn't have: it can only fail
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                            "permissionDecisionReason": failures.missing_base_reason(*known)}}
-    out = enforce.check(root, tool, tool_input)
+    out = enforce.check(root, tool, tool_input, data.get("cwd"))
     if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
         return out  # a blocked call never runs, so its other rules can wait for the next one
     reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
