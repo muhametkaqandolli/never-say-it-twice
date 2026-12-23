@@ -1,13 +1,22 @@
 #!/bin/sh
-# Runs one never-say-it-twice hook event in Python 3.
-# Without python3 the hooks are off: say so once, at session start, and never block anything.
+# Runs one never-say-it-twice hook event in Python 3.8 or newer: python3, python, or Windows' py -3.
+# On Windows `python3` can be the Microsoft Store's stand-in, which only prints how to install Python,
+# so a name is used only once it has really run. Without one the hooks are off: say so once, at
+# session start, and never block anything.
 root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 event="$1"
-if ! command -v python3 >/dev/null 2>&1; then
-  cat >/dev/null
-  if [ "$event" = "SessionStart" ]; then
-    printf '%s\n' '{"systemMessage": "never-say-it-twice: python3 is not installed, so the plugin is off. Install Python 3.8 or newer."}'
+for name in python3 python py; do
+  command -v "$name" >/dev/null 2>&1 || continue
+  flag=
+  [ "$name" = py ] && flag=-3
+  # Only on Windows can a python3 be the Store's stand-in; elsewhere it runs at once, as starting it twice is slow.
+  if { [ "${OS:-}" != Windows_NT ] && [ "$name" = python3 ]; } ||
+     "$name" $flag -I -S -c 'import sys; sys.exit(sys.version_info < (3, 8))' </dev/null >/dev/null 2>&1; then
+    exec "$name" $flag -I "$root/nsit/__main__.py" hook "$event"
   fi
-  exit 0
+done
+cat >/dev/null
+if [ "$event" = "SessionStart" ]; then
+  printf '%s\n' '{"systemMessage": "never-say-it-twice: no Python 3.8 or newer was found (python3, python or py -3), so the plugin is off. Install Python 3.8 or newer."}'
 fi
-exec python3 -I "$root/nsit/__main__.py" hook "$event"
+exit 0

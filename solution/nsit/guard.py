@@ -39,7 +39,7 @@ def split(rules):
         if not (path or content):
             continue
         if tool not in EDIT_TOOLS:
-            reason = "a command pattern" if tool == "Bash" else \
+            reason = "a command pattern" if tool in ("Bash", "PowerShell") else \
                 "a pattern for any tool call" if tool == "*" else "a pattern for %s calls" % tool
             skipped.append(dict(base, reason=reason))
             continue

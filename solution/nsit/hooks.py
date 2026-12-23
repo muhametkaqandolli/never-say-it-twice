@@ -12,6 +12,7 @@ import re
 import sys
 
 from .redact import Redactor
+from .shell import SHELL_TOOLS, commands_of
 from .util import STATE_DIR, locked, now_iso, one_line, project_root, session_key
 
 
@@ -304,7 +305,7 @@ def pre_tool_use(data, root):
     An `nsit` call chained to other commands would need a prompt that nobody may answer (an unattended run),
     so it is refused at once with how to rerun it plainly. A rule never depends on an approval.
     """
-    command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") == "Bash" else None
+    command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") in SHELL_TOOLS else None
     mode = data.get("permission_mode")
     if command and mode not in ("plan", "bypassPermissions") and own.chained_nsit(command):
         # Refused before the rules look at it: nothing in it runs, so it breaks no rule and uses up no hold.
@@ -334,7 +335,7 @@ def rules_before(data, root):
     if not os.path.isfile(os.path.join(root, *STATE_DIR.split("/"), "index.json")):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
-    command = tool_input.get("command") if tool == "Bash" else None
+    command = tool_input.get("command") if tool in SHELL_TOOLS else None
     if command and not own.only_nsit(command):
         known = failures.missing_base(root, R.Index(root, P.Files(root)).active(), command)
         if known:  # a range on a base branch a kept rule says this repo doesn't have: it can only fail
@@ -373,7 +374,7 @@ def post_tool_use(data, root):
     Job 2: after a command or write that could end a rule or move what an instruction points at, check again.
     """
     sid, tool, tool_input = data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {}
-    command = str(tool_input.get("command") or "") if tool == "Bash" and isinstance(tool_input, dict) else ""
+    command = str(tool_input.get("command") or "") if tool in SHELL_TOOLS and isinstance(tool_input, dict) else ""
     if own.only_nsit(command):
         failures.record_success(root, sid, tool, tool_input)
         return kept_message(root)
@@ -382,7 +383,9 @@ def post_tool_use(data, root):
         return _failure_note(data, root, hidden, "PostToolUse", MASKED)
     failures.record_success(root, sid, tool, tool_input)
     made = _generated(data, root, sid) if command else None
-    may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
+    # PowerShell's Remove-Item, Move-Item and their aliases are read as the rm and mv they are.
+    seen = command if tool != "PowerShell" else "; ".join(commands_of(command, tool) or [command])
+    may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(seen))
     if not may_end:
         return _with_kept(root, made, "PostToolUse") if made else None
     redactor = Redactor(root)
@@ -390,7 +393,7 @@ def post_tool_use(data, root):
     retired = ending.retire_ended_now(root, redactor)
     if retired:
         notes.append(ending.retired_note(retired))
-    if command and MOVES.search(command):
+    if command and MOVES.search(seen):
         files = P.Files(root)
         items = _stale_for_session(root, sid, files, R.Index(root, files), redactor)
         if items:

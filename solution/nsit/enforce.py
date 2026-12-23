@@ -45,13 +45,15 @@ def tool_matches(rule_tool, tool):
     rule_tool = (rule_tool or "Bash").strip()
     if rule_tool in ("*", tool):
         return True
+    if rule_tool in shell.SHELL_TOOLS and tool in shell.SHELL_TOOLS:
+        return True  # a rule on a command holds whichever shell runs it: Bash, or PowerShell on Windows
     return rule_tool == "Edit" and tool in EDIT_TOOLS
 
 
 def subject(tool, tool_input, root):
     """The text a pattern is matched against: the command, or the project-relative path."""
     ti = tool_input if isinstance(tool_input, dict) else {}
-    if tool == "Bash":
+    if tool in shell.SHELL_TOOLS:
         command = str(ti.get("command") or "")
         # An nsit call quotes a rule's words (`--what 'ran npm install --force'`): only what runs around it counts.
         return unquoted(command) if runs_nsit(command) else command
@@ -95,8 +97,8 @@ def _found(rec, tool, text, added):
     if not (e.get("pattern") or e.get("content")) or not tool_matches(e.get("tool"), tool):
         return None
     try:
-        if e.get("pattern") and tool == "Bash":
-            if shell.matches(e["pattern"], text) is None:  # each command the shell runs, not text that is data
+        if e.get("pattern") and tool in shell.SHELL_TOOLS:
+            if shell.matches(e["pattern"], text, tool) is None:  # each command the shell runs, not text that is data
                 return None
         elif e.get("pattern") and re.search(e["pattern"], text) is None:
             return None
@@ -125,7 +127,7 @@ def _where(rec):
 def check(root, tool, tool_input, cwd=None):
     """Return the PreToolUse hook output for this call, or None when it breaks no rule."""
     text = subject(tool, tool_input, root)
-    if not text or (tool == "Bash" and only_nsit(text)):
+    if not text or (tool in shell.SHELL_TOOLS and only_nsit(text)):
         return None  # the plugin's own command is never a break; anything chained to it is checked
     files = P.Files(root)
     active = R.Index(root, files).active()

@@ -27,7 +27,7 @@ NOT_SCRIPTS = {"install", "i", "ci", "add", "remove", "rm", "uninstall", "un", "
 TARGETS = {"make", "just", "task", "rake"}
 INTERPRETERS = {"node", "python", "python3", "deno", "ruby", "perl", "php", "sh", "bash", "zsh", "tsx", "ts-node"}
 TOOLS = {"npx", "pnpx", "bunx"}
-SCRIPT_FILE = re.compile(r"\.(?:sh|py|js|mjs|cjs|ts|rb|pl)$")
+SCRIPT_FILE = re.compile(r"\.(?:sh|py|js|mjs|cjs|ts|rb|pl|ps1)$")
 # Scripts that rewrite files on purpose without being their source: a formatter's output is still a person's file.
 FORMATS = re.compile(r"format|fmt|lint|prettier|eslint|stylelint|biome|dprint|black|ruff|isort|autopep|"
                      r"rustfmt|gofmt|clang-format|\bfix\b", re.I)
@@ -38,10 +38,10 @@ LOCKS = {"package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml", "yarn.loc
          "flake.lock", "mix.lock", "pubspec.lock", "Podfile.lock"}
 
 
-def script_runs(command):
+def script_runs(command, tool="Bash"):
     """The simple commands in `command` that run one of the project's own scripts, in order."""
     out = []
-    for one in shell.simple_commands(command or "") or []:
+    for one in shell.commands_of(command or "", tool) or []:
         words = one.split()
         program, args = words[0], words[1:]
         plain = [a for a in args if not a.startswith("-")]
@@ -65,9 +65,9 @@ def script_runs(command):
     return out
 
 
-def generator(command):
+def generator(command, tool="Bash"):
     """The part of `command` to name as the generator: its one script run, or the one that names making something."""
-    runs = script_runs(command)
+    runs = script_runs(command, tool)
     if len(runs) > 1:
         making = [r for r in runs if MAKES.search(r)]
         runs = making if len(making) == 1 else runs
@@ -81,9 +81,10 @@ def _runs_path(root, sid):
 def started(root, data):
     """PreToolUse: when a project script is about to run, note the time, so its result can show what it wrote."""
     tool_input = data.get("tool_input") or {}
-    command = tool_input.get("command") if data.get("tool_name") == "Bash" and isinstance(tool_input, dict) else ""
+    tool = data.get("tool_name")
+    command = tool_input.get("command") if tool in shell.SHELL_TOOLS and isinstance(tool_input, dict) else ""
     call = data.get("tool_use_id")
-    if not (command and call and script_runs(command) and os.path.exists(os.path.join(root, ".git"))):
+    if not (command and call and script_runs(command, tool) and os.path.exists(os.path.join(root, ".git"))):
         return
     path = _runs_path(root, data.get("session_id"))
     try:
@@ -124,7 +125,8 @@ def written(root, data):
     listed = git(["diff", "--name-only", "--relative", "-z", "HEAD"], root)
     if not listed:
         return None
-    named = {p for p, _ in shell.written(command)}  # already relative and normalised
+    tool = data.get("tool_name") or "Bash"
+    named = {p for p, _ in shell.writes(command, tool)}  # already relative and normalised
     changed, earlier = [], []
     for rel in [p for p in listed.split("\0") if p]:
         try:
@@ -136,7 +138,7 @@ def written(root, data):
         (changed if mtime >= since and rel not in named else earlier).append(rel)
     if not changed or len(changed) > MOST:
         return None
-    return generator(command), [(rel, source_of(rel, earlier)) for rel in changed]
+    return generator(command, tool), [(rel, source_of(rel, earlier)) for rel in changed]
 
 
 def source_of(rel, earlier):

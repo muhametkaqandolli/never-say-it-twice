@@ -2,25 +2,25 @@
   "description": "never-say-it-twice: brings rules back at the right moment, retires ended ones, and blocks a rule that keeps getting broken. Local files and local git only.",
   "hooks": {
     "SessionStart": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "SessionStart"], "timeout": 15 } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" SessionStart", "timeout": 15 } ] }
     ],
     "SessionEnd": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "SessionEnd"], "timeout": 5 } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" SessionEnd", "timeout": 5 } ] }
     ],
     "UserPromptSubmit": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "UserPromptSubmit"], "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" UserPromptSubmit", "timeout": 10 } ] }
     ],
     "PreToolUse": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PreToolUse"], "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" PreToolUse", "timeout": 10 } ] }
     ],
     "PostToolUse": [
-      { "matcher": "Bash|Write|NotebookEdit", "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUse"], "timeout": 10 } ] }
+      { "matcher": "Bash|PowerShell|Write|NotebookEdit", "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" PostToolUse", "timeout": 10 } ] }
     ],
     "PostToolUseFailure": [
-      { "matcher": "Bash", "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "PostToolUseFailure"], "timeout": 10 } ] }
+      { "matcher": "Bash|PowerShell", "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" PostToolUseFailure", "timeout": 10 } ] }
     ],
     "Stop": [
-      { "hooks": [ { "type": "command", "command": "sh", "args": ["${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook", "Stop"], "timeout": 10 } ] }
+      { "hooks": [ { "type": "command", "command": "sh \"${CLAUDE_PLUGIN_ROOT}/scripts/nsit-hook\" Stop", "timeout": 10 } ] }
     ]
   }
 }
