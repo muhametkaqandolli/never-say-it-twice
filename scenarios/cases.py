@@ -933,14 +933,16 @@ def kept_files(w):
 
 
 def kept_nowhere(w, value):
-    """The value, or its middle (a redaction may leave an end showing), is in no kept file and no commit."""
-    core = value[3:-3]
+    """The value, or its middle (a redaction may leave an end showing), is in no kept file and no commit, in any case
+    of letters. Looked for in its own case, step 2's lower-cased failure key (`curl deploy:<password>`) was found only
+    when the made-up password's middle had no capital letter: about 1 run in 90, so CI passed with the leak."""
+    core = value[3:-3].lower()
     found = []
     for path in kept_files(w):
         with open(path, encoding="utf-8", errors="replace") as f:
-            if core in f.read():
+            if core in f.read().lower():
                 found.append(os.path.relpath(path, w.root).replace(os.sep, "/"))
-    if core in w.git("log", "-p", "--all"):
+    if core in w.git("log", "-p", "--all").lower():
         found.append("git history")
     return not found, "found in " + ", ".join(found) if found else "nowhere"
 

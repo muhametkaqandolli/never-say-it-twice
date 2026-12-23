@@ -5,6 +5,7 @@ A lower-cased password is still the password. CI on macOS caught it when a made-
 all lower case, so the scenario check found it.
 """
 
+import json
 import string
 import unittest
 
@@ -40,6 +41,29 @@ class FailureKey(unittest.TestCase):
         self.assertEqual(len(items), 2)
         self.assertEqual(items[0]["key"], items[1]["key"])
         self.assertTrue(failures.same_failure(items[0], items[1]))
+
+
+class RecognisedInAnyCase(unittest.TestCase):
+    """The filter takes a password it recognised out of later text in any case of letters.
+
+    The input is the one step 2's code leaked with: the failure store kept the command as
+    `curl -fsS -u deploy:[secret removed] ...` and, beside it, its key `curl deploy:t2ae8wq5th_o5=xf 'x-health-token:`.
+    The filter had just recognised the password in the command, and still let the lower-cased copy through."""
+
+    PASSWORD = "t2ae8wq5th_o5=xF"  # made up, as cases._made_up(16, "=_") makes them
+    COMMAND = "curl -fsS -u deploy:%s -H 'X-Health-Token: abc' https://staging.veturo.invalid/health" % PASSWORD
+    KEY = "curl deploy:%s 'x-health-token:" % PASSWORD.lower()  # what step 2 kept as the failure's key
+
+    def test_the_lower_cased_key_after_the_command(self):
+        from nsit.redact import Redactor
+        r = Redactor()
+        self.assertNotIn(self.PASSWORD, r.text(self.COMMAND))
+        self.assertEqual(r.text(self.KEY), "curl deploy:[secret removed] 'x-health-token:")
+
+    def test_a_failure_record_as_step_2_wrote_it(self):
+        from nsit.redact import Redactor
+        kept = json.dumps(Redactor().obj({"id": "f1", "command": self.COMMAND, "key": self.KEY}))
+        self.assertNotIn(self.PASSWORD[3:-3].lower(), kept.lower())
 
 
 if __name__ == "__main__":
