@@ -15,6 +15,7 @@ A word check, no model, one sentence at a time:
 import os
 import re
 
+from . import general as G
 from . import similar as S
 
 # ---------- sentences ----------
@@ -77,7 +78,7 @@ CONVENTION = re.compile(
     r"\b(?:are|is)\s+(?:always\s+)?(?:sent|returned|written|stored|served|shown|formatted|saved|logged)\s+as\b|"
     r"^(?:the\s+)?(?:\w+\s+){0,2}\w+s\s+(?:are|is)\s+(?:to be\s+)?(?:named|tested|stored|written|kept|built|deployed|"
     r"formatted|generated|edited|reviewed|called|protected|required|cached|created|logged|versioned|pinned)\b|"
-    r"^(?:the\s+)?(?:\w+\s+){0,2}\w+s\s+(?:shouldn'?t|should not|must not|mustn'?t|must|should|can'?t|cannot|never|always|"
+    r"^(?:the\s+)?(?:\w+\s+){0,2}\w*[^s\W]s\s+(?:shouldn'?t|should not|must not|mustn'?t|must|should|can'?t|cannot|never|always|"
     r"include|require|use|need|cap|expire|go through|are capped)\b|"
     r"^(?:the\s+)?\w+\s+is\s+(?:stored|kept|protected|formatted|written|named|pinned|versioned|shared)\b|"
     r"\b(?:only|just)\s+supports?\b|\bonly ever\b|"
@@ -142,6 +143,7 @@ _THAT_THING = re.compile(
     r"\b(?:that|this|these|those)\s+(?:\w+\s+)?(?:line|lines|variable|variables|function|method|test|tests|block|call|"
     r"import|bit|part|one|loop|check|comment|typo|change|edit|thing)\b", re.I)
 _DESCRIBES = re.compile(
+    r"\byou must have (?:missed|forgotten|\w+ed)\b|"
     r"\b(?:it|that|this|which|who|they|he|she)(?:'s| is| are)?\s+(?:always|never|still|keeps?|no longer)\b|"
     r"^(?:the\s+|this\s+|my\s+|our\s+)?[\w.-]+(?:\s+[\w.-]+)?\s+never\s+[a-z]+s\b|"
     r"\bi\s+(?:can|could|will|just)?\s*(?:always|never)\s+(?:remember|recall|forget|know|get|find|figure|understand)\b|"
@@ -187,6 +189,8 @@ def is_rule(sentence, after=""):
         return False
     if FOR_NOW.search(s) and not (KEEP_AWAY.search(s) or SAYS_REASON.search(s) or SAYS_END.search(after)):
         return False  # "skip the README for now": a request about today
+    if G.clause(s, after):
+        return True  # "forms validate on blur": no cue word, only a general statement
     if WORK.match(s):
         # what the work quotes is not said to Claude: "commit it with this message: never run db reset here"
         s = re.sub(r"`[^`]*`|\"[^\"]*\"|\b(?:message|title|text|comment|subject|saying)\s*:.*$", " ", s, flags=re.I)
@@ -373,6 +377,9 @@ def find(prompt, root=None, most=3):
         if not is_rule(s, after) or (i and limits_the_task(s, after, task)) or _SECRET.search(s):
             continue
         words = bare(s)
+        plain = G.clause(words, after)
+        if plain and plain != words and WORK.match(words):
+            words = plain  # "finish the grid, and gameplay code doesn't touch the UI": the task is no part of the rule
         until = guess_until(s, after)
         if until and until not in words and after and bare(after).rstrip(".! ") == until:
             words = words.rstrip(".! ") + ". " + bare(after)  # "ops will flip the flag when it's fixed" is its end

@@ -35,7 +35,9 @@ THIS_TURN = re.compile(
     r"\s+(?:it|them|that|this|anything|any code|yet)(?:\s+yet)?\b", re.I)
 
 # Words that look like a cue and aren't: "never mind", and the plugin's own name ("tidy with never-say-it-twice").
-NOT_A_CUE = re.compile(r"\bnever\s?mind\b|\bnever-say-it-twice\b", re.I)
+# A fault told with one ("the importer always crashes on the third file, never on the first two") states no rule.
+NOT_A_CUE = re.compile(r"\bnever\s?mind\b|\bnever-say-it-twice\b|"
+                       r"[^.!?\n]*\b(?:always|never)\s+(?:crash(?:es)?|fails|hangs?|breaks|times out|flakes)\b[^.!?\n]*", re.I)
 
 # A request to tidy the instructions: the note points at `nsit check`, which lists what to fix with which command.
 TIDY = re.compile(r"\b(?:tidy|clean)(?:\s|-)?(?:up)?\b[^.?!\n]{0,40}\b(?:CLAUDE\.md|instructions|rules)\b|"

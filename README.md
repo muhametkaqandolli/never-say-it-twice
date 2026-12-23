@@ -35,7 +35,7 @@ Then start a new session; there's nothing to set up. To try it from a clone of t
 
 Claude keeps the rules itself, because it has the whole conversation. It uses a small command, `nsit`, that the plugin puts on Claude's PATH.
 
-- **A word check on each prompt** looks for "always", "never", "from now on", "I told you" and the like. It saves the words as a draft at once, so the rule doesn't depend on Claude noticing it. Claude then completes the draft or drops it. There's no model call.
+- **A word check on each prompt** looks for "always", "never", "from now on", "I told you" and the like, and for conventions said plainly ("forms validate on blur"). It saves the words as a draft at once, so the rule doesn't depend on Claude noticing it. Claude then completes the draft or drops it. There's no model call.
 - **`nsit` does the bookkeeping that must not go wrong.** It picks the file from the scope, writes who, when and the source, and removes anything that looks like a secret. It also stops on a related rule, so Claude replaces the old one instead of adding a second.
 - **The hooks** bring a rule up where it belongs, end it and block it, and hold the turn once when something should have been kept.
 
