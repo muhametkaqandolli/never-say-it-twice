@@ -69,7 +69,7 @@ If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and
 |---|---|
 | SessionStart | converts a project kept with the old shared index; keeps or asks again about drafts an earlier session left open; retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
 | SessionEnd | deletes the session's last prompt |
-| UserPromptSubmit | saves a rule-like prompt as a draft and asks Claude to keep or drop it; task rules whose words the prompt uses, and moment rules whose command it asks for |
+| UserPromptSubmit | saves a rule-like prompt as a draft and asks Claude to keep or drop it; when the prompt changes how something is done, the old lines it may replace; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | lets the plugin's own plain `nsit` call run without a prompt, and refuses one chained to other commands; blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |
 | PostToolUse | after an `nsit` call, shows you what it changed; saves a failure a chain hid behind exit code 0; remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
 | PostToolUseFailure | saves a failed Bash command; notes when it keeps failing across sessions |

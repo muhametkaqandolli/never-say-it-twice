@@ -424,6 +424,25 @@ def _keep_once_steps(args, ref):
     return steps
 
 
+def _old_line_first(ctx, args, rule):
+    """True, with what to run printed, when the rule comes from a sentence that changes how something is done and an
+    older line is about the same thing: kept beside it, the old line would live on and contradict it."""
+    if args.source_kind == "command":  # a rule the hooks kept, not something the person changed
+        return False
+    said = clean_text(args.source) or R.load_last_prompt(ctx.root) or ""
+    about = D.closest([rule], [(s, s, "") for s in D.changes(said)])  # only a change this rule is about
+    near = D.closest([rule] + [s for s, _, _ in about], ctx.candidates()) if about else []
+    if not near:
+        return False
+    did = getattr(args, "ref", None)
+    print("Not added yet: the person changed how something is done, and an older line may be what it replaces:")
+    for ref, text, where in near:
+        print("  %-22s %s" % (ref, one_line(text)[:110]))
+    print("If it replaces one, run `%s`." % D.replace_command(near[0][0], did))
+    print("If you can't tell which one, ask the person. If it replaces none, run the same command again with --force.")
+    return True
+
+
 def cmd_add(ctx, args):
     rule = clean_text(args.rule)
     if not rule:
@@ -439,6 +458,8 @@ def cmd_add(ctx, args):
                 print("  " + line)
             print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
             print("If the new rule is different from all of them, run the same add again with --force.")
+            return EXIT_SIMILAR
+        if _old_line_first(ctx, args, rule):
             return EXIT_SIMILAR
     rec = ctx.clean_record(_new_from_args(ctx, args))
     ctx.changes += P.place(ctx.files, rec, target=args.file)

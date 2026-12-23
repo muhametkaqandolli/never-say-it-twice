@@ -45,6 +45,7 @@ What the plugin does for each of the contest's six jobs, and the extensions beyo
 ## 5. Keep the instructions clean
 
 - **`nsit add` stops on a related rule** and lists it: nearly the same words, the same kind of tool under another name (npm and pnpm), or another rule about the same path. Claude then adds nothing, replaces the old rule in place with `nsit replace <id>` or `nsit replace CLAUDE.md:12`, or adds with `--force` when the two really differ. It never leaves both.
+- **A change names the old line.** When a prompt says something is different from now on, the hook lists up to three of the closest lines, even with one word in common, and `nsit add` and `nsit keep` stop until Claude replaces one or adds `--force`. "From now on, dates are saved in UTC" finds "Store dates in local time". If no line shares a word, the note only asks Claude to look for one.
 - **A tidy pass** reads every line a person wrote and every kept rule, at session start and in `nsit check`:
   - **contradictions**, such as "install with `yarn install`" next to "use npm, not yarn". When the code shows which side holds (a lockfile, `package.json`), the evidence says so;
   - **duplicates**: the fix retires the weaker copy, and a rule with a reason outranks a bare line. A step of a numbered list, a line about a different command, and a line in a sibling folder's `CLAUDE.md` are not duplicates;
