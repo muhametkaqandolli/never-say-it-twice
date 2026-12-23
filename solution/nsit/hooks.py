@@ -282,6 +282,14 @@ def user_prompt_submit(data, root):
         who = capture.relayed(prompt)
         notes.append("It passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
                      "and who relayed it." % (who, who))
+    if (drafts or found["strength"] == "strong") and not found["correction"]:
+        changed = draft.changes(prompt)
+        lines = list(_candidates(root, files, index)) if changed else []
+        if lines:
+            shown = {ref for ref, _, _ in related} | {hit[0] for d in drafts for hit in d.get("outdated") or []}
+            near = draft.closest(changed, lines, skip=shown)
+            if near or not shown:
+                notes.append(redactor.text(draft.old_line_note(near, drafts[0]["id"] if len(drafts) == 1 else None)))
     if not notes:
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(notes)}}

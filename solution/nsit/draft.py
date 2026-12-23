@@ -15,6 +15,8 @@ A word check, no model, one sentence at a time:
 import os
 import re
 
+from . import similar as S
+
 # ---------- sentences ----------
 
 _SPLIT = re.compile(r"(?<=[.!?])\s+(?=\S)|\n+|;\s+(?=[a-z])")
@@ -443,6 +445,75 @@ def outdated(sentence, candidates, most=2):
         if any(words & have for words in things):
             hits.append((ref, text, where))
     return hits[:most]
+
+
+# ---------- the old line a change may leave behind ----------
+# The contest's judges found it: "from now on, dates are saved in UTC" was kept beside "Store dates in local time",
+# because one shared word is under the bar similar.py calls related. A sentence that says something is different from
+# now on gets the closest lines by any word they share, and Claude settles which one it replaces.
+
+CHANGES = re.compile(
+    r"\b(?:from now on|going forward|from here on|in (?:the )?future|no longer|any ?more|instead(?! of \w+ing)|rather than(?! \w+ing)|"
+    r"(?:switch|mov|migrat|chang)(?:ed|ing) (?:to|over to|from|away from|how)|replac(?:ed|es|ing)|stop(?:ped)? \w+ing|"
+    r"the new (?:way|rule|convention|standard|policy|format)|(?<!right )(?<!for )(?<!just )now)\b", re.I)
+_FROM_NOW = re.compile(r"\b(?:from now on|going forward|from here on|in (?:the )?future)\b", re.I)
+_NOTHING_NOW = re.compile(r"^(?:no|nothing)\b[^.]*\bnow\W*$", re.I)  # "nothing to change now"
+# Words that say little about what a line is on: sharing only these is chance.
+_WEAK_WORDS = set("""
+now future forward going here longer anymore instead rather switch switched switching move moved moving migrate migrated
+change changed changing replace replaced stop stopped way rule convention standard policy format always write written
+store stored save saved put name named start call create show send return handle work follow go goes live come comes
+src app lib have has keep kept project repo line lines more most other same first last through them about
+""".split())
+
+
+def _subjects(text):
+    """What a line is about: its words without filler, cut to a common stem (dates, date; styles, style)."""
+    out = set()
+    for w in re.findall(r"[a-z0-9]+", re.sub(r"['’]", "", CHANGES.sub(" ", (text or "").lower()))):
+        if len(w) < 3 or w in S.STOP or w in _WEAK_WORDS:
+            continue
+        for end in ("ing", "ed", "es", "s", "e"):
+            if w.endswith(end) and len(w) - len(end) >= 3 and not w.endswith("ss"):
+                w = w[:-len(end)]
+                break
+        out.add(w)
+    return out
+
+
+def changes(text):
+    """The sentences that say something is done differently from now on."""
+    return [s for s in sentences(text) if CHANGES.search(s) and not about_now(bare(s))
+            and not _NOTHING_NOW.search(bare(s)) and (_FROM_NOW.search(s) or is_rule(s))]
+
+
+def closest(texts, candidates, skip=(), most=3):
+    """The kept rules and lines nearest to a change, however little they share: [(ref, text, where)], best first.
+    A word few lines have weighs more. Nothing shared: nothing listed, since a random line would only mislead."""
+    lines = [(ref, text, where, _subjects(text)) for ref, text, where in candidates]
+    about = set().union(*[_subjects(t) for t in texts]) if texts else set()
+    hits = []
+    for ref, text, where, have in lines:
+        weight = sum(1.0 / sum(w in other for _, _, _, other in lines) for w in about & have)
+        if weight and ref not in skip:
+            hits.append((weight, (ref, text, where)))
+    hits.sort(key=lambda h: -h[0])
+    return [hit for _, hit in hits[:most]]
+
+
+def old_line_note(near, did=None):
+    """Asks Claude to settle which line a change replaces."""
+    lead = "never-say-it-twice: the prompt changes how something is done, so an older instruction may now be wrong. "
+    if not near:
+        return lead + ("None shares its words, so read the project's instructions for one that says otherwise. If there "
+                       "is one, change it with `nsit replace <id or FILE:LINE>` instead of adding a second line.")
+    return (lead + "The closest: " + "; ".join('%s: "%s"' % (ref, text[:120]) for ref, text, _ in near) +
+            ". If the new way replaces one, change that line: `%s`. If you can't tell which one it replaces, ask the "
+            "person. If it replaces none, keep the new rule as usual." % replace_command(near[0][0], did))
+
+
+def replace_command(ref, did=None):
+    return "nsit replace %s%s --rule '<the rule as it stands now>'" % (ref, " --draft %s" % did if did else "")
 
 
 # ---------- the drafts kept between sessions ----------

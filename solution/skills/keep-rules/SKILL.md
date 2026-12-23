@@ -54,6 +54,8 @@ Run each `nsit` command on its own. It prints what it did, including when it sto
 - if one is now wrong (the person changed their mind, or the code moved on), replace it in place, with the same flags: `nsit replace <id> --rule '...' --why '...'` for a kept rule (its id from `nsit list`, like `use-pnpm-k4f`), or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote. Never leave both: two lines that disagree are worse than one;
 - if the new rule is truly different, run the same add with `--force`.
 
+When the person changes how something is done ("from now on, dates are saved in UTC"), `nsit add` and `nsit keep` also stop on lines that share only a word with it ("Store dates in local time"). Replace the one it changes. If you can't tell which one that is, ask the person.
+
 ## 4. When a rule ends, or an instruction goes stale
 
 The hooks check at session start, and again after a merge, a tag or a move. Their notes say what to do:
