@@ -33,8 +33,9 @@ class OwnCode(unittest.TestCase):
                     self.assertTrue(top == "nsit" or top in sys.stdlib_module_names, "%s imports %s" % (path, name))
 
     def test_the_hook_looks_for_the_same_secrets_as_check(self):
-        pattern = next(line for line in read(".githooks", "pre-commit").splitlines() if line.startswith("secrets='"))
-        self.assertIn(pattern[len("secrets="):], read("check"))
+        for name in ("secrets=", "names="):
+            pattern = next(x for x in read(".githooks", "pre-commit").splitlines() if x.startswith(name + "'"))
+            self.assertIn(pattern[len(name):], read("check"))
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
@@ -75,6 +76,15 @@ class PreCommit(unittest.TestCase):
         self.assertNotEqual(code, 0)
         self.assertIn("notes.md", said)
         self.assertNotIn(secret, said)
+
+    def test_a_secret_file_is_stopped_by_its_name(self):
+        code, said = self.commit(".env", "PASSWORD=hello\n")
+        self.assertNotEqual(code, 0)
+        self.assertIn(".env", said)
+        self.assertNotIn("hello", said)
+        os.remove(os.path.join(self.root, ".env"))
+        code, said = self.commit("app/.env.example", "PASSWORD=\n")
+        self.assertEqual(code, 0, said)
 
     def test_a_break_of_a_kept_rule_is_stopped(self):
         code, said = self.commit("solution/nsit/fetch.py", "import urllib.request\n")
