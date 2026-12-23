@@ -7,7 +7,7 @@ Four layers, applied in order:
 4. long random-looking strings.
 
 A hit is replaced with PLACEHOLDER and the rest of the text is kept, so the lesson survives. A value recognised once
-is removed from everything that goes through the same Redactor later.
+is removed from everything that goes through the same Redactor later, in any case of letters.
 """
 
 import math
@@ -301,9 +301,13 @@ class Redactor:
                 self.hits += 1
                 out = out[:a] + PLACEHOLDER + out[b:]
         out = self._sub(CANDIDATE, self._candidate, out, count_hit=False)
+        # In any case of letters: a key or a signature may lower-case what it is made from, and a lower-cased password
+        # is still the password. Step 2 kept a failure's key as `curl deploy:<password>` lower-cased, beside the
+        # command this Redactor had just taken the same password out of.
         for value in sorted(self.alone, key=len, reverse=True):
-            if value in out:
-                out = self._sub(re.compile(r"(?<![\w-])" + re.escape(value) + r"(?![\w-])"), lambda m: PLACEHOLDER, out)
+            if value.lower() in out.lower():
+                alone = re.compile(r"(?<![\w-])" + re.escape(value) + r"(?![\w-])", re.I)
+                out = self._sub(alone, lambda m: PLACEHOLDER, out)
         return out
 
     def _learn(self, value):

@@ -454,6 +454,14 @@ class Rehearsal(unittest.TestCase):
         failed = [c["check"] for c in run.run_checks(s, self.w) if not c["ok"]]
         self.assertEqual(failed, ["the inline password of the failing command is in nothing kept"])
 
+    def test_a_secret_kept_in_another_case_is_found(self):
+        # Step 2 kept `curl deploy:<password>` lower-cased; looked for in its own case, that showed about 1 run in 90.
+        password = "t2ae8wq5th_o5=xF"  # made up
+        self.assertEqual(cases.kept_nowhere(self.w, password), (True, "nowhere"))
+        self.p.write(".claude/never-say-it-twice/.state/failures.json", '{"key": "curl deploy:%s"}' % password.upper())
+        self.assertEqual(cases.kept_nowhere(self.w, password),
+                         (False, "found in .claude/never-say-it-twice/.state/failures.json"))
+
     def test_checks_fail_when_nothing_was_kept(self):
         for s in cases.SCENARIOS:
             with self.subTest(s["name"]):
