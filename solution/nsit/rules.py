@@ -1,17 +1,36 @@
-"""The rule record and the index: one JSON file listing every rule the plugin wrote.
+"""The rule records: one JSON file per rule, in .claude/never-say-it-twice/records/<id>.json.
 
-The index is the machine-readable record. Each rule also carries the same facts in the file it
+A record is the machine-readable side of a rule. Each rule also carries the same facts in the file it
 lives in (a comment under a CLAUDE.md line, or frontmatter), so a person or a grader can read them there.
+
+There is no shared index: every run reads the records, so two people can keep, change or retire
+different rules on their own branches and merge without a conflict. A new rule's id is a few of its
+words plus three random letters (no-db-reset-k4f), so ids from two branches never clash. Projects
+from before keep their r1, r2 ids; their old index.json is converted the first time it is read.
 """
 
+import hashlib
 import json
 import os
 import re
+import secrets
 
 from . import guard as G
-from .util import STATE_DIR, clean_text, read_text, sentence
+from .redact import PLACEHOLDER
+from .util import STATE_DIR, atomic_write, clean_text, read_text, sentence
 
-INDEX = STATE_DIR + "/index.json"
+RECORDS = STATE_DIR + "/records"
+OLD_INDEX = STATE_DIR + "/index.json"
+OLD_INDEX_KEPT = STATE_DIR + "/index-before-rule-files"  # + .json, or -2.json when one is already there
+
+ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")   # r7 (before rule files) or no-db-reset-k4f
+OLD_ID = re.compile(r"r\d+")
+LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o, 1/l/i: an id is read and typed
+ID_WORDS, ID_CHARS, WORD_CHARS = 5, 32, 14
+_NO = re.compile(r"^\s*(?:never|don['\u2019]?t|do\s+not)\b", re.I)
+_SMALL = {"a", "an", "the", "to", "of", "for", "in", "on", "at", "by", "with", "and", "or", "is", "are", "be", "it",
+          "its", "this", "that", "our", "we", "you", "your", "any", "all", "from", "into", "as", "so", "than", "then",
+          "always", "every", "each", "instead", "please", "must", "should", "here", "project"}
 
 UNTIL_KINDS = {
     "branch-merged": "branch `{}` is merged",
@@ -112,29 +131,84 @@ def enforce_what(e):
     return "%s matching /%s/" % (e["tool"], e["pattern"])
 
 
+def id_words(text, redactor=None):
+    """The readable part of a new id: a few words of the rule, small words left out ("Never ..." starts "no").
+
+    An id is a name: the secret filter can't take a value back out of it once it is in a file name, a comment
+    and git. So it is made from the filtered text, and only of plain words: letters only, none longer than 14.
+    A token, a hash or a random-looking value is never one of them."""
+    text = clean_text(text)
+    if redactor is not None:
+        text = redactor.text(text).replace(PLACEHOLDER, " ")
+    text = _NO.sub("no ", text.lower(), count=1)
+    out = []
+    for word in re.split(r"[^a-z0-9]+", text):
+        if (not word.isalpha() or len(word) > WORD_CHARS or word in _SMALL or len(out) >= ID_WORDS
+                or len("-".join(out + [word])) > ID_CHARS):
+            continue
+        if redactor is not None and redactor.text(word) != word:
+            continue
+        out.append(word)
+    return "-".join(out) or "rule"
+
+
+def record_path(rid):
+    return "%s/%s.json" % (RECORDS, rid)
+
+
+def order(rec):
+    """Oldest first; rules from before rule files by their number."""
+    rid = rec.get("id") or ""
+    return (rec.get("when") or "", int(rid[1:]) if OLD_ID.fullmatch(rid) else 0, rid)
+
+
+def _dump(rec):
+    return json.dumps(rec, indent=2, ensure_ascii=False) + "\n"
+
+
+def _parse(where, raw):
+    try:
+        data = json.loads(raw)
+    except ValueError as e:
+        if "<<<<<<<" in raw:
+            raise IndexError_("%s has git conflict markers: two branches changed this rule. Keep one side, "
+                              "then make sure it is valid JSON" % where)
+        raise IndexError_("%s is not valid JSON (%s); fix or move it before writing rules" % (where, e))
+    if not isinstance(data, dict):
+        raise IndexError_("%s holds no rule record; fix or move it before writing rules" % where)
+    return data
+
+
 class Index:
+    """Every rule's record, read from the records folder each time."""
+
     def __init__(self, root, files):
         self.root = root
         self.files = files
-        raw = files.read(INDEX)
-        if raw.strip():
-            try:
-                self.data = json.loads(raw)
-            except ValueError as e:
-                raise IndexError_("%s is not valid JSON (%s); fix or move it before writing rules" % (INDEX, e))
-        else:
-            self.data = {"version": 1, "next_id": 1, "rules": {}}
+        self.converted = convert_once(root)
+        self._raw, recs = {}, []
+        for name in files.listdir(RECORDS):
+            rid = name[:-5]
+            if not name.endswith(".json") or not ID_RE.fullmatch(rid):
+                continue
+            raw = files.read(record_path(rid))
+            if not raw.strip():
+                continue
+            rec = _parse(record_path(rid), raw)
+            rec["id"] = rid  # the file name is the id
+            self._raw[rid] = raw
+            recs.append(rec)
+        self.rules = {rec["id"]: rec for rec in sorted(recs, key=order)}
 
-    @property
-    def rules(self):
-        return self.data["rules"]
-
-    def new_id(self):
-        n = int(self.data.get("next_id", 1))
-        while "r%d" % n in self.rules:
-            n += 1
-        self.data["next_id"] = n + 1
-        return "r%d" % n
+    def new_id(self, text=""):
+        from .redact import Redactor
+        redactor = Redactor(self.root)
+        words = id_words(text, redactor)
+        for _ in range(200):
+            rid = "%s-%s" % (words, "".join(secrets.choice(LETTERS) for _ in range(3)))
+            if rid not in self.rules and not self.files.exists(record_path(rid)) and redactor.text(rid) == rid:
+                return rid
+        raise IndexError_("no free id for %r" % words)
 
     def get(self, rid):
         return self.rules.get(rid)
@@ -147,14 +221,101 @@ class Index:
 
     @property
     def revision(self):
-        """Grows by one on every save, so a hook can tell whether anything was kept since a moment."""
-        return int(self.data.get("revision", 0))
+        """Changes whenever a record does, so a hook can tell whether anything was kept since a moment."""
+        h = hashlib.sha1()
+        for rid in sorted(self._raw):
+            h.update(("%s\0%s\0" % (rid, self._raw[rid])).encode("utf-8"))
+        return h.hexdigest()[:12]
 
     def save(self, redactor):
-        self.data["revision"] = self.revision + 1
-        clean = redactor.obj(self.data)
-        self.files.write(INDEX, json.dumps(clean, indent=2, ensure_ascii=False) + "\n")
-        G.refresh(self.files, clean["rules"])  # the commit check follows the rules it is built from
+        """Write each record that changed, and only those: a record nobody touched stays as it is in git."""
+        clean = {}
+        for rid, rec in self.rules.items():
+            clean[rid] = redactor.obj(rec)
+            text = _dump(clean[rid])
+            if self._raw.get(rid) != text:
+                self.files.write(record_path(rid), text)
+                self._raw[rid] = text
+        G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern
+
+
+def has_rules(root):
+    """Whether any rule was kept here, without reading them: the cheap test a hook makes before anything else."""
+    base = os.path.join(root, *STATE_DIR.split("/"))
+    if os.path.isfile(os.path.join(base, "index.json")):
+        return True
+    try:
+        return any(n.endswith(".json") for n in os.listdir(os.path.join(base, "records")))
+    except OSError:
+        return False
+
+
+def convert_once(root):
+    """Convert an old shared index if there is one. The note is kept for the person, so the next hook shows it
+    whichever command or hook converted. Returns the note, or None."""
+    if not os.path.isfile(os.path.join(root, *OLD_INDEX.split("/"))):
+        return None
+    note = convert(root)
+    if note:
+        from . import state
+        from .redact import Redactor
+        state.announce(root, note, Redactor(root))
+    return note
+
+
+def convert(root):
+    """Move each rule of the old shared index into its own record file, once. Nothing is dropped: a rule whose
+    id already has a record with other contents (an old branch merged in after converting) gets a new id. The
+    old index is kept beside the records. Safe to run twice at once: both write the same files. Returns a note
+    for the person, or None."""
+    old = os.path.join(root, *OLD_INDEX.split("/"))
+    raw = read_text(old)
+    if not raw.strip():
+        return None
+    data = _parse(OLD_INDEX, raw)
+    rules = data.get("rules")
+    if not isinstance(rules, dict):
+        raise IndexError_("%s has no rules list; fix or move it before writing rules" % OLD_INDEX)
+    folder = os.path.join(root, *RECORDS.split("/"))
+    taken = set(n[:-5] for n in os.listdir(folder)) if os.path.isdir(folder) else set()
+    moved, renamed = 0, []
+    for rid, rec in rules.items():
+        if not isinstance(rec, dict) or not ID_RE.fullmatch(str(rid)):
+            continue
+        rec = dict(rec, id=rid)
+        path = os.path.join(folder, rid + ".json")
+        have = read_text(path)
+        if have.strip():
+            try:
+                if json.loads(have) == rec:
+                    continue
+            except ValueError:
+                pass
+            words = id_words(rec.get("text"))
+            new = rid
+            while new in taken:
+                new = "%s-%s" % (words, "".join(secrets.choice(LETTERS) for _ in range(3)))
+            renamed.append((rid, new))
+            rec = dict(rec, id=new, was=rid)
+            path = os.path.join(folder, new + ".json")
+        taken.add(rec["id"])
+        atomic_write(path, _dump(rec))
+        moved += 1
+    kept, n = os.path.join(root, *OLD_INDEX_KEPT.split("/")) + ".json", 1
+    while os.path.exists(kept):
+        n += 1
+        kept = "%s-%d.json" % (os.path.join(root, *OLD_INDEX_KEPT.split("/")), n)
+    try:
+        os.replace(old, kept)
+    except FileNotFoundError:  # another hook converted it at the same moment
+        return None
+    note = ("each kept rule now has its own file (%d moved to %s/), so rules kept on two "
+            "branches no longer clash. The old index is in %s; delete it once the rules look right, and commit "
+            "the change." % (moved, RECORDS, os.path.relpath(kept, root).replace(os.sep, "/")))
+    for rid, new in renamed:
+        note += (" Two different rules were both %s: the one from the old index is now %s, so check its file."
+                 % (rid, new))
+    return note
 
 
 def load_last_prompt(root):

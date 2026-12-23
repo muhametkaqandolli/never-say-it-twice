@@ -51,7 +51,7 @@ Run each `nsit` command on its own. It prints what it did, including when it sto
 `nsit add` first lists rules that look related, and stops with exit code 3. Then do one of these:
 
 - if one already says the same and still holds, add nothing, and tell the person it was already kept. If the person corrected a break of it, count the break on it (`nsit break CLAUDE.md:12 --correction ...`); to give it a pattern, `nsit enforce`. The output prints both commands ready to run. Replace it only to give it a reason or a scope it lacks;
-- if one is now wrong (the person changed their mind, or the code moved on), replace it in place, with the same flags: `nsit replace r3 --rule '...' --why '...'` for a kept rule, or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote. Never leave both: two lines that disagree are worse than one;
+- if one is now wrong (the person changed their mind, or the code moved on), replace it in place, with the same flags: `nsit replace <id> --rule '...' --why '...'` for a kept rule (its id from `nsit list`, like `use-pnpm-k4f`), or `nsit replace CLAUDE.md:12 --rule '...'` for a line a person wrote. Never leave both: two lines that disagree are worse than one;
 - if the new rule is truly different, run the same add with `--force`.
 
 ## 4. When a rule ends, or an instruction goes stale
@@ -70,10 +70,10 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 ## 5. Other commands
 
 - `nsit break <id or FILE:LINE> --correction --what "used npm install" --why "<the reason they gave>"`: the person corrected something done against a rule. A rule without a reason takes it from `--why`. `nsit why <id or FILE:LINE> '<reason>'` gives one to a rule kept without it. When the break shows in a command or a path, add `--tool` and `--pattern` in the same call, without asking first, so the hooks block the next one. A line a person wrote gets an id first; point at the rule's own line (`grep -n` finds it), never a heading.
-- `nsit enforce r3 --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
+- `nsit enforce <id> --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
 - `nsit guard --install`: only when the person asks for a commit or CI check. It writes `.claude/never-say-it-twice/guard.py` from the rules' path and content patterns, and a git pre-commit hook that runs it. The plugin keeps the script up to date as rules change.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.
-- `nsit similar "<text>"`, `nsit list`, `nsit show r3`.
+- `nsit similar "<text>"`, `nsit list`, `nsit show <id>`.
 - `nsit report`: when the person asks which rules are kept and why, or for a page to put in a pull request or share with the team. `--out docs/rules.md` writes it to a markdown file in the project (never CLAUDE.md or AGENTS.md); `--all` adds the ended rules.
 
-Lines followed by an `<!-- nsit:rN ... -->` comment are kept by the plugin. Change them through `nsit`, not by hand, so the record stays true.
+Lines followed by an `<!-- nsit:<id> ... -->` comment are kept by the plugin. Change them through `nsit`, not by hand, so the record stays true.

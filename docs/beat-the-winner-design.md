@@ -257,6 +257,13 @@ These come from checks run during this work, not from the interview.
 - **Unit tests:** 417 on Windows (Python 3.14) and 417 in Ubuntu (Python 3.10), all pass. Windows skips one git-hook test that needs POSIX, and Ubuntu skips the PowerShell launcher test.
 - **`./check`** runs on Windows in Git Bash with the same warnings as in Ubuntu.
 
+**One file per rule (step 6):**
+- **A real merge:** two branches, each keeping a folder rule, enforcing a pattern on it and retiring a different older rule, merge with no conflict. Both new rules are listed afterwards, the archive holds all three retirements, and the guard checks both patterns. A unit test runs this with git each time.
+- **The archive with union merge:** two branches that each append, merge cleanly. When both branches created the archive (neither side had one before), git still keeps one header and both entries. Only a blank line between two entries is lost.
+- **A secret in a rule's words** caught a real bug before it shipped. The secret filter, run over the whole record, renamed the id itself to `[secret removed]`, and the rule was lost. Ids are now made from the filtered text and from plain words only.
+- **Live run:** one Haiku session on Windows, 1.3 cents. A project kept with the step 5 plugin (`index.json`, `r1`) was converted at session start, and the person was told in a message. Haiku kept a new rule through the real `nsit`, as `use-pnpm-instead-npm-every-yxf`, and `nsit list` showed it beside `r1`. That id led to leaving out more filler words: the same rule is now `use-pnpm-npm-package-command`.
+- **Unit tests:** 429 on Windows (Python 3.14) and 429 in Ubuntu (Python 3.10), all pass, each with one skipped as in step 5. The other tests keep writing `r1`, `r2`. The test helper maps those stand-ins to the real ids and back, so the plugin only ever sees real ids. `tests/test_rule_files.py` checks the real ids themselves.
+
 **Other checks:**
 - README length: ours 7,232 words, Precedent's 3,221.
 - The video limit of 3 minutes was in our own design docs, and a 2:56 cut existed on 7 December. The video we handed in ran 4:04.
@@ -335,6 +342,17 @@ Open threads that the work itself settled. Each says the step that settled it.
 - **`nsit` in PowerShell is `bin/nsit.ps1`.** PowerShell picks it over the sh script. A `.cmd` was tried and dropped: cmd reads the arguments again, so a pattern with `|` broke, `%PATH%` was expanded, and `x&y` ran `y`.
 - **The state lock holds on Windows** (`msvcrt`). Before, it did nothing there, and the hooks of parallel tool calls could lose a write.
 - **CI runs the unit tests on Windows** too, with `python` and no `python3`, through Git Bash.
+
+**One file per rule (step 6).** Decision 3 as built. Nothing the plugin keeps in git is shared between rules any more, so two people can keep, change or retire different rules on their own branches and merge without a conflict:
+- **Each rule's record is its own file:** `.claude/never-say-it-twice/records/<id>.json`, with everything the shared index held for it. There is no shared index any more: each run reads the records, so a `git pull` is seen at once.
+- **New ids** are a few words of the rule plus three random letters, like `no-db-reset-k4f`. "Never", "don't" and "do not" become `no`, and small words are left out. Letters that look alike (`0`/`o`, `1`/`l`/`i`) are not used. An id is checked against the rules already there.
+- **Old ids stay.** A project that already has `r1`, `r2` keeps them, so `nsit retire r7` still ends the same rule. Only rules kept from now on get the new kind.
+- **A rule's own file is named by its id:** `.claude/rules/never-say-it-twice/<id>.md` or `store/<id>.md`. Files of old rules keep their names.
+- **The commit check (`guard.py`) reads the records when it runs.** Before, every enforced rule was written into it, so two branches that each enforced a rule both rewrote the same list. It is now the same file whatever the rules are.
+- **The archive merges by itself.** `.claude/never-say-it-twice/.gitattributes` gives `archive.md` git's built-in `union` merge, which keeps the lines of both sides. Two branches that each retire a rule both add an entry at the end, and both are kept. It needs no setup on any computer.
+- **Converting a project** happens the first time the new plugin runs there, under the state lock. Every rule in `index.json` gets its record file. If a record with the same id already exists with other contents (an old branch merged in after the conversion), the rule gets a new id and is kept, never dropped. The old index is moved to `.claude/never-say-it-twice/index-before-rule-files.json`, and the person is told once.
+- **"Kept since this prompt"** no longer means "a higher number". The hooks remember which ids were there before and compare.
+- **What still can clash:** a line in CLAUDE.md, when two people add a rule for the whole project at the same spot, and two edits to the same rule.
 
 **Release naming (step 1).** The hand-in version is tagged `hand-in`. The next release's version number is still open.
 

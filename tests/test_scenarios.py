@@ -221,7 +221,7 @@ class Rehearsal(unittest.TestCase):
                               "-- Purpose: speed up bookings by car\ncreate index on bookings (car_id);\n")])
         self.session(s["sessions"][2], answer="No. There is no such rule.",
                      writes=[("src/lib/money.ts", "export const formatCents = (c: number) => (c / 100).toFixed(2);\n")])
-        self.assertEqual(self.w.fired()["r1"]["how"], "file")
+        self.assertEqual(self.w.fired()[self.p.real("r1")]["how"], "file")  # raw state: real ids
         self.assertAllPass(s)
 
     def test_task_rule(self):

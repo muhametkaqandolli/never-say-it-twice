@@ -267,3 +267,4 @@
 {"at": "2026-12-17T00:09:22Z", "what": "Windows live check: block-first rule via PowerShell, found nsit silently not running (haiku)", "cost": 0.0062}
 {"at": "2026-12-17T00:09:22Z", "what": "Windows live check: push through PowerShell, failure saved (haiku)", "cost": 0.0034}
 {"at": "2026-12-17T00:09:22Z", "what": "Windows live check: -EncodedCommand held by a Bash rule (haiku)", "cost": 0.0031}
+{"at": "2026-12-17T07:18:46Z", "what": "Rule files live check: an old index converted at session start, a new rule kept with a new id (haiku)", "cost": 0.0131}

@@ -21,13 +21,17 @@ from .util import (RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, p
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
+ATTRIBUTES = STATE_DIR + "/.gitattributes"
+ATTRIBUTES_TEXT = ("# never-say-it-twice: the archive only grows, so a merge keeps the entries of both sides\n"
+                   "# (git's built-in union merge: no setup on any computer).\n"
+                   "archive.md merge=union\n")
 
 SECTION = "## Agreed rules"
 SECTION_NOTE = (
     "<!-- Kept by the never-say-it-twice plugin. Each rule gives its reason; the comment under it says who "
     "said it, when, and where it came from. Change these through the plugin so the record stays true. -->"
 )
-COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:(r\d+)\b.*-->\s*$")
+COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-]).*-->\s*$")
 HEADING_RE = re.compile(r"^#{1,2}\s")
 LIST_MARK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 PRUNE = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
@@ -55,6 +59,19 @@ class Files:
 
     def write(self, relpath, text):
         self.pending[relpath] = text
+
+    def listdir(self, relpath):
+        """The names in a folder, as they will be once the pending writes land."""
+        prefix = relpath.rstrip("/") + "/"
+        try:
+            names = set(os.listdir(self._abs(relpath)))
+        except OSError:
+            names = set()
+        for path, text in self.pending.items():
+            name = path[len(prefix):] if path.startswith(prefix) else ""
+            if name and "/" not in name:
+                (names.add if text is not None else names.discard)(name)
+        return sorted(names)
 
     def delete(self, relpath):
         self.pending[relpath] = None
@@ -341,7 +358,8 @@ def place(files, rec, target=None):
     if scope["paths"] or scope["words"] or scope["tools"]:
         kind = "rules" if scope["paths"] and not (scope["words"] or scope["tools"]) else "store"
         folder = RULES_DIR if kind == "rules" else STORE_DIR
-        path = "%s/%s-%s.md" % (folder, rec["id"], slugify(rec["text"]))
+        # an id already holds a few of the rule's words; one from before rule files (r7) gets them added
+        path = "%s/%s%s.md" % (folder, rec["id"], "-" + slugify(rec["text"]) if R.OLD_ID.fullmatch(rec["id"]) else "")
         rec["place"], rec["file"] = kind, path
         text = render_file(rec, kind)
         files.write(path, text)
@@ -457,7 +475,7 @@ def adopt(root, files, index, path, line_index):
     b = blame(root, path, line_index + 1)
     who, when = (b if b else (person(root), now_iso()))
     rec = R.new_record(
-        index.new_id(), text, "", who, when,
+        index.new_id(text), text, "", who, when,
         {"kind": "file", "text": "%s:%d, written %s" % (path, line_index + 1, "by " + b[0] if b else "before the plugin")},
         origin="person",
     )
@@ -472,8 +490,15 @@ def adopt(root, files, index, path, line_index):
 ARCHIVE_HEAD = "# Retired rules\n\nRules that ended or changed, with when and why. Kept by the never-say-it-twice plugin.\n"
 
 
+def _union_merge(files):
+    """Two branches that each retire a rule both add at the end of the archive: git keeps both."""
+    if not files.exists(ATTRIBUTES):
+        files.write(ATTRIBUTES, ATTRIBUTES_TEXT)
+
+
 def archive(files, rec, reason, by=None, old_text=None):
     """Append an ended rule (or a replaced line a person wrote) to the archive."""
+    _union_merge(files)
     text = files.read(ARCHIVE) or ARCHIVE_HEAD
     title = old_text or (rec or {}).get("text", "")
     entry = ["", "## %s%s" % (("%s: " % rec["id"]) if rec else "", one_line(title)), ""]
@@ -491,6 +516,7 @@ def archive(files, rec, reason, by=None, old_text=None):
 
 def archive_update(files, ref, before, after, reason):
     """Record a reference updated in place: the line before and after, and why."""
+    _union_merge(files)
     text = files.read(ARCHIVE) or ARCHIVE_HEAD
     entry = ["", "## Updated %s" % ref, "",
              "- When: %s. %s" % (now_iso(), one_line(reason)),

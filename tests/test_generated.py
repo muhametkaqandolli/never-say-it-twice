@@ -116,7 +116,7 @@ class Kept(unittest.TestCase):
             with self.subTest(command):
                 out = self.bash(command, writes=writes, call="c%d" % n)
                 self.assertEqual(context(out), "", command)
-                self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"), command)
+                self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"), command)
 
     def test_a_file_changed_before_the_command_is_not_its_output(self):
         self.edit_by_hand("theme/tokens.json")

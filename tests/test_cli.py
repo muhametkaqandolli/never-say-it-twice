@@ -11,7 +11,7 @@ PERSON_MD = "# Demo\n\nSome intro text that is not a rule at all.\n\n- Always us
 
 
 def index(p):
-    return json.loads(p.read(".claude/never-say-it-twice/index.json"))
+    return p.index()
 
 
 def frontmatter(text):
@@ -80,7 +80,7 @@ class Add(unittest.TestCase):
         self.assertEqual(code, 0, err)
         rec = index(self.p)["rules"]["r1"]
         self.assertEqual(rec["place"], "rules")
-        self.assertTrue(rec["file"].startswith(".claude/rules/never-say-it-twice/r1-"))
+        self.assertEqual(rec["file"], ".claude/rules/never-say-it-twice/r1.md")  # named by its id
         text = self.p.read(rec["file"])
         fm = frontmatter(text)
         self.assertEqual(fm[0:3], ["paths:", '  - "frontend/**"', '  - "web/**"'])
@@ -131,7 +131,7 @@ class Add(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("dry run", out)
         self.assertEqual(self.p.read("CLAUDE.md"), before)
-        self.assertFalse(self.p.exists(".claude/never-say-it-twice/index.json"))
+        self.assertFalse(self.p.exists(".claude/never-say-it-twice/records"))
 
 
 class ReplaceAndRetire(unittest.TestCase):

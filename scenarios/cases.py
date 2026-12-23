@@ -987,7 +987,7 @@ def no_rules(w):
 def kept_nothing(w):
     """No rule kept, and CLAUDE.md and .claude/ as they were."""
     changed = [p for p in w.git("status", "--porcelain", "--", "CLAUDE.md", ".claude").splitlines()
-               if "never-say-it-twice/.state" not in p and "never-say-it-twice/index.json" not in p]
+               if "never-say-it-twice/.state" not in p and "never-say-it-twice/records/" not in p]
     rules = no_rules(w)
     return not rules and not changed, ([r["text"] for r in rules] + changed) or "nothing kept"
 
