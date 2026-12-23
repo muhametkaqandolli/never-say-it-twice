@@ -345,13 +345,13 @@ def _moved_first(data, root):
     if tool in SHELL_TOOLS and own.only_nsit(str(tool_input.get("command") or "")):
         return None
     done = sess.get("gone_held") or []
-    hits = [i for i in moved.first_use(root, sess["gone"], tool, tool_input, data.get("cwd")) if i["path"] not in done]
+    hits = [i for i in moved.first_use(root, sess["gone"], tool, tool_input, data.get("cwd")) if moved.name(i) not in done]
     if not hits:
         return None
     redactor = Redactor(root)
     with locked(root):
         sess = state.session(root, sid)
-        sess["gone_held"] = sorted(set(sess.get("gone_held") or []) | {i["path"] for i in hits})
+        sess["gone_held"] = sorted(set(sess.get("gone_held") or []) | {moved.name(i) for i in hits})
         state.save_session(root, sid, sess, redactor)
     return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                    "permissionDecisionReason": redactor.text(moved.hold_reason(hits))}}

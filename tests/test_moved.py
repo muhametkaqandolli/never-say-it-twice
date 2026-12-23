@@ -66,6 +66,27 @@ class Moved(unittest.TestCase):
                 self.assertIn("scripts/db-seed.sh", self.call("Bash", command=command, session_id="run%d" % i) or "")
                 self.assertIsNone(self.call("Bash", command=command, session_id="run%d" % i))
 
+    def test_a_write_by_a_command_that_only_prints(self):
+        for i, command in enumerate(("echo x > src/lib/old.ts", "git show HEAD~1:src/lib/old.ts > src/lib/old.ts",
+                                     "cat <<'EOF' > src/lib/old.ts\nx\nEOF", "cat > src/lib/old.ts <<'EOF'\nx\nEOF",
+                                     "cd src && printf x >> lib/old.ts")):
+            with self.subTest(command):
+                self.start(session_id="out%d" % i)
+                self.assertIn("src/lib/new.ts", self.call("Bash", command=command, session_id="out%d" % i) or "")
+
+    def test_a_script_and_a_make_target_of_one_name_are_held_each(self):
+        p = Project(claude_md="# Demo\n\n- Run `npm run build`, then `make build`\n",
+                    files={"package.json": '{"scripts": {"build": "x"}}\n', "Makefile": "build:\n\techo\n"})
+        self.addCleanup(p.cleanup)
+        p.write("package.json", '{"scripts": {}}\n')
+        p.write("Makefile", "other:\n\techo\n")
+        git(p.root, "commit", "-aqm", "drop the builds")
+        p.hook("SessionStart", source="startup")
+        for command in ("npm run build", "make build"):
+            with self.subTest(command):
+                out = p.hook("PreToolUse", tool_name="Bash", tool_input={"command": command}) or {}
+                self.assertEqual((out.get("hookSpecificOutput") or {}).get("permissionDecision"), "deny")
+
     def test_powershell(self):
         self.start()
         self.assertIn("src/lib/new.ts", self.call("PowerShell", command="Set-Content src\\lib\\old.ts 'x'") or "")

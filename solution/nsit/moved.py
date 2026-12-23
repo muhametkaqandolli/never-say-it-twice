@@ -12,7 +12,7 @@ import os
 import re
 import shlex
 
-from .shell import ASSIGNMENT, HEREDOC, OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, WRAPPERS
+from .shell import ASSIGNMENT, HEREDOC_KEEP, OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, WRAPPERS, _redirect_targets
 from .util import one_line
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
@@ -35,7 +35,7 @@ def found(items):
 
 def _commands(text, tool, depth=0):
     """The words of each simple command, a program's folder kept: `./scripts/seed.sh` stays as written."""
-    text = HEREDOC.sub(" ", text or "")
+    text = HEREDOC_KEEP.sub(r"\3", text or "")  # the body is data; the line that opens it may write a file
     inner = []
     if depth < 3:
         for m in SUBSHELL.finditer(text):
@@ -96,7 +96,7 @@ def _uses(root, tool, tool_input, cwd):
                 else ".."
             scripts.append(("script" if run.group(1) else "make", name, "" if where == "." else where))
         if program in NO_USE:
-            continue
+            words = _redirect_targets(words)[1]  # `echo x > src/lib/old.ts` still writes there
         for word in words:
             word = word.split("=", 1)[1] if word.startswith("--") and "=" in word else word
             if ("/" in word or "." in word) and "://" not in word and not word.startswith("-"):
@@ -104,6 +104,11 @@ def _uses(root, tool, tool_input, cwd):
                 if path:
                     paths.append(path)
     return paths, scripts
+
+
+def name(item):
+    """One missing thing: `npm run build` and `make build` are two."""
+    return "%s:%s:%s" % (item["kind"], item.get("folder") or "", item["path"])
 
 
 def _still_gone(root, item):
