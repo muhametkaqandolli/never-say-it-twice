@@ -29,9 +29,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, draft, ending, enforce, failures, generated, own, stale, state, tidy, triggers = (
-    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "own", "stale", "state", "tidy",
-                       "triggers"))
+capture, draft, ending, enforce, failures, generated, moved, own, stale, state, tidy, triggers = (
+    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "own", "stale", "state",
+                       "tidy", "triggers"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 HANDLERS = {}
@@ -168,7 +168,13 @@ def _for_session(kind, root, sid, files, index, redactor):
     scan, key, _, where, most = _finding(kind)
     sess = state.session(root, sid)
     known = (sess.get(kind) or {}).get("keys") or []
-    items = stale.fresh(root, sid, scan(root, files, index), redactor, already=known, where=where, keyfn=key, most=most)
+    everything = scan(root, files, index)
+    if kind == "stale":
+        gone = moved.found(everything)
+        if gone != (sess.get("gone") or []):
+            sess["gone"] = gone  # the first use of each is held once (moved.py)
+            state.save_session(root, sid, sess, redactor)
+    items = stale.fresh(root, sid, everything, redactor, already=known, where=where, keyfn=key, most=most)
     now = [it["id"] for it in items if it.get("fix_now", True)]
     if now:
         sess[kind] = {"keys": known + now, "revision": index.revision, "asked": False}
@@ -312,6 +318,9 @@ def pre_tool_use(data, root):
         # Refused before the rules look at it: nothing in it runs, so it breaks no rule and uses up no hold.
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": own.CHAINED}}
+    held = _moved_first(data, root)
+    if held:  # before the rules look at it: a held call has not run, so it must not count as a break
+        return held
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
@@ -324,6 +333,28 @@ def pre_tool_use(data, root):
         except Exception:  # never cost the call its decision
             pass
     return out
+
+
+def _moved_first(data, root):
+    """Hold a call once per session for each thing it uses that an instruction names and that has moved or gone."""
+    sid = data.get("session_id")
+    sess = state.session(root, sid)
+    if not sess.get("gone"):
+        return None
+    tool, tool_input = data.get("tool_name") or "", data.get("tool_input") or {}
+    if tool in SHELL_TOOLS and own.only_nsit(str(tool_input.get("command") or "")):
+        return None
+    done = sess.get("gone_held") or []
+    hits = [i for i in moved.first_use(root, sess["gone"], tool, tool_input, data.get("cwd")) if i["path"] not in done]
+    if not hits:
+        return None
+    redactor = Redactor(root)
+    with locked(root):
+        sess = state.session(root, sid)
+        sess["gone_held"] = sorted(set(sess.get("gone_held") or []) | {i["path"] for i in hits})
+        state.save_session(root, sid, sess, redactor)
+    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                   "permissionDecisionReason": redactor.text(moved.hold_reason(hits))}}
 
 
 def rules_before(data, root):

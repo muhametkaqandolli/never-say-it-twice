@@ -333,9 +333,14 @@ def _check(code, ref, text, folder, extra_paths=()):
             if code.exists(value, folder):
                 continue
             # A nested CLAUDE.md names paths from its own folder: packages/x/CLAUDE.md says `src/a.js`.
-            where = (folder and where_now(code, folder + "/" + value)) or where_now(code, value)
+            nested = folder and where_now(code, folder + "/" + value)
+            where = nested or where_now(code, value)
             if not where:
                 continue
+            real = folder + "/" + value if nested else value  # from the project's root, for moved.py
+            gone = {"kind": "path", "path": real, "to": where["to"], "evidence": "`%s` %s%s%s" % (
+                real, where["how"] if where["to"] else "was " + where["how"], " to `%s`" % where["to"] if where["to"] else "",
+                " in " + where["commit"] if where["commit"] else "")}
             if where["to"] and folder and where["to"].startswith(folder + "/") and not value.startswith(folder + "/"):
                 where = dict(where, to=where["to"][len(folder) + 1:])
             if where["to"]:
@@ -345,7 +350,8 @@ def _check(code, ref, text, folder, extra_paths=()):
                 evidence = "`%s` was %s%s" % (value, where["how"], " in " + where["commit"] if where["commit"] else "")
                 fix = ("nsit update %s --from %s --to <where it lives now>, or nsit retire %s --reason "
                        "'<why it no longer applies>'" % (ref, _q(value), ref))
-            items.append({"ref": ref, "what": value, "evidence": evidence, "fix": fix, "key": where["commit"] or where["how"]})
+            items.append({"ref": ref, "what": value, "evidence": evidence, "fix": fix, "key": where["commit"] or where["how"],
+                          "gone": gone})
         else:
             found = lost(code, kind, value, folder)
             if not found:
@@ -356,7 +362,9 @@ def _check(code, ref, text, folder, extra_paths=()):
                 fix = "nsit update %s --from %s --to %s" % (ref, _q(old), _q(old[: len(old) - len(value)] + close))
             else:
                 fix = "nsit update %s --from %s --to <what runs it now>, or nsit retire %s --reason '...'" % (ref, _q(old), ref)
-            items.append({"ref": ref, "what": old, "evidence": evidence, "fix": fix, "key": commit})
+            items.append({"ref": ref, "what": old, "evidence": evidence, "fix": fix, "key": commit,
+                          "gone": {"kind": kind, "path": value, "folder": folder, "to": close,
+                                   "evidence": evidence + (", and `%s` is the closest one now" % close if close else "")}})
     return items
 
 
