@@ -1,0 +1,92 @@
+"""This repo's own guardrails: the pre-commit hook, and the rules it keeps about its own code."""
+
+import ast
+import glob
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tests.helpers import ROOT, git
+
+HOOK = os.path.join(ROOT, ".githooks", "pre-commit")
+
+
+def read(*parts):
+    with open(os.path.join(ROOT, *parts), encoding="utf-8") as f:
+        return f.read()
+
+
+class OwnCode(unittest.TestCase):
+    @unittest.skipUnless(hasattr(sys, "stdlib_module_names"), "Python 3.10 or newer lists its own modules")
+    def test_the_plugin_imports_only_the_standard_library(self):
+        for path in glob.glob(os.path.join(ROOT, "solution", "nsit", "*.py")):
+            with open(path, encoding="utf-8") as f:
+                tree = ast.parse(f.read())
+            for node in ast.walk(tree):
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else \
+                    [node.module] if isinstance(node, ast.ImportFrom) and not node.level else []
+                for name in names:
+                    top = name.split(".")[0]
+                    self.assertTrue(top == "nsit" or top in sys.stdlib_module_names, "%s imports %s" % (path, name))
+
+    def test_the_hook_looks_for_the_same_secrets_as_check(self):
+        pattern = next(line for line in read(".githooks", "pre-commit").splitlines() if line.startswith("secrets='"))
+        self.assertIn(pattern[len("secrets="):], read("check"))
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class PreCommit(unittest.TestCase):
+    """The hook in a small repo that holds a copy of this repo's rules."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="nsit-hook-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        git(self.root, "init", "-q")
+        for key, value in (("user.name", "Test Person"), ("user.email", "test@localhost"),
+                           ("core.autocrlf", "false"), ("core.hooksPath", ".githooks")):
+            git(self.root, "config", key, value)
+        os.makedirs(os.path.join(self.root, ".githooks"))
+        shutil.copy(HOOK, os.path.join(self.root, ".githooks", "pre-commit"))
+        os.chmod(os.path.join(self.root, ".githooks", "pre-commit"), 0o755)
+        kept = os.path.join(".claude", "never-say-it-twice")
+        shutil.copytree(os.path.join(ROOT, kept), os.path.join(self.root, kept),
+                        ignore=shutil.ignore_patterns(".state", "__pycache__"))
+
+    def commit(self, path, text):
+        full = os.path.join(self.root, *path.split("/"))
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        git(self.root, "add", "-A")
+        out = subprocess.run(["git", "commit", "-q", "-m", "x"], cwd=self.root, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, universal_newlines=True)
+        return out.returncode, out.stdout
+
+    def test_an_ordinary_commit_goes_through(self):
+        code, said = self.commit("notes.md", "hello\n")
+        self.assertEqual(code, 0, said)
+
+    def test_a_secret_is_stopped_and_not_printed(self):
+        secret = "gh" + "p_" + "a1B2" * 9
+        code, said = self.commit("notes.md", "token %s\n" % secret)
+        self.assertNotEqual(code, 0)
+        self.assertIn("notes.md", said)
+        self.assertNotIn(secret, said)
+
+    def test_a_break_of_a_kept_rule_is_stopped(self):
+        code, said = self.commit("solution/nsit/fetch.py", "import urllib.request\n")
+        self.assertNotEqual(code, 0)
+        self.assertIn("no network calls", said)
+
+    def test_a_failing_quick_test_stops_a_code_change(self):
+        # This small repo has no tests to run, so the quick tests fail, and only a code change asks for them.
+        code, said = self.commit("solution/nsit/a.py", "import os\n")
+        self.assertNotEqual(code, 0)
+        self.assertIn("FAILED", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

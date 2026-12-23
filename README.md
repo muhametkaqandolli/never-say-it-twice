@@ -124,7 +124,11 @@ docs/              the details, the design decisions and what each run showed
 try-plugin         tries the plugin on another project
 check              checks the repo before hand-in
 .worklog/          the work log, one entry per reply while it was built
+.claude/           the rules this repo keeps about its own code, with this plugin
+.githooks/         the pre-commit hook
 ```
+
+**To change the code here,** turn the pre-commit hook on once: `git config core.hooksPath .githooks`. Each commit then gets a secret scan, a check against this repo's own rules and, for a code change, the quick tests (about 10 seconds). CI runs the full suite on each pull request. Before a pull request is merged, `/code-review <number> --comment` in Claude Code writes its review on it.
 
 ## License
 
