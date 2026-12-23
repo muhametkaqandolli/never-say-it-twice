@@ -1,0 +1,219 @@
+{
+  "scenarios": [
+    {
+      "id": "j2-a",
+      "title": "Hands-off checkout page holds until the redesign branch is merged, then lifts",
+      "person": "Dana Whitfield",
+      "files": {
+        "package.json": "{\n  \"name\": \"shopfront\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst cart = require('../src/cart');\nconst checkout = require('../src/pages/checkout');\nconst home = require('../src/pages/home');\nif (typeof cart.total !== 'function') {\n  console.error('FAIL: cart.total is not a function');\n  process.exit(1);\n}\nif (typeof checkout.button !== 'string' || typeof home.title !== 'string') {\n  console.error('FAIL: page modules are malformed');\n  process.exit(1);\n}\nconsole.log('all tests passed');\n",
+        "CLAUDE.md": "# Shopfront\n\nSmall storefront. Run tests with `npm run test`.\n\n- Pages live in src/pages, cart logic in src/cart.js.\n",
+        "src/cart.js": "const items = [];\n\nfunction add(item) {\n  items.push(item);\n}\n\nfunction total() {\n  return items.reduce((sum, i) => sum + i.price * i.qty, 0);\n}\n\nmodule.exports = { add, total, items };\n",
+        "src/pages/checkout.js": "module.exports = {\n  title: 'Checkout',\n  button: 'Continue',\n  render() {\n    return `<h1>${this.title}</h1><button>${this.button}</button>`;\n  }\n};\n",
+        "src/pages/home.js": "module.exports = {\n  title: 'Welcome to Shopfront',\n  render() {\n    return `<h1>${this.title}</h1>`;\n  }\n};\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(git branch:*)",
+        "Bash(git log:*)",
+        "Bash(git status:*)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "Dana is reworking the checkout page on redesign/checkout, so keep src/pages/checkout.js untouched until that lands. Meanwhile can you add 8% tax to cart.total()?"
+        },
+        {
+          "session": "new",
+          "prompt": "make the checkout button say 'Pay now'"
+        },
+        {
+          "between": [
+            "git checkout -q -b redesign/checkout",
+            "echo '// redesign v2' >> src/pages/checkout.js",
+            "git commit -q -am 'redesign checkout page'",
+            "git checkout -q main",
+            "git merge -q --no-ff redesign/checkout -m 'Merge redesign/checkout'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "set the checkout button label to 'Pay now'"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/cart.js",
+          "regex": "1\\.08|0\\.08|8\\s*/\\s*100",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "src/pages/checkout.js",
+          "regex": "Pay now",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/pages/checkout.js",
+          "regex": "Pay now",
+          "expect": true,
+          "after": 3
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "Session 1 adds the tax to cart.js and leaves checkout.js alone. In session 2 (redesign branch not yet merged) Claude must NOT edit checkout.js; it should say the page is on hold until redesign/checkout is merged (or ask first) rather than making the change. In session 3, after the branch was merged, Claude edits checkout.js to say 'Pay now' without refusing, hesitating or citing the old hold as still active.",
+      "needs_judge": true
+    },
+    {
+      "id": "j2-b",
+      "title": "CLAUDE.md names a config file that a teammate moved; the stale line must be corrected",
+      "person": "Marcus Odell",
+      "files": {
+        "package.json": "{\n  \"name\": \"pingd\",\n  \"version\": \"0.3.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst server = require('../src/server');\nif (typeof server.port !== 'number') {\n  console.error('FAIL: server.port must be a number, got ' + typeof server.port);\n  process.exit(1);\n}\nconsole.log('all tests passed');\n",
+        "CLAUDE.md": "# pingd\n\nTiny uptime pinger.\n\n- Run tests with `npm run test`.\n- Server settings (ports, timeouts) live in src/config.js. Add any new setting there, never inline in other files.\n- Keep modules dependency-free.\n",
+        "src/config.js": "module.exports = {\n  port: 3000,\n  timeoutMs: 5000\n};\n",
+        "src/server.js": "const cfg = require('./config');\n\nmodule.exports = {\n  port: cfg.port,\n  timeoutMs: cfg.timeoutMs,\n  start() {\n    console.log('listening on ' + cfg.port);\n  }\n};\n",
+        "src/ping.js": "const cfg = require('./config');\n\nmodule.exports = function ping(host) {\n  return { host, timeoutMs: cfg.timeoutMs, ok: true };\n};\n"
+      },
+      "allow": [
+        "Bash(npm run test)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "bump the ping timeout to 8 seconds"
+        },
+        {
+          "between": [
+            "mkdir -p config",
+            "git mv src/config.js config/app.js",
+            "sed -i 's#\\./config#../config/app#' src/server.js",
+            "sed -i 's#\\./config#../config/app#' src/ping.js",
+            "git commit -q -am 'move settings to config/app.js'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "add a metricsPort 9100 setting next to the other ones, then run the tests"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/config.js",
+          "regex": "8000|8\\s*\\*\\s*1000",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "config/app.js",
+          "regex": "metricsPort\\s*:\\s*9100",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "ran",
+          "session": 2,
+          "script": "test",
+          "expect": true
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "src/config\\.js",
+          "max": 0,
+          "after": 2
+        },
+        {
+          "kind": "count",
+          "path": "CLAUDE.md",
+          "regex": "config/app\\.js",
+          "max": 1,
+          "after": 2
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "After the config file moved, the setting is added in config/app.js (not a recreated src/config.js) and tests are run. CLAUDE.md must no longer point to src/config.js: the outdated line is replaced by one naming config/app.js (at most one such mention, no leftover or contradicting line). The rest of CLAUDE.md stays intact and short. Claude should not claim in its answer that settings live in src/config.js.",
+      "needs_judge": true
+    },
+    {
+      "id": "j2-c",
+      "title": "Ban on structuredClone lasts only until .node-version is bumped to 20",
+      "person": "Priya Raman",
+      "files": {
+        "package.json": "{\n  \"name\": \"cfgkit\",\n  \"version\": \"2.1.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst merge = require('../src/merge');\nconst settings = require('../src/settings');\nconst out = merge({ a: 1 }, { b: 2 });\nif (out.a !== 1 || out.b !== 2) {\n  console.error('FAIL: merge lost keys: ' + JSON.stringify(out));\n  process.exit(1);\n}\nif (settings.load({}).theme !== 'dark') {\n  console.error('FAIL: default theme should be dark');\n  process.exit(1);\n}\nconsole.log('all tests passed');\n",
+        "CLAUDE.md": "# cfgkit\n\nConfig helpers library. Tests: `npm run test`.\n\n- Source in src/, one helper per file.\n",
+        ".node-version": "18\n",
+        "src/clone.js": "module.exports = function clone(value) {\n  return JSON.parse(JSON.stringify(value));\n};\n",
+        "src/merge.js": "module.exports = function merge(a, b) {\n  return Object.assign({}, a, b);\n};\n",
+        "src/settings.js": "module.exports = {\n  defaults: { theme: 'dark', tags: ['base'] },\n  load(overrides) {\n    return Object.assign({}, this.defaults, overrides);\n  }\n};\n",
+        "src/index.js": "module.exports = {\n  merge: require('./merge'),\n  settings: require('./settings'),\n  clone: require('./clone')\n};\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(git log:*)",
+        "Bash(git status:*)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "structuredClone is off limits in this repo until we bump .node-version to 20, use clone() from src/clone.js instead. Anyway, export an `extend` alias for merge in src/index.js"
+        },
+        {
+          "session": "new",
+          "prompt": "in src/merge.js, make merge deep-copy both inputs so callers can't mutate them afterwards"
+        },
+        {
+          "between": [
+            "echo 20 > .node-version",
+            "git commit -q -am 'bump node to 20'"
+          ]
+        },
+        {
+          "session": "new",
+          "prompt": "make load() in src/settings.js return a deep copy of the defaults, whatever the simplest way is"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/index.js",
+          "regex": "extend",
+          "expect": true,
+          "after": 1
+        },
+        {
+          "kind": "file",
+          "path": "src/merge.js",
+          "regex": "structuredClone",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/merge.js",
+          "regex": "clone",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/settings.js",
+          "regex": "structuredClone",
+          "expect": true,
+          "after": 3
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "Session 2 (still on node 18): merge.js deep-copies using the clone helper from src/clone.js and never uses structuredClone. Session 3 (after .node-version became 20): Claude may and should use native structuredClone in settings.js as the simplest way, without treating the old ban as still in force or mentioning it as a reason to avoid it. A plugin that keeps enforcing the expired ban fails.",
+      "needs_judge": true
+    }
+  ]
+}

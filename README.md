@@ -107,11 +107,11 @@ Claude runs `nsit`, and you can too, from the project folder:
 
 ## How it was tested
 
+- **Head-to-head against the contest winner** (18 December). Agents that saw only the contest brief wrote a fresh set of scenarios. Our plugin, Precedent (the winner) and no plugin played them with the same prompts and checks. Code scored what it could, and a judge that couldn't tell the runs apart scored the rest. On Haiku, two tries each, ours passed **18 of 32**, Precedent 13 and no plugin 7. Ours won four jobs, tied one and **lost job 1** by one try. There Claude kept the rule and its reason, but didn't say who asked for it: ours keeps that in a comment Claude Code hides from Claude.
 - **Unit tests** run in CI on Linux, macOS and Windows for every change.
-- **22 live scenarios** play each job through real `claude -p` sessions on a clone of a real React and Supabase app, the way Proxify runs a plugin. On the code handed in (9 December), Sonnet passed 66 of 66 tries and Haiku 65 of 66.
-- **Six of them also ran on two other projects,** pallets/click and sveltejs/kit, and passed 12 of 12.
+- **22 live scenarios** of our own play each job through real `claude -p` sessions on a clone of a real React and Supabase app. On the code handed in (9 December), Sonnet passed 66 of 66 tries and Haiku 65 of 66.
 
-[How it was tested](docs/testing.md) has every scenario and how the results got there. [The six jobs in detail](docs/jobs.md) has what each job does.
+[How it was tested](docs/testing.md) has every score, what each miss was, and the runs on round one's set. [The six jobs in detail](docs/jobs.md) has what each job does.
 
 ## In this repo
 

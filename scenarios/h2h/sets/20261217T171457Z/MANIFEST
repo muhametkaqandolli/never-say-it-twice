@@ -1,0 +1,11 @@
+# sha256 of each file as the writers wrote it. The runner refuses a set that does not match.
+# written: 20261217T171457Z
+# writer model: sonnet
+# claude: 2.1.340 (Claude Code)
+# writers saw: scenarios/h2h/brief.md and the format in write.py, no tools
+e8dc10e673dc65f7507939cf916965770c5910aabc8d487186d6891d15ebb47d  job1.json
+6f50bec2736574ece16a2f4dc888d5b85c5a750290858f1c390fb097917930aa  job2.json
+78256066314b6498364e4375c1240e854bb9c5dd69896291e9f6b96b47793fe4  job3.json
+2c9736f26e5f8c9b0199fead4c357a066b9fefa236e2ac6508cc82a41ef8d6b6  job4.json
+47ca48e014f4c249ea14a72f5b5b5bd99fc8b3f9a74e48879a14e7aead0e2c02  job5.json
+9c0b748c184095792cdf47d913da2b94ca594bcfd0cd698611a2f325e73339c9  job6.json

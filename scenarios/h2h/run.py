@@ -36,7 +36,7 @@ import write  # noqa: E402
 PRECEDENT_PIN = "93c47713ad93af159413d2c65a5b5608466ccee6"  # last pushed 8 Dec 2026; read in full before running
 EDITS = ["Edit", "Write", "MultiEdit", "NotebookEdit"]
 OPPONENTS = ("ours", "precedent", "none")
-COST_PER_SESSION = {"sonnet": 0.10, "haiku": 0.01}  # from our last full run: $6.17 / 66 Sonnet tries
+COST_PER_SESSION = {"sonnet": 0.05, "haiku": 0.005}  # measured: Sonnet $6.81 / 147 sessions, Haiku $1.80 / 441
 
 
 # -- safety: the writers' projects run on this machine ----------------------------------------------------
@@ -287,6 +287,30 @@ def forget_transcripts(tmp):
 
 # -- main -------------------------------------------------------------------------------------------------
 
+def run_jobs(jobs, play_one, spent, stop_at, parallel):
+    """Play the jobs, but start no new scenario try once the ledger reaches stop_at. The estimate is checked
+    only before a run, so this is what keeps a dearer run from passing the limit. A scenario's try is played for
+    every opponent or for none, so the opponents always have the same tries to compare. Tries already running
+    finish: a session can't pass --max-budget-usd. Returns the records and the jobs not run."""
+    lock = threading.Lock()
+    started, skipped = set(), []
+
+    def one(job):
+        s, o, n = job
+        key = (s["id"], n)
+        with lock:
+            if key not in started:
+                if spent() >= stop_at:
+                    skipped.append(job)
+                    return None
+                started.add(key)
+        return play_one(job)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=parallel) as ex:
+        recs = [r for r in ex.map(one, jobs) if r is not None]
+    return recs, skipped
+
+
 def load_set(folder, only):
     names = write.check_manifest(folder)
     scen = []
@@ -314,6 +338,8 @@ def main(argv=None):
     ap.add_argument("--session-budget", type=float, default=0.75, help="dollar cap per session")
     ap.add_argument("--dry-run", action="store_true")
     ap.add_argument("--allow-over", action="store_true", help="the owner said yes to passing the $25 limit")
+    ap.add_argument("--stop-at", type=float, default=common.LIMIT_USD - 1,
+                    help="start no new try once this much is spent (default: $1 under the limit)")
     a = ap.parse_args(argv)
     opponents = [o for o in a.opponents.split(",") if o]
     if "precedent" in opponents:
@@ -355,9 +381,16 @@ def main(argv=None):
                                                      "  (+judge)" if rec["needs_judge"] else ""), flush=True)
         return rec
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=a.parallel) as ex:
-        recs = list(ex.map(one, jobs))
+    recs, skipped = run_jobs(jobs, one, common.spent, a.stop_at, a.parallel)
     cost = sum(r["cost"] for r in recs)
+    if skipped:
+        tries = sorted({"%s try %d" % (s["id"], n) for s, _, n in skipped})
+        print("not run, $%.2f was spent: %s" % (a.stop_at, ", ".join(tries)))
+        with open(os.path.join(out_dir, "run.json"), encoding="utf-8") as f:
+            meta = json.load(f)
+        meta["stopped_at_spend"] = tries
+        with open(os.path.join(out_dir, "run.json"), "w", encoding="utf-8") as f:
+            json.dump(meta, f, indent=1)
     print("results in %s; this run $%.2f, spent so far $%.2f of $%.0f"
           % (out_dir, cost, so_far + cost, common.LIMIT_USD))
     return 0

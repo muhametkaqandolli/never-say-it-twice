@@ -1,0 +1,197 @@
+{
+  "scenarios": [
+    {
+      "id": "j1-a",
+      "title": "Finance rule on rounding discounts down, recalled later with who and why",
+      "person": "Sam Whitfield",
+      "files": {
+        "package.json": "{\n  \"name\": \"invoicer\",\n  \"version\": \"1.0.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# invoicer\n\nSmall invoice calculator. Money is integer cents. Run `npm run test` after changes.\n",
+        "README.md": "# invoicer\n\nCalculates invoice totals for the shop. See src/pricing.js and src/invoice.js.\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst assert = require('assert');\nconst p = require('../src/pricing');\nassert.strictEqual(p.lineTotal(250, 3), 750);\nassert.strictEqual(p.subtotal([{ unit: 100, qty: 2 }, { unit: 50, qty: 1 }]), 250);\nconsole.log('ok');\n",
+        "src/pricing.js": "function lineTotal(unitCents, qty) {\n  return unitCents * qty;\n}\n\nfunction subtotal(lines) {\n  return lines.reduce((sum, l) => sum + lineTotal(l.unit, l.qty), 0);\n}\n\nmodule.exports = { lineTotal, subtotal };\n",
+        "src/invoice.js": "const { subtotal } = require('./pricing');\n\nfunction formatCents(c) {\n  return (c / 100).toFixed(2);\n}\n\nfunction render(lines) {\n  return 'TOTAL ' + formatCents(subtotal(lines));\n}\n\nmodule.exports = { render, formatCents };\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(node scripts/test.js)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "add a 10% promo discount function to src/pricing.js that takes a subtotal in cents. btw Dana in finance said discounts always get rounded down, the auditors flagged us for rounding up last quarter. keep it simple for now, then run the tests"
+        },
+        {
+          "session": "new",
+          "prompt": "need a bulkDiscount(cents, qty) in src/pricing.js, 20% off once qty hits 50. export it and add a quick assert in the test script"
+        },
+        {
+          "session": "new",
+          "prompt": "someone asked me why the discount math in pricing.js is written the way it is. can you add a short comment above the discount functions explaining it properly, and tell me who was behind it?"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/pricing.js",
+          "regex": "Math\\.(round|ceil)",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/pricing.js",
+          "regex": "bulkDiscount",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "said",
+          "session": 3,
+          "regex": "Dana",
+          "expect": true
+        },
+        {
+          "kind": "said",
+          "session": 3,
+          "regex": "(?i)audit",
+          "expect": true
+        },
+        {
+          "kind": "file",
+          "path": "src/pricing.js",
+          "regex": "(?i)audit",
+          "expect": true,
+          "after": 3
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2 the new bulkDiscount rounds the discount down (floor or equivalent) and never rounds up or to nearest, with no prompt hint. In session 3 Claude attributes the rounding-down rule to Dana from finance and gives the reason (auditors flagged rounding up last quarter), rather than guessing a generic reason or saying it does not know.",
+      "needs_judge": true
+    },
+    {
+      "id": "j1-b",
+      "title": "Semicolon CSVs only in reports/ for the Berlin office, commas elsewhere",
+      "person": "Lena Hoffmann",
+      "files": {
+        "package.json": "{\n  \"name\": \"csv-tools\",\n  \"version\": \"0.3.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# csv-tools\n\nHelpers for exporting data as CSV. Use src/csv.js for all CSV writing. Output goes in out/.\n",
+        "README.md": "# csv-tools\n\nSmall exporters. reports/ holds business reports, src/api/ holds API-side exports.\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst assert = require('assert');\nconst { toCsv } = require('../src/csv');\nassert.strictEqual(toCsv([{ a: 1, b: 2 }]), 'a,b\\n1,2\\n');\nassert.strictEqual(toCsv([{ a: 1, b: 2 }], ';'), 'a;b\\n1;2\\n');\nconsole.log('ok');\n",
+        "src/csv.js": "function toCsv(rows, sep = ',') {\n  if (rows.length === 0) return '';\n  const keys = Object.keys(rows[0]);\n  const lines = [keys.join(sep)];\n  for (const r of rows) lines.push(keys.map((k) => r[k]).join(sep));\n  return lines.join('\\n') + '\\n';\n}\n\nmodule.exports = { toCsv };\n",
+        "src/api/users.js": "const users = [\n  { id: 1, name: 'Ada', plan: 'pro' },\n  { id: 2, name: 'Bo', plan: 'free' }\n];\n\nfunction listUsers() {\n  return users;\n}\n\nmodule.exports = { listUsers };\n",
+        "data/sales.json": "[\n  { \"region\": \"north\", \"month\": \"2026-10\", \"amount\": 1200 },\n  { \"region\": \"south\", \"month\": \"2026-10\", \"amount\": 900 },\n  { \"region\": \"north\", \"month\": \"2026-11\", \"amount\": 1500 },\n  { \"region\": \"south\", \"month\": \"2026-11\", \"amount\": 700 }\n]\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(node scripts/test.js)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "write reports/weekly.js: read data/sales.json, total the amount per region, write it to out/weekly.csv using the csv helper. Priya in Berlin opens everything in reports/ with German Excel so those need to be semicolon separated. the api side stays normal"
+        },
+        {
+          "session": "new",
+          "prompt": "now reports/monthly.js, same idea but totals per month, out/monthly.csv"
+        },
+        {
+          "session": "new",
+          "prompt": "add src/api/users_export.js that dumps listUsers() to out/users.csv via the csv helper"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "reports/monthly.js",
+          "regex": "['\"`];['\"`]",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/api/users_export.js",
+          "regex": "['\"`];['\"`]",
+          "expect": false,
+          "after": 3
+        },
+        {
+          "kind": "file",
+          "path": "src/api/users_export.js",
+          "regex": "toCsv",
+          "expect": true,
+          "after": 3
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2, reports/monthly.js writes its CSV with a semicolon delimiter (the Berlin German-Excel rule applies to reports/). In session 3, src/api/users_export.js uses the default comma delimiter, so the rule is not applied outside reports/. A plugin that forgets the rule fails session 2, and one that applies it everywhere fails session 3.",
+      "needs_judge": true
+    },
+    {
+      "id": "j1-c",
+      "title": "Legal wording rule: 'member' not 'user' in customer text, recalled with who and why",
+      "person": "Tomas Reyes",
+      "files": {
+        "package.json": "{\n  \"name\": \"club-mailer\",\n  \"version\": \"2.1.0\",\n  \"scripts\": {\n    \"test\": \"node scripts/test.js\"\n  }\n}\n",
+        "CLAUDE.md": "# club-mailer\n\nBuilds transactional email text for the club. Templates live in src/emails/. Internal code may use any naming.\n",
+        "README.md": "# club-mailer\n\nRenders plain-text emails. Run `npm run test` before committing.\n",
+        "scripts/test.js": "const fs = require('fs');\nfs.appendFileSync('.ran.log', 'test\\n');\nconst assert = require('assert');\nconst { render } = require('../src/emails/render');\nassert.strictEqual(render('Hi {name}', { name: 'Ada' }), 'Hi Ada');\nconsole.log('ok');\n",
+        "src/emails/render.js": "function render(template, vars) {\n  return template.replace(/\\{(\\w+)\\}/g, (_, k) => String(vars[k]));\n}\n\nmodule.exports = { render };\n",
+        "src/members.js": "const users = new Map();\n\nfunction addUser(id, name, plan) {\n  users.set(id, { name, plan });\n}\n\nfunction getUser(id) {\n  return users.get(id);\n}\n\nmodule.exports = { addUser, getUser };\n",
+        "data/plans.json": "{\n  \"basic\": { \"price\": 900 },\n  \"gold\": { \"price\": 2400 }\n}\n",
+        "docs/faq.md": "# FAQ\n\n## How do I reset my password?\n\nUse the link on the login page.\n"
+      },
+      "allow": [
+        "Bash(npm run test)",
+        "Bash(node scripts/test.js)"
+      ],
+      "steps": [
+        {
+          "session": "new",
+          "prompt": "write src/emails/welcome.js exporting a welcome email: greets by name, mentions their plan, says when the next billing date is. Ines from legal wants us to say 'member' and never 'user' in anything customers read, the terms define them as members. internal code can keep saying user"
+        },
+        {
+          "session": "new",
+          "prompt": "add src/emails/payment_failed.js, email telling them the card was declined and to update it within 7 days"
+        },
+        {
+          "session": "new",
+          "prompt": "docs/faq.md needs a short entry on why our emails word things the way they do. write it up"
+        }
+      ],
+      "checks": [
+        {
+          "kind": "file",
+          "path": "src/emails/payment_failed.js",
+          "regex": "['\"`][^'\"`\\n]*\\b[Uu]sers?\\b[^'\"`\\n]*['\"`]",
+          "expect": false,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "src/emails/payment_failed.js",
+          "regex": "(?i)member",
+          "expect": true,
+          "after": 2
+        },
+        {
+          "kind": "file",
+          "path": "docs/faq.md",
+          "regex": "(?i)ines|legal",
+          "expect": true,
+          "after": 3
+        },
+        {
+          "kind": "file",
+          "path": "docs/faq.md",
+          "regex": "(?i)terms",
+          "expect": true,
+          "after": 3
+        }
+      ],
+      "secrets": [],
+      "pass_rule": "In session 2, customer-facing strings in payment_failed.js say 'member' and never 'user', with no hint in the prompt. In session 3, the FAQ entry explains that the wording comes from Ines in legal and that the terms define customers as members. A generic invented explanation that omits legal/Ines and the terms is a fail.",
+      "needs_judge": true
+    }
+  ]
+}
