@@ -67,6 +67,15 @@ This is the set from round one (15 December). There, before any of this work, ou
 - **No Sonnet run on the fresh set.** One Sonnet try for three opponents costs about $7, and the owner's limit for the whole head-to-head was $25.
 - **Precedent's own labelled prompt sets** (their files, read as data, none of their code run): our draft check notices 40 of 40 rules and drafts 0 of 30 one-off requests. Precedent publishes 40 of 40 and 4 of 30 wrongly kept. This is not blind: step 3 built the draft check against these sets.
 
+- **Conventions said plainly** (23 December). An agent that never saw our code wrote two sets of 100 prompts, half conventions and half ordinary, most conventions with no cue word. We read set A to improve the check. Set B was scored before and after, and not read. This tests the hook's word check only, not a Claude session.
+
+| | Conventions caught | Ordinary prompts drafted |
+|---|---|---|
+| Set A, before | 15 of 50 | 3 of 50 |
+| Set A, after (not blind) | 50 of 50 | 1 of 50 |
+| **Set B, before** | **14 of 50** | **6 of 50** |
+| **Set B, after (unread)** | **42 of 50** | **5 of 50** |
+
 **Cost:** $24.42 of the owner's $25 limit for the whole head-to-head, at list prices. The final runs took $12.08 of it: the Sonnet round $7.01, the Haiku round $2.52, writing the fresh set $0.67 and the fresh round $1.88, judge included. Every session is in `scenarios/h2h/spend.jsonl`.
 
 To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py SET --precedent PATH --model haiku`, `judge.py` and `report.py` on the results folder. `PATH` is a checkout of Precedent at `93c47713`.

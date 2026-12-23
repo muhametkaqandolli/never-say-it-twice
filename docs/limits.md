@@ -4,7 +4,7 @@ What the plugin does not do, or does only partly. The README lists the main ones
 
 [Back to the README](../README.md)
 
-- The word check misses some phrasings. The Stop guard and a broad word list soften that, but don't remove it.
+- The word check misses some phrasings. On 50 plainly said conventions written by an agent that never saw our code, and not read by us, it caught 42. It also drafted 5 of 50 ordinary prompts there. Claude then drops the draft, at the cost of one extra step.
 - An old line that shares no word with what replaces it ("Put styles in CSS modules" and "from now on we use Tailwind") is not named. The note then only asks Claude to look for one.
 - The first break of a non-destructive rule still goes through, with a reminder.
 - Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
