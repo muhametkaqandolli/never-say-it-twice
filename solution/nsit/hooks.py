@@ -12,7 +12,7 @@ import re
 import sys
 
 from .redact import Redactor
-from .util import STATE_DIR, now_iso, one_line, project_root, session_key
+from .util import STATE_DIR, locked, now_iso, one_line, project_root, session_key
 
 
 class _Lazy:
@@ -28,8 +28,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, ending, enforce, failures, own, stale, state, tidy, triggers = (
-    _Lazy(n) for n in ("capture", "ending", "enforce", "failures", "own", "stale", "state", "tidy", "triggers"))
+capture, draft, ending, enforce, failures, generated, own, stale, state, tidy, triggers = (
+    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "own", "stale", "state", "tidy",
+                       "triggers"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 HANDLERS = {}
@@ -77,6 +78,12 @@ def session_start(data, root):
             sess = state.session(root, sid)
             sess["judged"] = {"keys": kept, "revision": index.revision, "asked": False}
             state.save_session(root, sid, sess, redactor)
+    left = _drafts_left(root, sid, redactor)
+    if left:
+        notes.append(left[0])
+        if left[1]:
+            out["systemMessage"] = (out.get("systemMessage", "") + "\n" if out.get("systemMessage") else "") + left[1]
+        index = R.Index(root, files)  # a draft kept just now is a rule like the others
     items = _stale_for_session(root, sid, files, index, redactor)
     if items:
         notes.append(stale.note(items))
@@ -87,6 +94,56 @@ def session_start(data, root):
         return out or None
     out["hookSpecificOutput"] = {"hookEventName": "SessionStart", "additionalContext": redactor.text("\n\n".join(notes))}
     return out
+
+
+def _drafts_left(root, sid, redactor):
+    """Decision 2: a draft an earlier session left open is kept if its words leave no doubt; otherwise it is asked
+    about once more, and dropped when it is left open again. Returns (note for Claude, message for the person)."""
+    waiting = [d for d in draft.open_drafts(root) if d.get("session") != sid and d.get("asked_in") != sid]
+    if not waiting:
+        return None
+    kept, asked, dropped = [], [], []
+    for d in waiting:
+        if int(d.get("asked") or 0) >= 1:
+            dropped.append(d)
+        elif d.get("sure") and _keep_quietly(root, d["id"]):
+            rid = _last_rule_id(root)
+            kept.append((rid, d["words"]))
+        else:
+            asked.append(d)
+    if dropped:
+        from .util import locked
+        with locked(root):
+            for d in dropped:
+                draft.close(root, d["id"], redactor)
+    if asked:
+        draft.mark_asked(root, [d["id"] for d in asked], sid, redactor)
+    note = draft.start_note(kept, asked, dropped)
+    said = ("never-say-it-twice: kept as rules from an earlier session: %s." % "; ".join(
+        '%s "%s"' % (rid, words[:100]) for rid, words in kept)) if kept else ""
+    return (redactor.text(note), redactor.text(said)) if note else None
+
+
+def _keep_quietly(root, did):
+    """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
+    related rule exists: then Claude is asked instead)."""
+    return _nsit_quietly(root, ["keep", did])[0] == 0
+
+
+def _nsit_quietly(root, args):
+    """(exit code, output) of an `nsit` command run in this process, its output kept off the hook's own."""
+    import contextlib
+    import io
+    from . import cli
+    sink = io.StringIO()
+    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
+        code = cli.main(["--project", root] + list(args))
+    return code, sink.getvalue()
+
+
+def _last_rule_id(root):
+    index = R.Index(root, P.Files(root))
+    return "r%d" % _last_id(index)
 
 
 # What the session-start pass reports, and Stop checks was seen to.
@@ -185,12 +242,25 @@ def user_prompt_submit(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     sess = state.session(root, sid)
+    drafts = []
+    if not found["correction"]:  # a correction is counted with `nsit break`, as before
+        from .util import person
+        found_drafts = draft.find(prompt, root)
+        if found_drafts:
+            candidates = list(_candidates(root, files, index))
+            for d in found_drafts:
+                d["outdated"] = [list(hit) for hit in draft.outdated(d["words"], candidates)]
+        drafts = draft.save_found(root, found_drafts, person(root), sid, index.revision, redactor)
     related = []
-    if found["strength"]:
+    if found["strength"] or drafts:
         related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
-    if found["strength"] == "strong":
-        sess["pending"] = {"cue": found["cue"], "revision": index.revision, "when": now_iso(),  # never the prompt itself
-                           "reason": capture.gives_reason(prompt), "last_id": _last_id(index)}
+    if found["strength"] == "strong" or drafts:
+        sess["pending"] = {"cue": found["cue"] or drafts[0]["words"][:80], "revision": index.revision,
+                           "when": now_iso(),  # never the prompt itself
+                           # with drafts, a reason the draft found; the whole prompt's shape says too little
+                           "reason": any(d.get("why") for d in drafts) if drafts else capture.gives_reason(prompt),
+                           "last_id": _last_id(index),
+                           "drafts": [d["id"] for d in drafts]}
         if related and not found["correction"]:
             sess["pending"]["related"] = related[0][0]  # its ref only: the Stop hold names the line to keep it with
     else:
@@ -203,13 +273,21 @@ def user_prompt_submit(data, root):
         notes.append(triggers.prompt_note(task_rules))
     if capture.asks_tidy(prompt):
         notes.append(capture.TIDY_NOTE)
-    if found["strength"]:
+    if drafts:
+        notes.append(redactor.text(draft.prompt_note(
+            drafts, related, capture.FILTERED, capture.SAME_LINE % {"ref": related[0][0]} if related else "",
+            draft.for_now_only(prompt))))
+    elif found["strength"]:
         note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
         who = capture.relayed(prompt)
         if who:
             note += ("\nIt passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
                      "and who relayed it." % (who, who))
         notes.append(note)
+    if drafts and capture.relayed(prompt):
+        who = capture.relayed(prompt)
+        notes.append("It passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
+                     "and who relayed it." % (who, who))
     if not notes:
         return None
     return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": "\n\n".join(notes)}}
@@ -238,6 +316,11 @@ def pre_tool_use(data, root):
             and own.own_call(command, root):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
+    if command and spec.get("permissionDecision") != "deny":
+        try:
+            generated.started(root, data)  # job 4: what a project script rewrites is generated
+        except Exception:  # never cost the call its decision
+            pass
     return out
 
 
@@ -298,11 +381,12 @@ def post_tool_use(data, root):
     if hidden:  # it failed, but the chain made it look like success: the same as a failure, never a fix
         return _failure_note(data, root, hidden, "PostToolUse", MASKED)
     failures.record_success(root, sid, tool, tool_input)
+    made = _generated(data, root, sid) if command else None
     may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(command))
     if not may_end:
-        return None
+        return _with_kept(root, made, "PostToolUse") if made else None
     redactor = Redactor(root)
-    notes = []
+    notes = [made] if made else []
     retired = ending.retire_ended_now(root, redactor)
     if retired:
         notes.append(ending.retired_note(retired))
@@ -316,7 +400,61 @@ def post_tool_use(data, root):
     out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": redactor.text("\n\n".join(notes))}}
     if retired:
         out["systemMessage"] = redactor.text(ending.retired_message(retired))
+    return _with_kept(root, None, "PostToolUse", out) if made else out
+
+
+def _with_kept(root, note, event, out=None):
+    """A hook's output with a rule the hooks kept: Claude is told in `note`, the person in a system message."""
+    out = out or {"hookSpecificOutput": {"hookEventName": event, "additionalContext": Redactor(root).text(note)}}
+    said = kept_message(root)
+    if said:
+        out["systemMessage"] = (out["systemMessage"] + " " if out.get("systemMessage") else "") + said["systemMessage"]
     return out
+
+
+ADDED = re.compile(r"^Added (r\d+)\b", re.M)
+
+
+def _generated(data, root, sid):
+    """Job 4 with no failure: a tracked file a project script rewrote is generated; keep how it is made, for later
+    sessions (generated.py). The note for Claude, or None."""
+    found = generated.written(root, data)
+    if not found:
+        return None
+    command, files = found
+    index = R.Index(root, P.Files(root))
+    before, kept = index.revision, []
+    for made, source in files:
+        if generated.covered(index, made):
+            continue
+        code, said = _nsit_quietly(root, generated.rule_args(made, source, command))
+        m = ADDED.search(said) if code == 0 else None
+        if m:
+            kept.append((m.group(1), made, source))
+    if not kept:
+        return None
+    _kept_by_hooks(root, sid, before, R.Index(root, P.Files(root)).revision, command)
+    return generated.note(command, kept)
+
+
+def _kept_by_hooks(root, sid, before, after, command):
+    """A rule the hooks kept is not one Claude kept. Stop compares the index revision to see whether a rule-like
+    prompt or a failure was seen to, so move those marks past it, except for a failure this command fixed: the
+    rule just kept is its lesson."""
+    redactor = Redactor(root)
+    with locked(root):
+        sess = state.session(root, sid)
+        for mark in (sess.get("pending"), sess.get("judged")):
+            if mark and mark.get("revision") == before:
+                mark["revision"] = after
+        later = sess.get("later") or []
+        for f in sess.get("failures") or []:
+            if f.get("revision") == before:
+                f["revision"] = after
+                if any(int(l.get("seq") or 0) > int(f.get("seq") or 0) and command in (l.get("command") or "")
+                       for l in later):
+                    f["asked"] = True
+        state.save_session(root, sid, sess, redactor)
 
 
 def kept_message(root):
@@ -359,6 +497,8 @@ def stop(data, root):
     sid = data.get("session_id")
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
+    mine = (pending or {}).get("drafts") or []
+    left_open = [d for d in draft.open_drafts(root) if d["id"] in mine] if mine else []
     files = P.Files(root)
     index = R.Index(root, files)
     revision = index.revision
@@ -380,7 +520,13 @@ def stop(data, root):
     if data.get("stop_hook_active"):
         return None  # never hold a turn twice in a row
     reasons = []
-    if pending and revision == pending.get("revision"):  # nothing was kept, replaced or counted this turn
+    if left_open:
+        reasons.append(draft.stop_reason(left_open, capture.FILTERED))
+        if pending.get("related"):
+            reasons.append(capture.SAME_LINE % {"ref": pending["related"]})
+    elif mine and revision == pending.get("revision"):
+        pass  # every draft was dropped: a decision, not something left as it was
+    elif pending and revision == pending.get("revision"):  # nothing was kept, replaced or counted this turn
         reasons.append(
             'never-say-it-twice: the last prompt read like a lasting rule or decision (it says "%s"), and nothing '
             "was kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "

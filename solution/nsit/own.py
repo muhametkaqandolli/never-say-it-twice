@@ -80,8 +80,9 @@ STDERR_TO_STDOUT = re.compile(r"\s+2>&1\s*$")  # a model adds it out of habit; i
 
 
 OWN_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "bin", "nsit")
-# Only letters, digits and . _ + - / in the path: nothing the shell would expand before the file is found.
-OWN_PATH = re.compile(r"^\s*(?:(?:sh|bash)\s+)?([\w.+/-]*/nsit)(?=\s|$)")
+# Only letters, digits and . _ + - / in the path: nothing the shell would expand before the file is found. On Windows
+# also a drive (C:) and backslashes, as PowerShell runs it; Git Bash's /c/... is the same drive.
+OWN_PATH = re.compile(r"^\s*(?:(?:sh|bash)\s+)?((?:[A-Za-z]:)?[\w.+/\\-]*[/\\]nsit)(?=\s|$)")
 
 
 def _by_name(command):
@@ -90,8 +91,13 @@ def _by_name(command):
     m = OWN_PATH.match(command or "")
     if not m:
         return command
+    path = m.group(1)
+    if os.name == "nt":
+        path = re.sub(r"^/([A-Za-z])/", r"\1:/", path)
+    elif "\\" in path or DRIVE.match(path):
+        return command  # a Windows path means nothing here
     try:
-        same = os.path.realpath(m.group(1)) == os.path.realpath(OWN_BIN)
+        same = os.path.normcase(os.path.realpath(path)) == os.path.normcase(os.path.realpath(OWN_BIN))
     except (OSError, ValueError):
         same = False
     return "nsit" + command[m.end(1):] if same else command
