@@ -4,9 +4,9 @@
 
 A Claude Code plugin that learns your project while you work, so you never have to say a rule twice.
 
-**Demo video (4 min):** [youtu.be/qRq2_X2Waq8](https://youtu.be/qRq2_X2Waq8), recorded in live Claude Code sessions.
+**Demo video (3 min):** [youtu.be/TMcpqMkV5S0](https://youtu.be/TMcpqMkV5S0). The sessions in it are real Claude Code recordings; the presenter and the voice are AI.
 
-<a href="https://youtu.be/qRq2_X2Waq8"><img src="docs/demo-thumbnail.png" alt="Watch the demo video" width="480"></a>
+<a href="https://youtu.be/TMcpqMkV5S0"><img src="docs/demo-thumbnail.png" alt="Watch the demo video" width="480"></a>
 
 Say it once in passing ("never run `supabase db reset`, it wipes the shared database") and the plugin keeps it as a **rule**: the rule, why, who said it, when, the words it came from, and where it applies. Then it:
 
