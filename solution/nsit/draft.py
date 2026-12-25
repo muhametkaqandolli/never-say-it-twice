@@ -16,8 +16,8 @@ import os
 import re
 
 from . import general as G
+from . import shell
 from . import similar as S
-from .enforce import suggest_pattern
 
 # ---------- sentences ----------
 
@@ -350,44 +350,89 @@ _BANS = re.compile(r"\b(?:never|don'?t(?: ever)?|do not(?: ever)?)\s+(?:run|use|
 _BARE_BAN = re.compile(r"\b(?:never|don'?t(?: ever)?|do not(?: ever)?)\s+(git\s.+)", re.I)  # "never git push --force"
 _PROGRAM = re.compile(r"[a-z][\w.-]*$")
 _NO_PROGRAM = {"the", "a", "an", "any", "our", "your", "my", "this", "that", "these", "those", "it", "them", "all"}
-_AFTER_COMMAND = {"in", "on", "here", "again", "anymore", "ever", "because", "since", "as", "it", "that", "which", "without",
-                  "against", "from", "to", "for", "or", "and", "unless", "until", "till", "when", "while", "if", "by", "at",
-                  "with", "after", "before", "during", "outside", "directly", "locally"}
-_ALWAYS_SO = re.compile(r"(?:here|again|any ?more|ever|in (?:this|the|our) (?:repo|repository|project|codebase|app)|[\s,.;:!-])*"
-                        r"(?:$|\b(?:because|since|as|it|that)\b)", re.I)
-_SOMETIMES = re.compile(r"\b(?:unless|without|except|only (?:if|when))\b", re.I)
+_AFTER_COMMAND = {"in", "on", "here", "again", "anymore", "any", "ever", "because", "since", "as", "it", "that", "which",
+                  "without", "against", "from", "to", "for", "or", "and", "unless", "until", "till", "when", "while", "if",
+                  "by", "at", "with", "after", "before", "during", "outside", "directly", "locally", "yourself", "manually",
+                  "please", "command", "now", "often", "otherwise"}
+_ARGUMENT = re.compile(r"[\w./:@=~*+%,-]*[\w/.*]$")  # a word a command can hold: not "(it", not a dash
+_ALWAYS_SO = re.compile(r"(?:here|again|any ?more|ever|yourself|manually|please|command|"
+                        r"in (?:this|the|our) (?:repo|repository|project|codebase|app)|[\s,.;:!()\u2013\u2014-])*", re.I)
+_REASON = re.compile(r"$|(?:because|since|as|it|that|otherwise)\b", re.I)
+_CONDITION = re.compile(r"(?:on|in|at|for|from|to|during|when|whenever|while|if|until|till|before|after|outside|by|with|against)\b"
+                        r"(?! (?:now on|here on|general|(?:the )?future|(?:this|the|our) (?:repo|repository|project|codebase|app))\b)",
+                        re.I)
+_SOMETIMES = re.compile(r"\b(?:unless|without|except|until|till|as long as|at least|ask (?:me|us|first|\w+ first)|check with|"
+                        r"only (?:if|when|on|in|for|after|with|\w+ (?:may|can|should)))\b", re.I)
+_THEN_ALLOWED = re.compile(r"^(?:unless|except|until|till|only)\b|\bask (?:me|us|first|\w+ first)\b|\bcheck with\b|"
+                           r"\b(?:ok|okay|fine|allowed) (?:on|in|if|when|for|locally)\b", re.I)
 _DESTROYS = {"reset", "drop", "dropdb", "delete", "destroy", "wipe", "purge", "prune", "truncate", "flushall", "flushdb",
              "nuke", "rm"}
-_LOSES = re.compile(r"\b(?:wip(?:es?|ed)|eras(?:es?|ed)|destroy(?:s|ed)?|delet(?:es?|ed)|los(?:es?|t))\b", re.I)
+_LOSES = re.compile(r"\b(?:wip(?:es?|ed)|eras(?:es?|ed)|destroy(?:s|ed)?|delet(?:es?|ed))\b|"
+                    r"\b(?:los(?:es?|t))\s+(?:\S+\s+){0,3}?(?:data|databases?|db|work|changes|commits?|history|files?|uploads?|"
+                    r"rows?|records?|tables?|backups?|volumes?|everything)\b", re.I)  # not "we lost two hours to it"
+_LONG_FLAG = {"f": "--force", "r": "--recursive"}
 
 
-def guess_block(sentence, why=""):
+def _banned_pattern(tokens):
+    """A pattern for a command as someone would type it: its words in order, with flags allowed between them, and each
+    flag it names anywhere after the program. For git and rm, `-rf` is also `-fr`, `-r -f` and the long names."""
+    if tokens[0] == "sudo":
+        tokens = tokens[1:]  # the shell reader takes it away
+    flags = []
+    for t in tokens:
+        if not t.startswith("-"):
+            continue
+        short = re.match(r"-([A-Za-z]+)$", t)
+        if tokens[0] not in ("git", "rm"):
+            flags.append(re.escape(t))
+        elif short:
+            for c in short.group(1):
+                either = "[rR]" if tokens[0] == "rm" and c in "rR" else c
+                long_ = _LONG_FLAG.get("r" if either == "[rR]" else c)
+                flags.append(r"-[A-Za-z]*%s[A-Za-z]*" % either + ("|" + long_ if long_ else ""))
+        else:
+            flags.append(re.escape(t) + ("|-[A-Za-z]*f[A-Za-z]*" if t == "--force" else ""))
+    words = [re.escape(t) for t in tokens if not t.startswith("-")]
+    return r"\b" + words[0] + "".join(r"(?=.*\s(?:%s)(?![\w-]))" % f for f in flags) + \
+        "".join(r"\s+(?:-\S+\s+)*" + w for w in words[1:]) + r"(?![\w-])"
+
+
+def guess_block(sentence, why="", after=""):
     """A pattern that blocks the destructive command a sentence bans outright: "never run supabase db reset, it wipes
     the dev database". Empty when it names no command, the command destroys nothing, or it is allowed sometimes ("on
-    main", "without asking"): then Claude decides, and a first break is only reminded."""
+    main", "without asking", "Ask me first." in the sentence after): then Claude decides, and a first break is only
+    reminded. Empty too when the pattern would not match the very command it was made from."""
     m = _BANS.search(sentence) or _BARE_BAN.search(sentence)
-    if not m or _SOMETIMES.search(sentence):
+    if not m or _SOMETIMES.search(sentence) or _THEN_ALLOWED.search(bare(after)):
         return ""
+    if any(_CONDITION.match(c.strip()) for c in re.split(r"[,.;:]", sentence[:m.start()])):
+        return ""  # "On main, never ..."
     said = m.group(1).strip()
     ticked = re.match(r"`([^`]+)`(.*)", said, re.S)
     if ticked:
         tokens, rest = ticked.group(1).split(), ticked.group(2)
     else:
         tokens, rest = [], ""
-        for w in re.finditer(r"\S+", said):
-            if w.group(0).lower().rstrip(".,;:!") in _AFTER_COMMAND:
+        for w in re.finditer(r"[^\s\u2013\u2014]+|[\u2013\u2014]", said):
+            word = w.group(0).rstrip(".,;:!")
+            if word.lower() in _AFTER_COMMAND or not _ARGUMENT.match(word):
                 rest = said[w.start():]
                 break
-            tokens.append(w.group(0).rstrip(".,;:!"))
-            if w.group(0)[-1] in ".,;:!":
-                break  # what follows a comma or a full stop is the reason
-    if len(tokens) < 2 or not _PROGRAM.match(tokens[0]) or tokens[0] in _NO_PROGRAM or not _ALWAYS_SO.match(rest):
+            tokens.append(word)
+            if word != w.group(0):
+                rest = said[w.end() - 1:]  # what follows a comma or a full stop is the reason, or a condition
+                break
+    if len(tokens) < 2 or not _PROGRAM.match(tokens[0]) or tokens[0] in _NO_PROGRAM:
+        return ""
+    then = rest[_ALWAYS_SO.match(rest).end():]
+    told_apart = re.search(r"[,.;:!(\u2013\u2014]|\s-\s*$", rest[:len(rest) - len(then)])
+    if _CONDITION.match(then) or not (told_apart or _REASON.match(then)):
         return ""
     forced = tokens[:2] == ["git", "push"] and {"--force", "-f"} & set(tokens)
     if not (forced or _DESTROYS & set(tokens) or _LOSES.search(why or "")):
         return ""
-    pattern = suggest_pattern("`%s`" % " ".join(tokens)) or ""
-    return pattern + r"(?![\w-])" if pattern and tokens[-1].startswith("-") else pattern
+    pattern = _banned_pattern(tokens)
+    return pattern if shell.matches(pattern, " ".join(tokens)) else ""
 
 
 _SECRET = re.compile(r"\b(?:password|passphrase|passwd|token|api[ _-]?key|secret|credentials?|private key)s?\b"
@@ -432,7 +477,7 @@ def find(prompt, root=None, most=3):
         out.append({
             "words": words,
             "why": why,
-            "block": guess_block(bare(s), why),
+            "block": guess_block(bare(s), why, after),
             "relayed": relayed_by(s),
             "until": until,
             "paths": guess_paths(s, root) if root else [],

@@ -10,7 +10,7 @@ import unittest
 
 from tests.helpers import Project
 
-from nsit import draft
+from nsit import draft, shell
 
 SAID = ("Never run supabase db reset in this repo, it wipes the dev database we all share. Use supabase migration up "
         "instead. Nothing to change now.")
@@ -49,6 +49,73 @@ class Guess(unittest.TestCase):
                 "Never use the reset button component, it deletes the draft."):
             with self.subTest(prompt):
                 self.assertEqual(self.pattern(prompt), "")
+
+    def test_the_reason_or_a_last_word_is_not_part_of_the_command(self):
+        for prompt in (
+                "Never run supabase db reset \u2014 it wipes the dev database.",
+                "Never run supabase db reset\u2014it wipes the dev database.",
+                "Never run supabase db reset - it wipes the dev database.",
+                "Never run supabase db reset (it wipes the dev database).",
+                "Never run supabase db reset yourself.",
+                "Never run supabase db reset manually, it wipes the dev database."):
+            with self.subTest(prompt):
+                self.assertBlocks(prompt, "supabase db reset")
+
+    def test_flags_count_wherever_they_stand_and_however_they_are_written(self):
+        for prompt, breaks, fine in (
+                ("Never run rm -rf node_modules here.", ("rm -rf node_modules", "rm -r -f node_modules"), ("rm -rf dist",)),
+                ("Never run sudo rm -rf /data.", ("sudo rm -rf /data", "rm -fr /data"), ("ls /data",)),
+                ("Never run rm -rf in this repo.", ("rm -rf build", "rm -fr build", "rm -r -f build", "rm -Rf build",
+                                                    "rm --recursive --force build"), ("rm build/a.txt", "rm -f a.txt")),
+                ("Never run git push --force.", ("git push --force", "git push -f origin main", "git push origin main -uf"),
+                 ("git push origin main", "git push --force-with-lease", "git push && npm install --force",
+                  "git push origin my-fix")),
+                ("Never git push -f.", ("git push --force origin main",), ("git push --force-with-lease",)),
+                ("Never run git reset --hard.", ("git reset --hard HEAD~1", "git reset HEAD~1 --hard"), ("git reset HEAD a.txt",)),
+                ("Never run terraform destroy.", ("terraform -chdir=infra destroy",), ("terraform plan", "terraform destroy-old")),
+                ("Never run terraform destroy -auto-approve.", ("terraform destroy -auto-approve",), ("terraform destroy",))):
+            with self.subTest(prompt):
+                self.assertBlocks(prompt, *breaks)
+                for command in fine:
+                    self.assertIsNone(shell.matches(self.pattern(prompt), command), command)
+
+    def test_a_condition_anywhere_leaves_it_to_claude(self):
+        for prompt in (
+                "Never run terraform destroy, ask me first.",
+                "Never run supabase db reset, until the migration is done.",
+                "Never run git push --force, at least on main.",
+                "Never run git push --force, on main anyway.",
+                "On main, never run git push --force.",
+                "In production, never run terraform destroy.",
+                "When the seed fails, never run supabase db reset.",
+                "Never run terraform destroy. Ask me first if you think you need it.",
+                "Never run supabase db reset. Unless I say so.",
+                "Never run supabase db reset as long as the demo is up."):
+            with self.subTest(prompt):
+                self.assertEqual(self.pattern(prompt), "")
+
+    def test_words_around_the_ban_that_set_no_condition_change_nothing(self):
+        for prompt in (
+                "In this repo, never run supabase db reset.",
+                "It wipes the dev database we all share, so never run supabase db reset.",
+                "Never run supabase db reset here. Use supabase migration up instead."):
+            with self.subTest(prompt):
+                self.assertBlocks(prompt, "supabase db reset")
+
+    def test_lost_time_does_not_make_a_command_destructive(self):
+        for prompt in (
+                "Never run npm test in this repo. We lost two hours to it last week.",
+                "We lost a day to a broken lockfile. Never run npm install in this repo.",
+                "Never run npm install here because we lost a day to a broken lockfile."):
+            with self.subTest(prompt):
+                self.assertEqual(self.pattern(prompt), "")
+        self.assertBlocks("Never run make fresh here because we lost the uploads.", "make fresh")
+
+    def assertBlocks(self, prompt, *commands):
+        pattern = self.pattern(prompt)
+        self.assertTrue(pattern, "no pattern for: " + prompt)
+        for command in commands:
+            self.assertIsNotNone(shell.matches(pattern, command), "%s lets through: %s" % (pattern, command))
 
 
 class Kept(unittest.TestCase):
