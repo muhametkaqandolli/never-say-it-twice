@@ -132,7 +132,7 @@ def _drafts_left(root, sid, redactor):
 def _keep_quietly(root, did):
     """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
     related rule exists: then Claude is asked instead). The id it was kept as is in `_keep_quietly.last`."""
-    code, said = _nsit_quietly(root, ["keep", did])
+    code, said = _nsit_quietly(root, ["keep", did] + draft.block_flags(draft.get(root, did) or {}))
     m = ADDED.search(said) if code == 0 else None
     _keep_quietly.last = m.group(1) if m else None
     return code == 0
