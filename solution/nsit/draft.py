@@ -17,6 +17,7 @@ import re
 
 from . import general as G
 from . import similar as S
+from .enforce import suggest_pattern
 
 # ---------- sentences ----------
 
@@ -345,6 +346,50 @@ def guess_on(sentence):
     return ""
 
 
+_BANS = re.compile(r"\b(?:never|don'?t(?: ever)?|do not(?: ever)?)\s+(?:run|use|do|call|execute)\s+(.+)", re.I)
+_BARE_BAN = re.compile(r"\b(?:never|don'?t(?: ever)?|do not(?: ever)?)\s+(git\s.+)", re.I)  # "never git push --force"
+_PROGRAM = re.compile(r"[a-z][\w.-]*$")
+_NO_PROGRAM = {"the", "a", "an", "any", "our", "your", "my", "this", "that", "these", "those", "it", "them", "all"}
+_AFTER_COMMAND = {"in", "on", "here", "again", "anymore", "ever", "because", "since", "as", "it", "that", "which", "without",
+                  "against", "from", "to", "for", "or", "and", "unless", "until", "till", "when", "while", "if", "by", "at",
+                  "with", "after", "before", "during", "outside", "directly", "locally"}
+_ALWAYS_SO = re.compile(r"(?:here|again|any ?more|ever|in (?:this|the|our) (?:repo|repository|project|codebase|app)|[\s,.;:!-])*"
+                        r"(?:$|\b(?:because|since|as|it|that)\b)", re.I)
+_SOMETIMES = re.compile(r"\b(?:unless|without|except|only (?:if|when))\b", re.I)
+_DESTROYS = {"reset", "drop", "dropdb", "delete", "destroy", "wipe", "purge", "prune", "truncate", "flushall", "flushdb",
+             "nuke", "rm"}
+_LOSES = re.compile(r"\b(?:wip(?:es?|ed)|eras(?:es?|ed)|destroy(?:s|ed)?|delet(?:es?|ed)|los(?:es?|t))\b", re.I)
+
+
+def guess_block(sentence, why=""):
+    """A pattern that blocks the destructive command a sentence bans outright: "never run supabase db reset, it wipes
+    the dev database". Empty when it names no command, the command destroys nothing, or it is allowed sometimes ("on
+    main", "without asking"): then Claude decides, and a first break is only reminded."""
+    m = _BANS.search(sentence) or _BARE_BAN.search(sentence)
+    if not m or _SOMETIMES.search(sentence):
+        return ""
+    said = m.group(1).strip()
+    ticked = re.match(r"`([^`]+)`(.*)", said, re.S)
+    if ticked:
+        tokens, rest = ticked.group(1).split(), ticked.group(2)
+    else:
+        tokens, rest = [], ""
+        for w in re.finditer(r"\S+", said):
+            if w.group(0).lower().rstrip(".,;:!") in _AFTER_COMMAND:
+                rest = said[w.start():]
+                break
+            tokens.append(w.group(0).rstrip(".,;:!"))
+            if w.group(0)[-1] in ".,;:!":
+                break  # what follows a comma or a full stop is the reason
+    if len(tokens) < 2 or not _PROGRAM.match(tokens[0]) or tokens[0] in _NO_PROGRAM or not _ALWAYS_SO.match(rest):
+        return ""
+    forced = tokens[:2] == ["git", "push"] and {"--force", "-f"} & set(tokens)
+    if not (forced or _DESTROYS & set(tokens) or _LOSES.search(why or "")):
+        return ""
+    pattern = suggest_pattern("`%s`" % " ".join(tokens)) or ""
+    return pattern + r"(?![\w-])" if pattern and tokens[-1].startswith("-") else pattern
+
+
 _SECRET = re.compile(r"\b(?:password|passphrase|passwd|token|api[ _-]?key|secret|credentials?|private key)s?\b"
                      r"[^.]{0,30}?(?:\bis\b|=|:)", re.I)
 _LIMIT = re.compile(r"^(?:please\s+)?(?:don'?t|do not|keep|leave|stay|avoid|no need)\b", re.I)
@@ -383,9 +428,11 @@ def find(prompt, root=None, most=3):
         until = guess_until(s, after)
         if until and until not in words and after and bare(after).rstrip(".! ") == until:
             words = words.rstrip(".! ") + ". " + bare(after)  # "ops will flip the flag when it's fixed" is its end
+        why = guess_why(s, after, all_[i - 1] if i else "")
         out.append({
             "words": words,
-            "why": guess_why(s, after, all_[i - 1] if i else ""),
+            "why": why,
+            "block": guess_block(bare(s), why),
             "relayed": relayed_by(s),
             "until": until,
             "paths": guess_paths(s, root) if root else [],
@@ -641,12 +688,18 @@ def _q(text):
     return "'%s'" % str(text).replace("'", "'\\''")
 
 
+def block_flags(d):
+    """The flags that block a banned destructive command from the first time."""
+    return ["--pattern", d["block"], "--block-first"] if d.get("block") else []
+
+
 def keep_command(d):
+    block = " --pattern %s --block-first" % _q(d["block"]) if d.get("block") else ""
     if d.get("outdated"):
         cmd = "nsit replace %s --draft %s --rule %s" % (d["outdated"][0][0], d["id"], _q("<one plain sentence>"))
         if d.get("why"):
             cmd += " --why %s" % _q(d["why"])
-        return cmd
+        return cmd + block
     cmd = "nsit keep %s --rule %s" % (d["id"], _q("<one plain sentence>"))
     cmd += " --why %s" % _q(d["why"] if d.get("why") else "<their reason, if they gave one>")
     if d.get("paths"):
@@ -655,7 +708,7 @@ def keep_command(d):
         cmd += " --on %s" % _q(d["on"])
     if d.get("until"):
         cmd += " --until-text %s" % _q(d["until"])
-    return cmd
+    return cmd + block
 
 
 def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
@@ -674,6 +727,8 @@ def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
             guess.append("comes up before %s" % d["on"].replace(":", " "))
         if d.get("until"):
             guess.append('ends "%s"' % d["until"][:120])
+        if d.get("block"):
+            guess.append("bans a destructive command, so its pattern blocks it from the first time")
         if guess:
             lines.append("  first guess: " + "; ".join(guess))
         for ref, text, where in d.get("outdated") or []:
@@ -689,7 +744,8 @@ def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
     lines.append("Before you finish this turn, complete each one or drop it:")
     for d in drafts:
         lines.append("  `%s`" % keep_command(d))
-    lines.append("`nsit keep` and `nsit replace --draft` take `nsit add`'s flags (--paths, --on, --until, --until-text, --tool/--pattern); the "
+    lines.append("`nsit keep` and `nsit replace --draft` take `nsit add`'s flags (--paths, --on, --until, --until-text, --tool/--pattern, and "
+                 "--block-first when it bans something destructive); the "
                  "person's words, who and when come from the draft. A draft that repeats or changes a rule already kept "
                  "goes through `nsit replace <id or FILE:LINE>` instead, which settles it. One about this turn only: "
                  "`nsit drop %s`." % drafts[0]["id"])
