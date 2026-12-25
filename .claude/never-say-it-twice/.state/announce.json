@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "at": 1798038472.5671635,
+      "text": "Added hooks-cli-use-python-standard-62m (files: solution/nsit/**) to .claude/rules/never-say-it-twice/hooks-cli-use-python-standard-62m.md: \"The hooks and the CLI use the Python standard library only.\""
+    },
+    {
+      "at": 1798038473.4094877,
+      "text": "Added code-solution-nsit-runs-python-2kn (files: solution/nsit/**) to .claude/rules/never-say-it-twice/code-solution-nsit-runs-python-2kn.md: \"Code in solution/nsit/ runs on Python 3.8, so no match statements and no X | Y types.\""
+    },
+    {
+      "at": 1798038474.2214124,
+      "text": "Added plugin-makes-no-network-calls-5y3 (files: solution/nsit/**) to .claude/rules/never-say-it-twice/plugin-makes-no-network-calls-5y3.md: \"The plugin makes no network calls and no model calls.\""
+    },
+    {
+      "at": 1798038475.0291457,
+      "text": "Added tests-build-secret-shaped-no-hty (files: tests/**) to .claude/rules/never-say-it-twice/tests-build-secret-shaped-no-hty.md: \"Tests build secret-shaped strings at runtime, so no file holds one.\""
+    },
+    {
+      "at": 1798038475.8270104,
+      "text": "Added before-pull-request-merged-code-b4v (project-wide) to CLAUDE.md: \"Before a pull request is merged, review it with `/code-review <number> --comment`, so the findings are written on it.\""
+    }
+  ]
+}
