@@ -71,6 +71,133 @@ class Contradictions(unittest.TestCase):
         self.assertIn("agrees with r1", it["evidence"])
 
 
+WRAPPED = """# Demo
+
+Sam builds the site. Kim approves what it says. Netlify builds `master` on every push, so
+**a merge is a release**. This file changes like code: through a PR that Sam reviews.
+
+## Checks
+
+- Tests: `python manage.py test <app>` (SQLite). Run serially: on Windows
+  `--parallel` dies as soon as a test fails. CI runs
+  `docker compose run --rm web python manage.py test --shuffle` on Postgres.
+- Browser, for any change a visitor would see: start the dev server (`npm run dev`, the `web`
+  launch configuration), then `npm run journey -- <the pages your change touches>`. It screenshots
+  the main pages and yours at 1280 and 390 px into `.dev/journey/`; add `--langs en,it` when
+  copy changes. Look at the screenshots, phone width included.
+
+## Shipping
+
+- One board task per branch off `master`, one PR. The PR title says what a visitor gets; the body has
+  **Checks** (tests, lint, build, the journey run), and Sam gets the screenshots of the
+  changed pages with the PR.
+- Netlify then builds `master`. Check the live site with
+  `npm run journey -- --base https://example.com <the changed pages>`: the change is done
+  when it is right there, not when it is merged.
+- Anything that is the firm's own (its logo, `static/firm/`, its details) must never reach a
+  customer's release: the publish script strips it.
+"""
+
+
+class WrappedLines(unittest.TestCase):
+    """Found on two real projects whose CLAUDE.md wraps at 100 columns: each line of a wrapped sentence was read
+    as a rule of its own, so four good rules were reported and `nsit retire` would have cut sentences in half."""
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_wrapped_file_with_nothing_wrong_reports_nothing(self):
+        self.p = Project(claude_md=WRAPPED, files={"static/firm/logo.svg": "x\n"})
+        git(self.p.root, "branch", "-M", "master")
+        self.assertEqual(scan(self.p), [])
+        self.assertIsNone(self.p.hook("SessionStart", source="startup"))
+
+    def test_a_wrapped_line_that_is_wrong_is_never_retired_by_its_line_number(self):
+        self.p = Project(claude_md=BASE + "- Always use pnpm, never npm.\n- Set the project up on a new machine and install\n"
+                         "  the packages with npm.\n", files={"pnpm-lock.yaml": "x\n"})
+        items = scan(self.p)
+        self.assertEqual([(it["kind"], it["refs"]) for it in items], [("contradiction", ["CLAUDE.md:5", "CLAUDE.md:6"])])
+        self.assertIn("agrees with CLAUDE.md:5", items[0]["evidence"])
+        self.assertNotIn("nsit retire CLAUDE.md", items[0]["fix"])
+        self.assertIn("lines 6-7 of CLAUDE.md", items[0]["fix"])
+
+    def test_a_wrapped_duplicate_is_never_retired_by_its_line_number(self):
+        self.p = Project(claude_md=BASE + "- Store all money amounts as integer cents in every\n  table of the database.\n")
+        code, out, err = self.p.run("add", "--rule", "Store all money amounts as integer cents in every database table",
+                                    "--why", "floating point broke invoice totals", "--force")
+        self.assertEqual(code, 0, out + err)
+        items = scan(self.p)
+        self.assertEqual([it["kind"] for it in items], ["duplicate"])
+        self.assertNotIn("nsit retire CLAUDE.md", items[0]["fix"])
+        self.assertIn("lines 5-6 of CLAUDE.md", items[0]["fix"])
+
+    def test_short_lines_without_bullets_are_still_rules_of_their_own(self):
+        self.p = Project(claude_md=BASE + "Use npm for installs\nAlways use pnpm, never npm\n",
+                         files={"pnpm-lock.yaml": "x\n"})
+        self.assertEqual(scan(self.p)[0]["fix"].split(" --reason")[0], "nsit retire CLAUDE.md:5")
+
+    # The review of PR 16.
+
+    def test_an_undecided_contradiction_never_retires_a_wrapped_line(self):
+        self.p = Project(claude_md=BASE + "- Write every unit test of the web package with jest, and keep it next to the\n"
+                         "  code it covers.\n- Use vitest for new tests.\n")
+        it = scan(self.p)[0]
+        self.assertEqual(it["kind"], "contradiction")
+        self.assertTrue(it["fix"].startswith("ask the person which one holds"), it["fix"])
+        self.assertIn("lines 5-6 of CLAUDE.md", it["fix"])
+        self.assertIn("normal edit", it["fix"])
+
+    def test_a_wrapped_line_kept_as_a_rule_is_no_duplicate_of_its_own_text(self):
+        for text in ("- Set up the machine first, as the notes in the wiki say, then\n  always install the web packages with pnpm, never npm.\n",
+                     "These are the house rules that the whole team agreed on last year\nstore money amounts as integer cents, never floats\n"):
+            with self.subTest(text=text):
+                self.p = Project(claude_md=BASE + text)
+                code, out, err = self.p.run("enforce", "CLAUDE.md:6", "--pattern", "npm install")
+                self.assertEqual(code, 0, out + err)
+                self.assertEqual(scan(self.p), [])
+                self.p.cleanup()
+
+    def test_the_lines_above_a_kept_line_are_still_never_retired_by_number(self):
+        self.p = Project(claude_md=BASE + "- Always use pnpm.\n- Install the packages with npm, as the wiki says, and then\n"
+                         "  open the page in the browser.\n", files={"pnpm-lock.yaml": "x\n"})
+        code, out, err = self.p.run("enforce", "CLAUDE.md:7", "--pattern", "open")
+        self.assertEqual(code, 0, out + err)
+        it = scan(self.p)[0]
+        self.assertNotIn("nsit retire CLAUDE.md", it["fix"])
+        self.assertIn("lines 6-7 of CLAUDE.md", it["fix"])
+
+    def test_one_rule_per_line_without_bullets_stays_apart(self):
+        for a, b in (("Use npm for installing all of the packages in this repository",
+                      "Always use pnpm, never npm, for installing packages in this repo"),
+                     ("use npm for installs", "always use pnpm, never npm"),
+                     ("\u2022 Use npm for installing all of the packages in this repository, on every machine",
+                      "\u2022 Always use pnpm, never npm, for installing packages in this repo")):
+            with self.subTest(a=a):
+                self.p = Project(claude_md=BASE + a + "\n" + b + "\n", files={"pnpm-lock.yaml": "x\n"})
+                items = scan(self.p)
+                self.assertEqual([(it["kind"], it["refs"]) for it in items], [("contradiction", ["CLAUDE.md:5", "CLAUDE.md:6"])])
+                self.p.cleanup()
+
+    def test_a_wrapped_paragraph_is_one_text_whatever_the_next_line_starts_with(self):
+        for a, b in (("Ask Kim before you change how the packages are installed, since the setup on", "Windows uses npm."),
+                     ("Everything about the setup of a new machine is in the wiki, and you install", "`left-pad` with npm."),
+                     ("On the old machines,", "npm is what installs the packages.")):
+            with self.subTest(b=b):
+                self.p = Project(claude_md=BASE + "- Always use pnpm.\n\n" + a + "\n" + b + "\n", files={"pnpm-lock.yaml": "x\n"})
+                fix = scan(self.p)[0]["fix"]
+                self.assertNotIn("nsit retire", fix.split("(")[0].replace("so `nsit retire`", ""))
+                self.assertIn("lines 7-8 of CLAUDE.md", fix)
+                self.p.cleanup()
+
+    def test_a_branch_rule_with_another_word_after_the_name_still_counts(self):
+        self.p = Project(claude_md=BASE + "- Use master everywhere.\n- The base branch is main.\n")
+        self.assertEqual([it["kind"] for it in scan(self.p)], ["contradiction"])
+
+    def test_naming_both_branches_at_once_contradicts_neither(self):
+        self.p = Project(claude_md=BASE + "- main/master is protected.\n- The base branch is master.\n")
+        self.assertEqual(scan(self.p), [])
+
+
 class Duplicates(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
