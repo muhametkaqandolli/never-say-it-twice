@@ -177,7 +177,7 @@ class Wrappers(unittest.TestCase):
             with open(os.path.join(bindir, name), "w", newline="\n") as f:
                 f.write('#!/bin/sh\necho %s >> "%s"\n%s\n' % (name, log, body.replace("EVENT", event)))
             os.chmod(os.path.join(bindir, name), 0o755)
-        env = dict(os.environ, PATH=bindir + os.pathsep + os.path.dirname(shutil.which("dirname")), OS="Windows_NT")
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.path.dirname(shutil.which("cat")), OS="Windows_NT")
         env.pop("LOCALAPPDATA", None)  # so the launcher looks along PATH for the Store's folder
         out = subprocess.run([shutil.which("sh"), os.path.join(PLUGIN, "scripts", "nsit-hook"), "PreToolUse"],
                              input='{"a": 1}', env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
