@@ -34,6 +34,7 @@ SECTION_NOTE = (
 COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-]).*-->\s*$")
 HEADING_RE = re.compile(r"^#{1,2}\s")
 LIST_MARK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+WRAPS_FROM = 50  # a line shorter than this was ended by the person, not wrapped
 PRUNE = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
 
 
@@ -328,6 +329,39 @@ def human_lines(root, files):
             text = strip_mark(s)
             if len(text) >= 12:
                 out.append(("%s:%d" % (f, i + 1), text, f))
+    return out
+
+
+def _goes_on(lines, i):
+    """True when line i continues the sentence or list item above it, because the file wraps its lines."""
+    line, prev = lines[i], lines[i - 1].strip() if i else ""
+    if not line.strip() or not prev or LIST_MARK_RE.match(line) or not_a_rule(lines, i) or not_a_rule(lines, i - 1):
+        return False
+    if prev.startswith(("|", ">")) or line.strip().startswith(("|", ">")):
+        return False
+    if line[0] in " \t":
+        return True
+    # Unindented, it may be a line of its own: after a full sentence or a line too short to have been wrapped.
+    new = not line[0].islower() and (re.search(r"[.!?:][\"')*`]*$", prev) or len(prev) < WRAPS_FROM)
+    return not new
+
+
+def human_items(root, files):
+    """human_lines with wrapped lines read as one: (ref of the first line, whole text, file, last line number)."""
+    out, seen, read = [], set(), {}
+    for ref, text, f in human_lines(root, files):
+        lines = read[f] if f in read else read.setdefault(f, _split(files.read(f))[0])
+        first = last = int(ref.rpartition(":")[2]) - 1
+        while _goes_on(lines, first):
+            first -= 1
+        if (f, first) in seen:
+            continue
+        seen.add((f, first))
+        while last + 1 < len(lines) and _goes_on(lines, last + 1):
+            last += 1
+        if last > first:
+            text = " ".join([strip_mark(lines[first])] + [x.strip() for x in lines[first + 1:last + 1]])
+        out.append(("%s:%d" % (f, first + 1), text, f, last + 1))
     return out
 
 

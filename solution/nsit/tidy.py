@@ -83,17 +83,32 @@ def code_says(root, family, names):
 # ---------- the lines ----------
 
 def _lines(root, files, index):
-    """(ref, text, file, kind) for every rule-like line in every place: a person's lines and kept rules."""
-    out = [(ref, text, f, "person") for ref, text, f in P.human_lines(root, files)]
-    out += [(r["id"], r["text"], r.get("file") or "", "kept") for r in index.active()]
+    """(ref, text, file, kind, wrapped) for every rule-like line in every place: a person's lines and kept rules.
+
+    wrapped is "lines 6-7 of CLAUDE.md" for a sentence or list item that runs over several lines, else ""."""
+    out = [(ref, text, f, "person", _wrapped(ref, f, last)) for ref, text, f, last in P.human_items(root, files)]
+    out += [(r["id"], r["text"], r.get("file") or "", "kept", "") for r in index.active()]
     return out
+
+
+def _wrapped(ref, f, last):
+    first = int(ref.rpartition(":")[2])
+    return "lines %d-%d of %s" % (first, last, f) if last > first else ""
+
+
+def _retire(wrong, reason):
+    """The fix for a line to take out. `nsit retire` takes out one line, which would cut a wrapped sentence in half."""
+    if wrong[4]:
+        return ("ask the person first, then take only what is wrong or said twice out of %s with a normal edit; it is one "
+                "wrapped text, so `nsit retire` would leave half a sentence (%s)" % (wrong[4], reason))
+    return "nsit retire %s --reason %s" % (wrong[0], _q(reason))
 
 
 def _steps(files, lines):
     """A person's lines that are steps of a numbered list ("1. `pnpm run format`"): part of a procedure, so
     a note elsewhere naming the same command does not make the step a duplicate to retire."""
     raw, out = {}, set()
-    for ref, _, _, kind in lines:
+    for ref, _, _, kind, _ in lines:
         path, _, n = ref.rpartition(":")
         if kind == "person" and n.isdigit():
             text = raw.setdefault(path, files.read(path).splitlines())
@@ -195,7 +210,7 @@ def scan(root, files, index, everything=True):
     items = _one_per_line([(score, _contradiction(root, index, a, b, clash)) for score, a, b, clash in clashes])[:PER_KIND]
     items += [{"kind": "duplicate", "refs": [keep[0], drop[0]], "texts": [keep[1], drop[1]], "fix_now": True,
                "evidence": '%s and %s say nearly the same: "%s" / "%s"' % (keep[0], drop[0], keep[1][:100], drop[1][:100]),
-               "fix": "nsit retire %s --reason %s" % (drop[0], _q("duplicate of %s" % keep[0]))} for keep, drop in dups]
+               "fix": _retire(drop, "duplicate of %s" % keep[0])} for keep, drop in dups]
     long = _long(root, files)
     # A one-folder line costs every session one line. At session start that is worth raising only when the
     # file is over the limit; `nsit check`, run when the person asks to tidy up, always lists them.
@@ -216,7 +231,7 @@ def _contradiction(root, index, a, b, clash):
     if len(right) == 1:
         wrong = b if right[0] is a else a
         evidence += "; %s, which agrees with %s" % (why, right[0][0])
-        fix = "nsit retire %s --reason %s" % (wrong[0], _q("contradicted %s; %s" % (right[0][0], why)))
+        fix = _retire(wrong, "contradicted %s; %s" % (right[0][0], why))
     else:
         fix = "ask the person which one holds, then `nsit retire` the other, or `nsit replace` it with what holds now"
     return {"kind": "contradiction", "refs": [a[0], b[0]], "texts": [a[1], b[1]], "evidence": evidence,
@@ -270,7 +285,9 @@ def _names_command(text):
 def _one_folder(root, files):
     code = ST.Code(root)
     out = []
-    for ref, text, f in P.human_lines(root, files):
+    for ref, text, f, last in P.human_items(root, files):
+        if _wrapped(ref, f, last):
+            continue  # `nsit move` moves one line, so it would cut a wrapped one in half
         if os.path.basename(f) not in ("CLAUDE.md", "CLAUDE.local.md") or "/" in f.replace(".claude/", ""):
             continue  # a nested CLAUDE.md or a rules file is already scoped to its folder
         if not DIRECTIVE.search(text):

@@ -71,6 +71,72 @@ class Contradictions(unittest.TestCase):
         self.assertIn("agrees with r1", it["evidence"])
 
 
+WRAPPED = """# Demo
+
+Sam builds the site. Kim approves what it says. Netlify builds `master` on every push, so
+**a merge is a release**. This file changes like code: through a PR that Sam reviews.
+
+## Checks
+
+- Tests: `python manage.py test <app>` (SQLite). Run serially: on Windows
+  `--parallel` dies as soon as a test fails. CI runs
+  `docker compose run --rm web python manage.py test --shuffle` on Postgres.
+- Browser, for any change a visitor would see: start the dev server (`npm run dev`, the `web`
+  launch configuration), then `npm run journey -- <the pages your change touches>`. It screenshots
+  the main pages and yours at 1280 and 390 px into `.dev/journey/`; add `--langs en,it` when
+  copy changes. Look at the screenshots, phone width included.
+
+## Shipping
+
+- One board task per branch off `master`, one PR. The PR title says what a visitor gets; the body has
+  **Checks** (tests, lint, build, the journey run), and Sam gets the screenshots of the
+  changed pages with the PR.
+- Netlify then builds `master`. Check the live site with
+  `npm run journey -- --base https://example.com <the changed pages>`: the change is done
+  when it is right there, not when it is merged.
+- Anything that is the firm's own (its logo, `static/firm/`, its details) must never reach a
+  customer's release: the publish script strips it.
+"""
+
+
+class WrappedLines(unittest.TestCase):
+    """Found on two real projects whose CLAUDE.md wraps at 100 columns: each line of a wrapped sentence was read
+    as a rule of its own, so four good rules were reported and `nsit retire` would have cut sentences in half."""
+
+    def tearDown(self):
+        self.p.cleanup()
+
+    def test_a_wrapped_file_with_nothing_wrong_reports_nothing(self):
+        self.p = Project(claude_md=WRAPPED, files={"static/firm/logo.svg": "x\n"})
+        git(self.p.root, "branch", "-M", "master")
+        self.assertEqual(scan(self.p), [])
+        self.assertIsNone(self.p.hook("SessionStart", source="startup"))
+
+    def test_a_wrapped_line_that_is_wrong_is_never_retired_by_its_line_number(self):
+        self.p = Project(claude_md=BASE + "- Always use pnpm, never npm.\n- Set the project up on a new machine and install\n"
+                         "  the packages with npm.\n", files={"pnpm-lock.yaml": "x\n"})
+        items = scan(self.p)
+        self.assertEqual([(it["kind"], it["refs"]) for it in items], [("contradiction", ["CLAUDE.md:5", "CLAUDE.md:6"])])
+        self.assertIn("agrees with CLAUDE.md:5", items[0]["evidence"])
+        self.assertNotIn("nsit retire CLAUDE.md", items[0]["fix"])
+        self.assertIn("lines 6-7 of CLAUDE.md", items[0]["fix"])
+
+    def test_a_wrapped_duplicate_is_never_retired_by_its_line_number(self):
+        self.p = Project(claude_md=BASE + "- Store all money amounts as integer cents in every\n  table of the database.\n")
+        code, out, err = self.p.run("add", "--rule", "Store all money amounts as integer cents in every database table",
+                                    "--why", "floating point broke invoice totals", "--force")
+        self.assertEqual(code, 0, out + err)
+        items = scan(self.p)
+        self.assertEqual([it["kind"] for it in items], ["duplicate"])
+        self.assertNotIn("nsit retire CLAUDE.md", items[0]["fix"])
+        self.assertIn("lines 5-6 of CLAUDE.md", items[0]["fix"])
+
+    def test_short_lines_without_bullets_are_still_rules_of_their_own(self):
+        self.p = Project(claude_md=BASE + "Use npm for installs\nAlways use pnpm, never npm\n",
+                         files={"pnpm-lock.yaml": "x\n"})
+        self.assertEqual(scan(self.p)[0]["fix"].split(" --reason")[0], "nsit retire CLAUDE.md:5")
+
+
 class Duplicates(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()

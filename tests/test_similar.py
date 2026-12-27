@@ -2,7 +2,7 @@ import unittest
 
 import tests.helpers  # noqa: F401  (puts solution/ on the path)
 
-from nsit.similar import compare, find
+from nsit.similar import compare, find, members
 
 
 class Similar(unittest.TestCase):
@@ -26,6 +26,23 @@ class Similar(unittest.TestCase):
         self.assertIn("package manager", reason)
         _, reason = compare("Write tests with vitest.", "Tests run on jest.")
         self.assertIn("test runner", reason)
+
+    def test_main_is_a_branch_only_where_it_names_one(self):
+        for text in ("Never push directly to main.", "Diff feature branches against main", "Compare with `main`",
+                     "Run `git diff main...HEAD`", "Rebase on origin/main before you push", "The main branch is protected",
+                     "The base branch is main", "Use main, not master", "Branch off main for each task",
+                     "Merge to main only after review", "Main is the base branch", "Our trunk is called main"):
+            with self.subTest(text=text):
+                self.assertIn("main", members(text).get("base branch", ()))
+        for text in ("It screenshots the main pages", "The main entry point is `src/main.tsx`", "Start it with `python main.py`",
+                     "Add a link to main pages", "Keep `main()` short", "The main thing is speed",
+                     "Settings live in src/main/config.ts", "Use the main database"):
+            with self.subTest(text=text):
+                self.assertNotIn("base branch", members(text))
+        for text in ("Use Docker to develop and test", "We develop features behind flags", "Copy the master template"):
+            with self.subTest(text=text):
+                self.assertNotIn("base branch", members(text))
+        self.assertIn("develop", members("Open pull requests against develop")["base branch"])
 
     def test_unrelated(self):
         self.assertIsNone(compare("Run the linter before committing.", "Run tests before committing.")[1])

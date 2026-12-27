@@ -41,12 +41,42 @@ def canonical(word):
 EXECUTORS = {"npx", "pnpx", "bunx"}  # run a tool under any package manager: no stance on which one to use
 
 
+# "main", "master" and "develop" are plain words too: "the main pages" and `src/main.tsx` name no branch.
+GIT_WORK = re.compile(r"\b(?:push|merg|rebas|branch|commit|diff|checkout|check out|pull|compar)\w*\b[^.;]*$")
+AFTER_A_BRANCH = re.compile(r"\s+(?:branch\w*|is|are|was|has|must|should|can|may|stays?|and|or|not|nor|but|before|after|when"
+                            r"|whenever|if|unless|until|once|while|as|for|in|on|at|by|with|without|from|to|into|via|only|first"
+                            r"|then|so|because|since|instead|rather|every|again|\w+ly)\b")
+
+
+def _names_a_branch(low, m):
+    """Whether the word at m ("main", "develop") names a git branch where it stands in the (lowercased) text."""
+    before, after = low[:m.start()], low[m.end():]
+    if re.match(r"[(/_-]|\.\w", after) or re.search(r"(?<!\borigin/)(?<!\bupstream/)(?<!\bheads/)(?<=[/._-])$", before) and not before.endswith(".."):
+        return False  # `main()`, `src/main.tsx`: part of a name or a path
+    git_work = bool(GIT_WORK.search(before))
+    if m.group(0) == "develop" and re.search(r"\b(?:we|you|they|i|to)\s+$", before) and not (git_work and before.endswith("to ")):
+        return False  # "we develop", "to develop and test"
+    if not re.match(r"\s+[a-z]", after) or AFTER_A_BRANCH.match(after):
+        return True
+    # Another word follows: "the main pages", unless git is what the line is about ("push to main straight away").
+    return git_work and not re.search(r"\b(?:the|a|an|our|your|its|their|this|each|every)\s+$", before)
+
+
+def _mentions(text):
+    """(match, member, family) for each family member a text names, in order."""
+    low = (text or "").lower()
+    for m in re.finditer(r"[a-z0-9]+", low):
+        name = canonical(m.group(0))
+        family = MEMBER_OF.get(name)
+        if family and (family != "base branch" or _names_a_branch(low, m)):
+            yield m, name, family
+
+
 def _named(text, family):
     """(member, negated) for each member of a family a line names, in order."""
     low = (text or "").lower()
-    return [(canonical(m.group(0)), bool(NEGATION.search(low[:m.start()])))
-            for m in re.finditer(r"[a-z0-9]+", low)
-            if m.group(0) not in EXECUTORS and MEMBER_OF.get(canonical(m.group(0))) == family]
+    return [(name, bool(NEGATION.search(low[:m.start()])))
+            for m, name, fam in _mentions(text) if fam == family and m.group(0) not in EXECUTORS]
 
 
 def prefers(text, family):
@@ -97,11 +127,8 @@ def tokens(text, whole_commands=True):
 def members(text):
     """The family members a text names, grouped by family."""
     found = {}
-    for w in re.findall(r"[a-z0-9]+", (text or "").lower()):
-        w = canonical(w)
-        fam = MEMBER_OF.get(w)
-        if fam:
-            found.setdefault(fam, set()).add(w)
+    for _, name, fam in _mentions(text):
+        found.setdefault(fam, set()).add(name)
     return found
 
 
