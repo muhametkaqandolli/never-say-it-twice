@@ -164,5 +164,61 @@ class Wrappers(unittest.TestCase):
         with open(tried) as f:
             self.assertEqual(len(f.read().split()), 2)  # tried each time, never used
 
+    def hook_with_stubs(self, stubs, folder="bin"):
+        """Run a PreToolUse hook as on Windows with these stand-ins for Python. Each logs its name when it starts.
+        Returns (the names started, in order, the event the last one read)."""
+        import tempfile
+        top = tempfile.mkdtemp(prefix="nsit-stubs-")
+        self.addCleanup(shutil.rmtree, top, True)
+        bindir = os.path.join(top, folder)
+        os.makedirs(bindir)
+        log, event = (os.path.join(top, n).replace("\\", "/") for n in ("log", "event"))
+        for name, body in stubs.items():
+            with open(os.path.join(bindir, name), "w", newline="\n") as f:
+                f.write('#!/bin/sh\necho %s >> "%s"\n%s\n' % (name, log, body.replace("EVENT", event)))
+            os.chmod(os.path.join(bindir, name), 0o755)
+        env = dict(os.environ, PATH=bindir + os.pathsep + os.path.dirname(shutil.which("dirname")), OS="Windows_NT")
+        env.pop("LOCALAPPDATA", None)  # so the launcher looks along PATH for the Store's folder
+        out = subprocess.run([shutil.which("sh"), os.path.join(PLUGIN, "scripts", "nsit-hook"), "PreToolUse"],
+                             input='{"a": 1}', env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                             universal_newlines=True)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        with open(log) as f, open(event) as g:
+            return f.read().split(), g.read()
+
+    TAKES = 'case "$*" in *hook*PreToolUse) cat > "EVENT" ;; esac'  # a Python that works
+
+    def test_a_working_python_is_started_once(self):
+        # Every tool call waits for this, and each start costs about 100 ms on Windows.
+        self.assertEqual(self.hook_with_stubs({"python3": self.TAKES, "python": self.TAKES}),
+                         (["python3"], '{"a": 1}'))
+
+    def test_a_python_too_old_leaves_the_event_for_the_next(self):
+        self.assertEqual(self.hook_with_stubs({"python3": "exit 1", "python": self.TAKES}),
+                         (["python3", "python"], '{"a": 1}'))
+
+    def test_a_python_from_the_store_folder_gets_a_trial_run_first(self):
+        self.assertEqual(self.hook_with_stubs({"python3": self.TAKES}, folder="WindowsApps"),
+                         (["python3", "python3"], '{"a": 1}'))
+
+
+class Loading(unittest.TestCase):
+    def test_a_tool_call_in_a_project_with_no_rules_loads_no_heavy_module(self):
+        # The secret filter alone takes longer to load than the rest of the hook on Windows.
+        import sys
+        p = Project(claude_md="# Demo\n")
+        self.addCleanup(p.cleanup)
+        code = ("import io, sys; sys.path.insert(0, sys.argv[1]); from nsit import hooks; "
+                "hooks.main(['PreToolUse'], stdin=io.StringIO(sys.argv[2]), stdout=io.StringIO()); "
+                "print(sorted({'nsit.redact', 'nsit.spoken', 'nsit.rules', 'nsit.guard', 'subprocess', 'secrets'}"
+                " & set(sys.modules)))")
+        for tool, given in (("Read", {"file_path": "a.md"}), ("Bash", {"command": "git status"})):
+            payload = json.dumps({"session_id": "s", "cwd": p.root, "tool_name": tool, "tool_input": given})
+            out = subprocess.run([sys.executable, "-I", "-c", code, PLUGIN, payload], cwd=p.root,
+                                 env=dict(os.environ, CLAUDE_PROJECT_DIR=p.root), stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual(out.stdout.strip(), "[]", out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

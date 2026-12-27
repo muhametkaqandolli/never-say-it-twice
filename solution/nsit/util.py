@@ -11,9 +11,23 @@ STATE_DIR = ".claude/never-say-it-twice"          # index, store, archive, local
 RULES_DIR = ".claude/rules/never-say-it-twice"    # folder rules, loaded by Claude Code through `paths:`
 
 
+PLACEHOLDER = "[secret removed]"                 # what the secret filter leaves in a secret's place
+
+
 def session_key(session_id):
     """A 12-character stand-in for a session id, short enough that the secret filter leaves it alone."""
     return hashlib.sha1(str(session_id or "unknown").encode("utf-8")).hexdigest()[:12]
+
+
+def has_rules(root):
+    """Whether any rule was kept here, without reading them: the cheap test a hook makes before anything else."""
+    base = os.path.join(root, *STATE_DIR.split("/"))
+    if os.path.isfile(os.path.join(base, "index.json")):
+        return True
+    try:
+        return any(n.endswith(".json") for n in os.listdir(os.path.join(base, "records")))
+    except OSError:
+        return False
 
 
 def now_iso():

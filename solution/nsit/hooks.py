@@ -11,9 +11,8 @@ import os
 import re
 import sys
 
-from .redact import Redactor
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, locked, now_iso, one_line, project_root, session_key
+from .util import STATE_DIR, has_rules, locked, now_iso, one_line, project_root, session_key
 
 
 class _Lazy:
@@ -33,6 +32,14 @@ capture, draft, ending, enforce, failures, generated, own, stale, state, tidy, t
     _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "own", "stale", "state", "tidy",
                        "triggers"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
+
+
+def Redactor(root):
+    """The secret filter for this project. Its patterns take longer to load than the rest of the plugin together, so
+    a hook that writes nothing doesn't load it."""
+    from . import redact
+    return redact.Redactor(root)
+
 
 HANDLERS = {}
 
@@ -333,7 +340,7 @@ def rules_before(data, root):
     A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
     or a folder rule before a write) holds the call once instead.
     """
-    if not R.has_rules(root):
+    if not has_rules(root):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     command = tool_input.get("command") if tool in SHELL_TOOLS else None

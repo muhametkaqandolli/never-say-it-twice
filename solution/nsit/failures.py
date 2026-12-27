@@ -17,7 +17,6 @@ what works instead, or else what not to do here and why.
 
 import os
 import re
-import subprocess
 
 from .own import only_nsit, unquoted
 from .shell import SHELL_TOOLS
@@ -444,6 +443,7 @@ def base_branch_instead(root, command, error):
         return None, None
     have = []
     for b in BASES:
+        import subprocess
         try:
             ok = subprocess.run(["git", "-C", root, "rev-parse", "--verify", "-q", "refs/heads/" + b],
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
@@ -455,6 +455,7 @@ def base_branch_instead(root, command, error):
 
 
 def _has_branch(root, name):
+    import subprocess  # here, not at the top: a hook that runs no git doesn't pay for loading it
     try:
         return subprocess.run(["git", "-C", root, "rev-parse", "--verify", "-q", "refs/heads/" + name],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5).returncode == 0
