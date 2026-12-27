@@ -201,6 +201,21 @@ class Wrappers(unittest.TestCase):
         self.assertEqual(self.hook_with_stubs({"python3": self.TAKES}, folder="WindowsApps"),
                          (["python3", "python3"], '{"a": 1}'))
 
+    def test_a_plugin_that_fails_to_load_is_not_taken_for_a_missing_python(self):
+        import tempfile
+        top = tempfile.mkdtemp(prefix="nsit-broken-")
+        self.addCleanup(shutil.rmtree, top, True)
+        plugin = os.path.join(top, "plugin")
+        shutil.copytree(PLUGIN, plugin, ignore=shutil.ignore_patterns("__pycache__"))
+        with open(os.path.join(plugin, "nsit", "hooks.py"), "w") as f:
+            f.write("raise ImportError('half an update')\n")
+        for system in ("Windows_NT", ""):
+            out = subprocess.run([shutil.which("sh"), os.path.join(plugin, "scripts", "nsit-hook"), "SessionStart"],
+                                 input='{"a": 1}', env=dict(os.environ, OS=system), stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, universal_newlines=True)
+            self.assertEqual((out.returncode, out.stdout), (0, ""), out.stderr)
+            self.assertEqual(out.stderr.count("half an update"), 1, out.stderr)  # said once: no other Python tried
+
 
 class Loading(unittest.TestCase):
     def test_a_tool_call_in_a_project_with_no_rules_loads_no_heavy_module(self):
