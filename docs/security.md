@@ -20,7 +20,7 @@ The prompt itself is kept only while its session lasts: the hooks save it, filte
 
 ## Model and network calls
 
-None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a timeout: 15 seconds at session start, 5 at session end, 10 for the rest. A normal run takes about 35 ms on Linux, most of it Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, PowerShell, Write and NotebookEdit.
+None. The plugin calls no model, and `plugin.json` declares no network hosts (`"network": {"hosts": []}`). The hooks and `nsit` read and write local files and run local, read-only `git` commands: `log`, `show`, `blame`, `ls-files`, `rev-parse`, `merge-base`, `status`, `symbolic-ref`, `check-ignore` and `config user.name`. The one write inside `.git` is `nsit guard --install`, which adds the pre-commit hook when you ask for it. The guard script itself runs `git diff` and `git rev-parse`. Each hook has a timeout: 15 seconds at session start, 5 at session end, 10 for the rest. A normal run takes about 35 ms on Linux and about 240 ms on Windows, where starting a program is slower; most of it is the shell and Python starting: each event loads only the modules it needs, and PostToolUse runs only after Bash, PowerShell, Write and NotebookEdit.
 
 ## Permissions
 

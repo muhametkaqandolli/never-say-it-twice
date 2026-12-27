@@ -16,8 +16,7 @@ import re
 from urllib.parse import unquote
 
 from . import spoken
-
-PLACEHOLDER = "[secret removed]"
+from .util import PLACEHOLDER
 
 # Known token shapes. A superset of the patterns the hackathon kit's ./check greps for.
 TOKEN_PATTERNS = [

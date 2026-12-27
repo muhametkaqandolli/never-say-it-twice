@@ -15,7 +15,6 @@ from . import places as P
 from . import rules as R
 from . import shell
 from .own import only_nsit, runs_nsit, unquoted
-from .redact import Redactor
 from .util import locked, now_iso, one_line, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -139,6 +138,7 @@ def check(root, tool, tool_input, cwd=None):
     with locked(root):
         files = P.Files(root)
         index = R.Index(root, files)
+        from .redact import Redactor  # here, not at the top: a call that breaks no rule writes nothing
         redactor = Redactor(root)
         denied, reminded = [], []
         for rec in index.active():
