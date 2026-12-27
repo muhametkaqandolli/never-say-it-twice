@@ -31,12 +31,15 @@ class Similar(unittest.TestCase):
         for text in ("Never push directly to main.", "Diff feature branches against main", "Compare with `main`",
                      "Run `git diff main...HEAD`", "Rebase on origin/main before you push", "The main branch is protected",
                      "The base branch is main", "Use main, not master", "Branch off main for each task",
-                     "Merge to main only after review", "Main is the base branch", "Our trunk is called main"):
+                     "Merge to main only after review", "Main is the base branch", "Our trunk is called main",
+                     "Keep main green", "Always keep main deployable", "Tag releases on main using semver",
+                     "main/master is protected", "Never push to master/main", "main-only deploys"):
             with self.subTest(text=text):
                 self.assertIn("main", members(text).get("base branch", ()))
         for text in ("It screenshots the main pages", "The main entry point is `src/main.tsx`", "Start it with `python main.py`",
                      "Add a link to main pages", "Keep `main()` short", "The main thing is speed",
-                     "Settings live in src/main/config.ts", "Use the main database"):
+                     "Settings live in src/main/config.ts", "Use the main database", "Show it in main navigation",
+                     "Sources are in src/main/master.py", "Style it with .main-only-print"):
             with self.subTest(text=text):
                 self.assertNotIn("base branch", members(text))
         for text in ("Use Docker to develop and test", "We develop features behind flags", "Copy the master template"):

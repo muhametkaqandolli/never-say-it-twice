@@ -34,7 +34,11 @@ SECTION_NOTE = (
 COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-]).*-->\s*$")
 HEADING_RE = re.compile(r"^#{1,2}\s")
 LIST_MARK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
-WRAPS_FROM = 50  # a line shorter than this was ended by the person, not wrapped
+WRAPS_FROM = 50   # a line shorter than this was ended by the person, not wrapped
+WRAPS_AT = 72     # the narrowest width files are usually wrapped at
+BULLET_RE = re.compile(r"^\s*[\u2022\u2023\u25e6\u25aa]")  # typed bullets, which Markdown doesn't read as a list
+# A line that ends like this has more to come on the next one, however short it is.
+UNFINISHED_RE = re.compile(r"(?:,|\b(?:a|an|the|and|or|but|so|to|of|in|on|at|by|for|with|from|into|as|than|that|which|when|if))$", re.I)
 PRUNE = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
 
 
@@ -335,19 +339,31 @@ def human_lines(root, files):
 def _goes_on(lines, i):
     """True when line i continues the sentence or list item above it, because the file wraps its lines."""
     line, prev = lines[i], lines[i - 1].strip() if i else ""
-    if not line.strip() or not prev or LIST_MARK_RE.match(line) or not_a_rule(lines, i) or not_a_rule(lines, i - 1):
+    if not line.strip() or not prev or LIST_MARK_RE.match(line) or BULLET_RE.match(line):
+        return False
+    if not_a_rule(lines, i) or not_a_rule(lines, i - 1):
         return False
     if prev.startswith(("|", ">")) or line.strip().startswith(("|", ">")):
         return False
     if line[0] in " \t":
         return True
-    # Unindented, it may be a line of its own: after a full sentence or a line too short to have been wrapped.
-    new = not line[0].islower() and (re.search(r"[.!?:][\"')*`]*$", prev) or len(prev) < WRAPS_FROM)
-    return not new
+    # Unindented, it may be a line of its own: one rule per line, with no bullets.
+    if UNFINISHED_RE.search(prev):
+        return True
+    if line[0].islower():
+        return len(prev) >= WRAPS_FROM
+    if re.search(r"[.!?:][\"')*`]*$", prev):
+        return False
+    # A wrapped line breaks where its next word (or code span) no longer fits; a line of its own ends where it ends.
+    word = re.match(r"`[^`]*`\S*|\S+", line).group(0)
+    return len(prev) + 1 + len(word) > max(WRAPS_AT, len(line))
 
 
 def human_items(root, files):
-    """human_lines with wrapped lines read as one: (ref of the first line, whole text, file, last line number)."""
+    """human_lines with wrapped lines read as one: (ref of the first line, whole text, file, last line number).
+
+    A line kept as a rule (an nsit comment under it) is that rule's text, so it ends the item and is left out of
+    the text. It still counts in the last line number: the lines above it are half a sentence without it."""
     out, seen, read = [], set(), {}
     for ref, text, f in human_lines(root, files):
         lines = read[f] if f in read else read.setdefault(f, _split(files.read(f))[0])
@@ -357,10 +373,12 @@ def human_items(root, files):
         if (f, first) in seen:
             continue
         seen.add((f, first))
-        while last + 1 < len(lines) and _goes_on(lines, last + 1):
+        kept = False
+        while not kept and last + 1 < len(lines) and _goes_on(lines, last + 1):
             last += 1
+            kept = bool(comment_below(lines, last))
         if last > first:
-            text = " ".join([strip_mark(lines[first])] + [x.strip() for x in lines[first + 1:last + 1]])
+            text = " ".join([strip_mark(lines[first])] + [x.strip() for x in lines[first + 1:last + (not kept)]])
         out.append(("%s:%d" % (f, first + 1), text, f, last + 1))
     return out
 

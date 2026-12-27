@@ -234,6 +234,10 @@ def _contradiction(root, index, a, b, clash):
         fix = _retire(wrong, "contradicted %s; %s" % (right[0][0], why))
     else:
         fix = "ask the person which one holds, then `nsit retire` the other, or `nsit replace` it with what holds now"
+        long = [x[4] for x in (a, b) if x[4]]
+        if long:  # a line number names only the first line of a wrapped text
+            fix = ("ask the person which one holds, then change the other. Change %s with a normal edit: wrapped text, so "
+                   "`nsit retire` or `nsit replace` would leave half a sentence" % " and ".join(long))
     return {"kind": "contradiction", "refs": [a[0], b[0]], "texts": [a[1], b[1]], "evidence": evidence,
             "fix": fix, "fix_now": True}
 

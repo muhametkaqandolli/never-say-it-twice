@@ -42,24 +42,37 @@ EXECUTORS = {"npx", "pnpx", "bunx"}  # run a tool under any package manager: no 
 
 
 # "main", "master" and "develop" are plain words too: "the main pages" and `src/main.tsx` name no branch.
+BRANCHES = "(?:%s)" % "|".join(sorted(FAMILIES["base branch"]))
+# Part of a name or a path: `main()`, `src/main.tsx`. Not "main/master" or "main-only".
+IN_A_NAME_AFTER = re.compile(r"[(_]|\.\w|/(?!%s\b(?![/.(_-]))|-(?!(?:only|based|branch)\b(?!-))" % BRANCHES)
+IN_A_NAME_BEFORE = re.compile(r"(?:(?<!\.)\.|[_-]|(?<!\borigin)(?<!\bupstream)(?<!\bheads)/)$")
+BOTH_BEFORE = re.compile(r"(?:^|[^\w/.-])%s/$" % BRANCHES)
 GIT_WORK = re.compile(r"\b(?:push|merg|rebas|branch|commit|diff|checkout|check out|pull|compar)\w*\b[^.;]*$")
+DETERMINER = re.compile(r"\b(?:the|a|an|our|your|its|their|this|each|every)\s+$")
 AFTER_A_BRANCH = re.compile(r"\s+(?:branch\w*|is|are|was|has|must|should|can|may|stays?|and|or|not|nor|but|before|after|when"
                             r"|whenever|if|unless|until|once|while|as|for|in|on|at|by|with|without|from|to|into|via|only|first"
                             r"|then|so|because|since|instead|rather|every|again|\w+ly)\b")
+# What "main" and "master" describe when they are plain words with no "the" before them ("a link to main pages").
+MAIN_THING = re.compile(r"\s+(?:pages?|entry|points?|modules?|functions?|methods?|class(?:es)?|files?|folders?|director(?:y|ies)"
+                        r"|menus?|navigation|nav|windows?|threads?|process(?:es)?|loops?|content|layouts?|sections?|areas?"
+                        r"|columns?|colou?rs?|features?|things?|ideas?|parts?|goals?|reasons?|components?|screens?|views?"
+                        r"|headings?|titles?|texts?|buttons?|databases?|tables?|data|lists?|slides?|templates?|cop(?:y|ies)"
+                        r"|passwords?|keys?|records?|dependenc(?:y|ies)|packages?|apps?|sites?|users?|accounts?)\b")
 
 
 def _names_a_branch(low, m):
     """Whether the word at m ("main", "develop") names a git branch where it stands in the (lowercased) text."""
     before, after = low[:m.start()], low[m.end():]
-    if re.match(r"[(/_-]|\.\w", after) or re.search(r"(?<!\borigin/)(?<!\bupstream/)(?<!\bheads/)(?<=[/._-])$", before) and not before.endswith(".."):
-        return False  # `main()`, `src/main.tsx`: part of a name or a path
+    if IN_A_NAME_AFTER.match(after) or IN_A_NAME_BEFORE.search(before) and not BOTH_BEFORE.search(before):
+        return False
     git_work = bool(GIT_WORK.search(before))
     if m.group(0) == "develop" and re.search(r"\b(?:we|you|they|i|to)\s+$", before) and not (git_work and before.endswith("to ")):
         return False  # "we develop", "to develop and test"
     if not re.match(r"\s+[a-z]", after) or AFTER_A_BRANCH.match(after):
         return True
-    # Another word follows: "the main pages", unless git is what the line is about ("push to main straight away").
-    return git_work and not re.search(r"\b(?:the|a|an|our|your|its|their|this|each|every)\s+$", before)
+    if DETERMINER.search(before):
+        return False  # "the main pages"
+    return git_work if m.group(0) == "develop" else not MAIN_THING.match(after)
 
 
 def _mentions(text):
@@ -75,8 +88,12 @@ def _mentions(text):
 def _named(text, family):
     """(member, negated) for each member of a family a line names, in order."""
     low = (text or "").lower()
-    return [(name, bool(NEGATION.search(low[:m.start()])))
-            for m, name, fam in _mentions(text) if fam == family and m.group(0) not in EXECUTORS]
+    found = [(m, name, bool(NEGATION.search(low[:m.start()])))
+             for m, name, fam in _mentions(text) if fam == family and m.group(0) not in EXECUTORS]
+    # "main/master is protected" means whichever there is, so it takes no side.
+    return [(name, negated) for m, name, negated in found
+            if family != "base branch" or negated or "/" not in (low[m.end():m.end() + 1], low[max(m.start() - 1, 0):m.start()])
+            or re.search(r"\b(?:origin|upstream|heads)/$", low[:m.start()])]
 
 
 def prefers(text, family):
