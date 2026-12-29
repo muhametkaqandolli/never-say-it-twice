@@ -1,0 +1,35 @@
+{
+  "id": "code-solution-nsit-runs-python-2kn",
+  "text": "Code in solution/nsit/ runs on Python 3.8, so no match statements and no X | Y types.",
+  "why": "the README promises Python 3.8 or newer.",
+  "who": "muhametkaqandolli",
+  "when": "2026-12-23T15:07Z",
+  "source": {
+    "kind": "file",
+    "text": "docs/never-say-it-twice-design.md, Q4"
+  },
+  "scope": {
+    "paths": [
+      "solution/nsit/**"
+    ],
+    "words": [],
+    "tools": []
+  },
+  "until": null,
+  "anchors": [
+    "solution/nsit"
+  ],
+  "enforce": null,
+  "breaks": [],
+  "status": "active",
+  "place": "rules",
+  "file": ".claude/rules/never-say-it-twice/code-solution-nsit-runs-python-2kn.md",
+  "origin": "plugin",
+  "supersedes": null,
+  "superseded_by": null,
+  "ended": null,
+  "fired": {
+    "count": 0,
+    "last": null
+  }
+}

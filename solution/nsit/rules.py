@@ -13,11 +13,8 @@ import hashlib
 import json
 import os
 import re
-import secrets
 
-from . import guard as G
-from .redact import PLACEHOLDER
-from .util import STATE_DIR, atomic_write, clean_text, read_text, sentence
+from .util import PLACEHOLDER, STATE_DIR, atomic_write, clean_text, read_text, sentence
 
 RECORDS = STATE_DIR + "/records"
 OLD_INDEX = STATE_DIR + "/index.json"
@@ -27,6 +24,13 @@ ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")   # r7 (before rule files) or no
 OLD_ID = re.compile(r"r\d+")
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o, 1/l/i: an id is read and typed
 ID_WORDS, ID_CHARS, WORD_CHARS = 5, 32, 14
+
+
+def _letter():
+    import secrets  # here, not at the top: only a new rule needs one
+    return secrets.choice(LETTERS)
+
+
 _NO = re.compile(r"^\s*(?:never|don['\u2019]?t|do\s+not)\b", re.I)
 _SMALL = {"a", "an", "the", "to", "of", "for", "in", "on", "at", "by", "with", "and", "or", "is", "are", "be", "it",
           "its", "this", "that", "our", "we", "you", "your", "any", "all", "from", "into", "as", "so", "than", "then",
@@ -205,7 +209,7 @@ class Index:
         redactor = Redactor(self.root)
         words = id_words(text, redactor)
         for _ in range(200):
-            rid = "%s-%s" % (words, "".join(secrets.choice(LETTERS) for _ in range(3)))
+            rid = "%s-%s" % (words, "".join(_letter() for _ in range(3)))
             if rid not in self.rules and not self.files.exists(record_path(rid)) and redactor.text(rid) == rid:
                 return rid
         raise IndexError_("no free id for %r" % words)
@@ -236,18 +240,8 @@ class Index:
             if self._raw.get(rid) != text:
                 self.files.write(record_path(rid), text)
                 self._raw[rid] = text
+        from . import guard as G  # here, as most hooks write no rule
         G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern
-
-
-def has_rules(root):
-    """Whether any rule was kept here, without reading them: the cheap test a hook makes before anything else."""
-    base = os.path.join(root, *STATE_DIR.split("/"))
-    if os.path.isfile(os.path.join(base, "index.json")):
-        return True
-    try:
-        return any(n.endswith(".json") for n in os.listdir(os.path.join(base, "records")))
-    except OSError:
-        return False
 
 
 def convert_once(root):
@@ -294,7 +288,7 @@ def convert(root):
             words = id_words(rec.get("text"))
             new = rid
             while new in taken:
-                new = "%s-%s" % (words, "".join(secrets.choice(LETTERS) for _ in range(3)))
+                new = "%s-%s" % (words, "".join(_letter() for _ in range(3)))
             renamed.append((rid, new))
             rec = dict(rec, id=new, was=rid)
             path = os.path.join(folder, new + ".json")

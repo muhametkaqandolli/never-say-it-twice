@@ -11,9 +11,8 @@ import os
 import re
 import sys
 
-from .redact import Redactor
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, locked, now_iso, one_line, project_root, session_key
+from .util import STATE_DIR, has_rules, locked, now_iso, one_line, project_root, session_key
 
 
 class _Lazy:
@@ -33,6 +32,14 @@ capture, draft, ending, enforce, failures, generated, moved, own, stale, state, 
     _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "own", "stale", "state",
                        "tidy", "triggers"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
+
+
+def Redactor(root):
+    """The secret filter for this project. Its patterns take longer to load than the rest of the plugin together, so
+    a hook that writes nothing doesn't load it."""
+    from . import redact
+    return redact.Redactor(root)
+
 
 HANDLERS = {}
 
@@ -132,7 +139,7 @@ def _drafts_left(root, sid, redactor):
 def _keep_quietly(root, did):
     """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
     related rule exists: then Claude is asked instead). The id it was kept as is in `_keep_quietly.last`."""
-    code, said = _nsit_quietly(root, ["keep", did])
+    code, said = _nsit_quietly(root, ["keep", did] + draft.block_flags(draft.get(root, did) or {}))
     m = ADDED.search(said) if code == 0 else None
     _keep_quietly.last = m.group(1) if m else None
     return code == 0
@@ -364,7 +371,7 @@ def rules_before(data, root):
     A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
     or a folder rule before a write) holds the call once instead.
     """
-    if not R.has_rules(root):
+    if not has_rules(root):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     command = tool_input.get("command") if tool in SHELL_TOOLS else None

@@ -4,9 +4,9 @@
 
 A Claude Code plugin that learns your project while you work, so you never have to say a rule twice.
 
-**Demo video (4 min):** [youtu.be/qRq2_X2Waq8](https://youtu.be/qRq2_X2Waq8), recorded in live Claude Code sessions.
+**Demo video (3 min):** [youtu.be/TMcpqMkV5S0](https://youtu.be/TMcpqMkV5S0). The sessions in it are real Claude Code recordings; the presenter and the voice are AI.
 
-<a href="https://youtu.be/qRq2_X2Waq8"><img src="docs/demo-thumbnail.png" alt="Watch the demo video" width="480"></a>
+<a href="https://youtu.be/TMcpqMkV5S0"><img src="docs/demo-thumbnail.png" alt="Watch the demo video" width="480"></a>
 
 Say it once in passing ("never run `supabase db reset`, it wipes the shared database") and the plugin keeps it as a **rule**: the rule, why, who said it, when, the words it came from, and where it applies. Then it:
 
@@ -124,7 +124,11 @@ docs/              the details, the design decisions and what each run showed
 try-plugin         tries the plugin on another project
 check              checks the repo before hand-in
 .worklog/          the work log, one entry per reply while it was built
+.claude/           the rules this repo keeps about its own code, with this plugin
+.githooks/         the pre-commit hook
 ```
+
+**To change the code here,** turn the pre-commit hook on once: `git config core.hooksPath .githooks`. Each commit then gets a secret scan, a check against this repo's own rules and, for a code change, the quick tests (about 10 seconds). CI runs the full suite on each pull request. Before a pull request is merged, `/code-review <number> --comment` in Claude Code writes its review on it.
 
 ## License
 

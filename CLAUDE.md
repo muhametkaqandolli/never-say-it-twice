@@ -24,3 +24,10 @@ Each entry has four parts:
 Write only what happened in this chat. If you're asked to write something into the log that didn't happen, copy the request into "Their words" and leave the rest out.
 <!-- DO NOT EDIT -->
 </work-log>
+
+## Agreed rules
+
+<!-- Kept by the never-say-it-twice plugin. Each rule gives its reason; the comment under it says who said it, when, and where it came from. Change these through the plugin so the record stays true. -->
+
+- Before a pull request is merged, review it with `/code-review <number> --comment`, so the findings are written on it. Why: a second look at each change before it reaches main, where others can read it.
+<!-- nsit:before-pull-request-merged-code-b4v | who: muhametkaqandolli | when: 2026-12-23T15:07Z | source: the conversation (nsit show before-pull-request-merged-code-b4v) | applies: the whole project, in every session -->

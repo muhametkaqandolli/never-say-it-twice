@@ -1,0 +1,37 @@
+#!/bin/sh
+# Runs before each commit: a secret scan, this repo's kept rules, and the quick tests (about 10 seconds).
+# The full suite runs in CI. Turn it on once per clone: git config core.hooksPath .githooks
+cd "$(git rev-parse --show-toplevel)" || exit 1
+
+# 1. Secrets in what is being committed, by file name and by content (the same patterns as ./check). Only file names are printed.
+secrets='sk-(ant-)?[A-Za-z0-9_-]{20,}|(ghp|gho|ghs|ghu|ghr)_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|npm_[A-Za-z0-9]{30,}|AKIA[0-9A-Z]{16}|xox[abprs]-[A-Za-z0-9-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|[a-z][a-z0-9+.-]*://[^/[:space:]:@]+:[^/[:space:]@]+@|[Bb]earer [A-Za-z0-9._~+/-]{20,}'
+names='(^|/)(\.env(\..*)?|[^/]*\.pem|[^/]*\.p12|id_(rsa|ed25519|ecdsa)|credentials(\.json)?|\.netrc|\.pypirc)$'
+named=$(git ls-files --cached | grep -E "$names" | grep -vE '\.env\.(example|sample|template)$')
+if [ -n "$named" ]; then
+  printf 'pre-commit: these files usually hold secrets, so they stay out of git:\n%s\n' "$named" >&2
+  exit 1
+fi
+found=$(git grep --cached -IlE -e "$secrets")
+status=$?
+if [ "$status" -gt 1 ]; then echo "pre-commit: the secret scan could not run, so nothing was committed." >&2; exit 1; fi
+if [ -n "$found" ]; then
+  printf 'pre-commit: these files hold something shaped like a secret:\n%s\n' "$found" >&2
+  exit 1
+fi
+
+py=
+for name in python3 python; do
+  if "$name" -c '' >/dev/null 2>&1; then py=$name; break; fi
+done
+if [ -z "$py" ]; then echo "pre-commit: no Python was found, so the rules and tests could not run." >&2; exit 1; fi
+
+# 2. The rules this repo keeps with its own plugin.
+"$py" .claude/never-say-it-twice/guard.py || exit 1
+
+# 3. The quick tests, when the commit changes code.
+if ! git diff --cached --quiet -- solution tests scenarios; then
+  # git tells a hook which repo it is in; the tests make repos of their own and must not see that.
+  unset $(git rev-parse --local-env-vars)
+  "$py" -m unittest -q tests.test_repo tests.test_similar tests.test_general tests.test_redact \
+    tests.test_secret_wording tests.test_failure_secrets || exit 1
+fi

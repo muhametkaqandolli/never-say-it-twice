@@ -1,0 +1,33 @@
+{
+  "id": "hooks-cli-use-python-standard-62m",
+  "text": "The hooks and the CLI use the Python standard library only.",
+  "why": "people install the plugin from a git folder, so there is nothing to install with pip.",
+  "who": "muhametkaqandolli",
+  "when": "2026-12-23T15:07Z",
+  "source": {
+    "kind": "file",
+    "text": "docs/never-say-it-twice-design.md, Q4"
+  },
+  "scope": {
+    "paths": [
+      "solution/nsit/**"
+    ],
+    "words": [],
+    "tools": []
+  },
+  "until": null,
+  "anchors": [],
+  "enforce": null,
+  "breaks": [],
+  "status": "active",
+  "place": "rules",
+  "file": ".claude/rules/never-say-it-twice/hooks-cli-use-python-standard-62m.md",
+  "origin": "plugin",
+  "supersedes": null,
+  "superseded_by": null,
+  "ended": null,
+  "fired": {
+    "count": 0,
+    "last": null
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "id": "before-pull-request-merged-code-b4v",
+  "text": "Before a pull request is merged, review it with `/code-review <number> --comment`, so the findings are written on it.",
+  "why": "a second look at each change before it reaches main, where others can read it.",
+  "who": "muhametkaqandolli",
+  "when": "2026-12-23T15:07Z",
+  "source": {
+    "kind": "conversation",
+    "text": "the plan made after the judges' feedback, 23 December 2026"
+  },
+  "scope": {
+    "paths": [],
+    "words": [],
+    "tools": []
+  },
+  "until": null,
+  "anchors": [
+    "/code-review <number> --comment"
+  ],
+  "enforce": null,
+  "breaks": [],
+  "status": "active",
+  "place": "inline",
+  "file": "CLAUDE.md",
+  "origin": "plugin",
+  "supersedes": null,
+  "superseded_by": null,
+  "ended": null,
+  "fired": {
+    "count": 0,
+    "last": null
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "id": "plugin-makes-no-network-calls-5y3",
+  "text": "The plugin makes no network calls and no model calls.",
+  "why": "the README promises it, and a hook has to be quick and private.",
+  "who": "muhametkaqandolli",
+  "when": "2026-12-23T15:07Z",
+  "source": {
+    "kind": "file",
+    "text": "README.md, how it works"
+  },
+  "scope": {
+    "paths": [
+      "solution/nsit/**"
+    ],
+    "words": [],
+    "tools": []
+  },
+  "until": null,
+  "anchors": [],
+  "enforce": {
+    "tool": "Edit",
+    "pattern": "^solution/nsit/.*\\.py$",
+    "block_first": false,
+    "since": null,
+    "content": "^\\s*(?:import|from)\\s+(?:socket|ssl|ftplib|smtplib|http|urllib\\.request|xmlrpc|requests|httpx|aiohttp|urllib3|anthropic|openai)\\b|^\\s*from\\s+urllib\\s+import\\s+.*\\brequest\\b"
+  },
+  "breaks": [],
+  "status": "active",
+  "place": "rules",
+  "file": ".claude/rules/never-say-it-twice/plugin-makes-no-network-calls-5y3.md",
+  "origin": "plugin",
+  "supersedes": null,
+  "superseded_by": null,
+  "ended": null,
+  "fired": {
+    "count": 0,
+    "last": null
+  }
+}
