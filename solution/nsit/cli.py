@@ -953,6 +953,33 @@ def _stale_reason(ctx, ref, old):
     return None
 
 
+def _move_patterns(ctx, rec, old, new):
+    """Swap the old place in the rule's block and trigger patterns. True when one changed; a note for each that
+    may still name the old place, because the rule would read right and guard nothing."""
+    moved, block, scope = False, FZ.given(rec) or {}, rec["scope"]
+    held = [(block, key) for key in ("pattern", "content") if block.get(key)] + [(t, "pattern") for t in scope.get("tools") or []]
+    for holder, key in held:
+        was = holder[key]
+        holder[key] = EN.move_pattern(was, old, new)
+        if holder[key] != was:
+            moved = True
+            ctx.notes.append("Its pattern moved too: %s -> %s" % (was, holder[key]))
+    for holder, key in held:
+        if not EN.still_names(holder[key], old, new):
+            continue
+        # The command says the rule's other patterns again, because enforce and move replace them all.
+        if holder is block:
+            fix = "nsit enforce %s --tool %s" % (rec["id"], block.get("tool"))
+            fix += "".join(" --%s '%s'" % (k, "..." if k == key else block[k]) for h, k in held if h is block)
+            fix += " --block-first" if block.get("block_first") else ""
+        else:
+            fix = "nsit move %s" % rec["id"]
+            fix += "".join(" --%s '%s'" % (k, ",".join(scope[k])) for k in ("paths", "words") if scope.get(k))
+            fix += "".join(" --on '%s:%s'" % (t["tool"], "..." if t is holder else t["pattern"]) for t in scope["tools"])
+        ctx.notes.append("Note: its pattern `%s` may still name the old place. If it does, change it: `%s`" % (holder[key], fix))
+    return moved
+
+
 def cmd_update(ctx, args):
     old, new = clean_text(args.from_text), ctx.redactor.text(clean_text(args.to_text))
     if not old or not new or old == new:
@@ -989,7 +1016,7 @@ def cmd_update(ctx, args):
         raise Fail("%s is %s; nothing to update" % (rec["id"], rec["status"]))
     before_text = rec["text"]
     fields = [rec.get("text") or "", rec.get("why") or ""] + list(rec["scope"].get("paths") or []) + list(rec.get("anchors") or [])
-    if not any(old in f for f in fields):
+    if not _move_patterns(ctx, rec, old, new) and not any(old in f for f in fields):
         raise Fail("%s does not mention %r" % (rec["id"], old), EXIT_NOT_FOUND)
     rec["text"] = rec["text"].replace(old, new)
     rec["why"] = (rec.get("why") or "").replace(old, new)
