@@ -14,6 +14,7 @@ from . import frozen as FZ
 from . import places as P
 from . import rules as R
 from . import shell
+from .guard_script import SAYS_RULES
 from .own import only_nsit, runs_nsit, unquoted
 from .util import locked, now_iso, one_line, read_text
 
@@ -102,6 +103,8 @@ def _found(rec, tool, text, added):
         elif e.get("pattern") and re.search(e["pattern"], text) is None:
             return None
         if e.get("content"):
+            if SAYS_RULES.search(text):  # the file that says the rule holds its words
+                return None
             line = next((l for l in added if re.search(e["content"], l)), None)
             return None if line is None else "%s: %s" % (text, line.strip())
         return text
