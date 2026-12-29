@@ -26,6 +26,7 @@ What the plugin does for each of the contest's six jobs, and the extensions beyo
   - a package script or make target that disappeared, with the closest one left. `pnpm vitest` runs a tool, so only a name `package.json` had as a script counts;
   - a kept line someone edited by hand, so the record no longer matches it.
 - **The fix is one command.** `nsit update CLAUDE.md:59 --from 'src/lib/old.ts' --to 'src/lib/new.ts'` swaps only that text, keeps the rest of the line as the person wrote it, and records the change in the archive. The plugin never edits a stale line by itself. If a reported line is left as it was, Stop holds the turn once.
+- **The first use of the old place is held once.** When a call edits, writes, reads or runs a path or script the scan reported, it is held with the new place and the commit: "`src/lib/old.ts` moved to `src/lib/new.ts` in a1b2c3d". The same call then goes through, in case you want the old file back. Looking for it (`ls`, `grep`, `git log`) is not held.
 
 ## 3. Apply a rule only where it belongs
 
