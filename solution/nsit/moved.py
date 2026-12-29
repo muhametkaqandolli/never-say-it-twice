@@ -32,13 +32,14 @@ def found(items):
     return out
 
 
-def _commands(text, tool, depth=0):
+def _commands(text, tool, depth=0, bodies=None):
     """The words of each simple command, a program's folder kept: `./scripts/seed.sh` stays as written."""
-    text = lines(text) if tool != "PowerShell" else text or ""
+    bodies = {} if bodies is None else bodies
+    text = lines(text, bodies) if tool != "PowerShell" else text or ""
     inner = []
     if depth < 3:
         for m in SUBSHELL.finditer(text):
-            inner += _commands(m.group(1) or m.group(2) or "", tool, depth + 1)
+            inner += _commands(m.group(1) or m.group(2) or "", tool, depth + 1, bodies)
     text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
     if tool == "PowerShell":
         text = text.replace("\\", "/")
@@ -54,7 +55,7 @@ def _commands(text, tool, depth=0):
         words = _unwrapped(words)
         script = _script(words[1:]) if words and os.path.basename(words[0]) in SHELLS else None
         if script is not None and depth < 3:
-            out += _commands(script, tool, depth + 1)
+            out += _commands(bodies.get(script, script), tool, depth + 1)
         elif words:
             out.append(words)
         words = []

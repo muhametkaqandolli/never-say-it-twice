@@ -36,7 +36,8 @@ SEARCHES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # the first argument i
 # A heredoc: the rest of the line it starts on, which stays (`cat <<EOF > file` writes that file), and its body.
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n((?:.*?\n)?)[ \t]*\2[ \t]*(?=\n|$)", re.S)
 # A backslash that ends a line joins the next one to it, but not in a comment and not when it is escaped itself.
-JOINED = re.compile(r"(^[ \t]*#[^\n]*|\\[^\r\n])|\\\r?\n", re.M)
+JOINED = re.compile(r"(\\[^\r\n])|\\\r?\n")
+QUOTED_OR_COMMENT = re.compile(r"""\\.|('[^']*'|"(?:\\.|[^"\\])*")|(?:^|(?<=[\s;&|()]))#[^\n]*""", re.S)
 SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 # Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
 QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
@@ -59,13 +60,29 @@ def split(text):
     return list(lex)
 
 
-def lines(command):
+def lines(command, bodies):
     """The command without its heredocs and with its wrapped lines joined. A heredoc's body is data, unless a shell
-    reads it: `bash <<EOF` and `cat <<EOF | sh` run it, so it is read as `sh -c`."""
+    reads it: `bash <<EOF` and `cat <<EOF | sh` run it, so it is read as `sh -c`. `bodies` gets such a body as it is
+    written, under the name that stands for it in the text."""
     def heredoc(m):
-        before = JOINED.sub(r"\1", m.string[:m.start()]).rpartition("\n")[2]
-        return m.group(3) + (" ; sh -c " + shlex.quote(m.group(4)) if _shell_reads(before, m.group(3)) else "")
-    return JOINED.sub(r"\1", HEREDOC.sub(heredoc, command or ""))
+        if not _shell_reads(_joined(m.string[:m.start()]).rpartition("\n")[2], m.group(3)):
+            return m.group(3)
+        name = "\0%d" % len(bodies)
+        bodies[name] = m.group(4)
+        return m.group(3) + " ; sh -c " + name
+    return _joined(HEREDOC.sub(heredoc, command or ""))
+
+
+def _joined(text):
+    """The text with its wrapped lines joined. A comment ends with its line, and a quote in it (`# don't`) is no quote."""
+    out, at = [], 0
+    for m in QUOTED_OR_COMMENT.finditer(text):
+        if m.group(0).startswith("\\"):
+            continue
+        out.append(JOINED.sub(r"\1", text[at:m.start()]))
+        out.append(JOINED.sub(r"\1", m.group(0)) if m.group(1) else re.sub(r"[\\'\"]", "", m.group(0)))
+        at = m.end()
+    return "".join(out) + JOINED.sub(r"\1", text[at:])
 
 
 def _shell_reads(before, after):
@@ -161,16 +178,17 @@ def _runs_line(program, args):
     return None
 
 
-def simple_commands(command, _depth=0, both=False):
+def simple_commands(command, _depth=0, both=False, _bodies=None):
     """The simple commands `command` runs, each as one normalised string, or None if it can't be read. With both,
     a cmdlet in a PowerShell command line it starts is also listed by its full name (see pwsh.py), and a git command
     also without git's own options."""
     if _depth > MAX_DEPTH:
         return None
-    text = lines(command)
+    bodies = {} if _bodies is None else _bodies
+    text = lines(command, bodies)
     inner = []
     for m in SUBSHELL.finditer(text):
-        found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1, both)
+        found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1, both, bodies)
         if found is None:
             return None
         inner += found
@@ -182,7 +200,7 @@ def simple_commands(command, _depth=0, both=False):
     out, words = [], []
     for tok in tokens + [";"]:
         if tok in OPERATORS:
-            found = _one(words, _depth, both)
+            found = _one(words, _depth, both, bodies)
             if found is None:
                 return None
             out += found
@@ -192,7 +210,7 @@ def simple_commands(command, _depth=0, both=False):
     return [c for c in out + inner if c]
 
 
-def _one(words, depth, both=False):
+def _one(words, depth, both, bodies):
     """Normalise one simple command's words; a shell `-c` script or an `eval` is read as commands of its own."""
     words = _unwrapped(_without_redirects(words))
     if not words:
@@ -207,7 +225,7 @@ def _one(words, depth, both=False):
         return simple_commands(line[1], depth + 1, both)
     script = _script(args) if program in SHELLS else None
     if script is not None:
-        return simple_commands(script, depth + 1, both)
+        return simple_commands(bodies.get(script, script), depth + 1, both)
     if program == "eval":
         return simple_commands(" ".join(args), depth + 1, both)
     out = [" ".join([program] + _data_left_out(program, args))]
@@ -317,16 +335,17 @@ PATHLIKE = re.compile(r"[\w.@~+-]*/[\w.@~+*/-]*")
 WRITER = re.compile(r">|\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-\w*i|perl\s+-\w*i)\b")
 
 
-def written(command, base="", _depth=0):
+def written(command, base="", _depth=0, _bodies=None):
     """The paths a command changes, as [(path, whole)]: the files it redirects to, removes, moves, creates or edits
     in place, joined to the folder a `cd` went to. `whole` marks a path taken away with everything in it. Best
     effort, from the command's words: a path a script or a variable builds is not seen."""
     if _depth > MAX_DEPTH:
         return []
-    text = lines(command)
+    bodies = {} if _bodies is None else _bodies
+    text = lines(command, bodies)
     found = []
     for m in SUBSHELL.finditer(text):
-        found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1)
+        found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1, bodies)
     text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
     try:
         tokens = split(text)
@@ -351,7 +370,8 @@ def written(command, base="", _depth=0):
             else:
                 found += written(line[1], base, _depth + 1)
         elif program in SHELLS and _script(args) is not None:
-            found += written(_script(args), base, _depth + 1)
+            script = _script(args)
+            found += written(bodies.get(script, script), base, _depth + 1)
         elif program == "eval":
             found += written(" ".join(args), base, _depth + 1)
         elif program:

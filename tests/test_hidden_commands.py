@@ -21,13 +21,18 @@ HIDDEN = [
     "if true; then\nbash <<EOF\n%s\nEOF\nfi", "cat > a.txt <<EOF && %s\ntext\nEOF",
 ]
 WRAPPED = ["npm install \\\n  --force", "npm \\\n install \\\r\n --force", "bash -c 'npm install \\\n --force'",
-           "bash <<'EOF'\nnpm install \\\n --force\nEOF", "# a note \\\nnpm install --force"]
+           "bash <<'EOF'\nnpm install \\\n --force\nEOF", "# a note \\\nnpm install --force",
+           "echo a # it's a note \\\nnpm install --force", "ls;# 'a' \\\nnpm install --force",
+           "npm install 'a #b' \\\n x || npm \\\n install --force", "bash <<EOF\n# note \\\nnpm install --force\nEOF",
+           "x=$(bash <<EOF\nnpm install --force\nEOF\n)", "bash <<A\nbash <<'B'\nnpm install --force\nB\nA"]
 TEXT = [
     "cat <<EOF > notes.md\n%s\nEOF", "cat <<EOF | grep x\n%s\nEOF", "python - <<EOF\n%s\nEOF", "bash run.sh <<EOF\n%s\nEOF",
     "bash -c 'cat > notes.md' <<EOF\n%s\nEOF", "cat <<EOF > a.md; bash -c ls\n%s\nEOF",
     "git commit -m \"$(cat <<'EOF'\n%s\nEOF\n)\"", "git commit -m '%s'", "git -C app commit -m '%s'", "git -c a=b grep '%s'",
     "if true; then echo '%s'; fi", "timeout 5 echo %s", "for i in 1; do grep -r '%s' docs; done", "echo a \\\n %s",
-    "git commit \\\n -m '%s'", "echo if true then %s",
+    "git commit \\\n -m '%s'", "echo if true then %s", "echo 'a # b' \\\n %s",
+    "bash <<EOF\ngit commit -m \"$(cat <<'X'\n%s\nX\n)\"\nEOF", "bash <<'EOF'\ncat <<X > notes.md\nit's %s\nX\nls\nEOF",
+    "bash <<EOF\n# don't\necho 'never %s'\nEOF",
 ]
 
 
@@ -67,6 +72,7 @@ class Reading(unittest.TestCase):
                 self.assertTrue({("gen", True), ("app/gen", True)} & set(shell.written(line)), shell.written(line))
         self.assertIn(("app/gen", True), shell.written("cd app && bash <<EOF\nrm -rf gen\nEOF"))
         self.assertNotIn(("gen", True), shell.written("cat <<EOF > notes.md\nrm -rf gen\nEOF"))
+        self.assertEqual(shell.written("bash <<EOF\ncat <<X > notes.md\nrm -rf gen\nX\nEOF"), [("notes.md", False)])
 
     def test_a_moved_path_is_looked_for_there_too(self):
         for form in ("if true; then %s; fi", "timeout 60 %s", "bash -lc '%s'", "bash <<EOF\n%s\nEOF"):
