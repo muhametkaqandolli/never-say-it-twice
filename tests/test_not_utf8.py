@@ -56,6 +56,33 @@ class NotUtf8(unittest.TestCase):
         self.assertEqual(self.records(p), [])
         self.assertFalse(p.exists(".claude/never-say-it-twice/archive.md"))
 
+    def test_a_kept_rule_in_it_is_not_changed_either(self):
+        for enc in ("latin-1", "utf-16"):  # in UTF-16 the rule's own line can't be found
+            p = self.project(TEXT.encode("utf-8"))
+            p.run("add", "--rule", "Keep the header of src/old", "--why", "it is linked", "--force")
+            raw = self.raw(p).decode("utf-8").encode(enc)
+            self.put(p, raw)
+            before = p.index()["rules"]
+            for args in (["update", "r1", "--from", "src/old", "--to", "src/new"], ["why", "r1", "it is quoted"],
+                         ["enforce", "r1", "--pattern", "rm header"], ["break", "r1", "--what", "removed it"],
+                         ["move", "r1", "--paths", "src/**"], ["replace", "r1", "--rule", "Keep the footer", "--why", "x"],
+                         ["retire", "r1", "--reason", "gone"]):
+                with self.subTest(encoding=enc, command=args[0]):
+                    self.refused(p, raw, *args)
+                    self.assertEqual(p.index()["rules"], before)
+
+    def test_check_still_reports_and_names_the_rule_that_waits(self):
+        p = self.project(TEXT.encode("utf-8"))
+        p.run("add", "--rule", "Keep the old header", "--until", "path-exists:done.txt", "--force")
+        raw = self.raw(p).decode("utf-8").encode("latin-1")
+        self.put(p, raw)
+        p.write("done.txt", "x\n")
+        code, out, err = p.run("check")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("r1 has ended but stays, because CLAUDE.md is not saved as UTF-8", out)
+        self.assertIn("No command keeps failing.", out)
+        self.assertEqual(self.raw(p), raw)
+
     def test_a_folder_rule_is_kept_as_it_does_not_touch_the_file(self):
         p = self.project(ENCODINGS["latin-1"])
         code, out, err = p.run("add", "--rule", "Store money as cents", "--paths", "src/**")

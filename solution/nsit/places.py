@@ -85,12 +85,17 @@ class Files:
         """False when writing the file would damage it, because it isn't saved as UTF-8."""
         return is_utf8(self._abs(relpath))
 
+    def require(self, relpath):
+        """Raise when the file can't be written."""
+        if not self.writable(relpath):
+            raise NotUtf8("%s is not saved as UTF-8, so writing to it would damage its text. Nothing was changed. "
+                          "Ask the person to save it as UTF-8, then run this again." % relpath)
+
     def check(self):
         """Raise, before anything is written, when a pending write would damage a file."""
         for relpath, text in self.pending.items():
-            if text is not None and not self.writable(relpath):
-                raise NotUtf8("%s is not saved as UTF-8, so writing to it would damage its text. Nothing was changed. "
-                              "Ask the person to save it as UTF-8, then run this again." % relpath)
+            if text is not None:
+                self.require(relpath)
 
     def commit(self):
         self.check()
@@ -530,6 +535,7 @@ def unplace(files, rec):
         before = files.read(path).splitlines()
         files.delete(path)
         return [Change(path, "deleted", before, [])]
+    files.require(path)  # in UTF-16 the rule's line would not be found, and would stay
     lines, nl = _split(files.read(path))
     ci = find_comment(lines, rec)
     if ci is None:

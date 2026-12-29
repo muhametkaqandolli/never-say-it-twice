@@ -241,6 +241,9 @@ class Ctx:
         for path, text in list(self.files.pending.items()):
             if text and path.startswith((STATE_DIR, RULES_DIR)) and not path.endswith((".json", ".py")):
                 self.files.pending[path] = self.redactor.text(text)
+        for rec in self.index.active():  # in UTF-16 a rule's line isn't found, so no write to it is pending
+            if rec.get("place") == "inline" and rec.get("file") and R.record_path(rec["id"]) in self.files.pending:
+                self.files.require(rec["file"])
         if self.args.dry_run:
             self.files.check()
         else:
@@ -1029,7 +1032,11 @@ def cmd_check(ctx, args):
         print("Retired, because their end came:")
         for rec, evidence in done:
             print('  %s  "%s": %s' % (rec["id"], one_line(rec["text"])[:90], evidence))
-    else:
+    waiting = [r for r in ctx.index.active() if E.checkable(r) and E.ended(ctx.root, r)]
+    for rec in waiting:
+        print('%s has ended but stays, because %s is not saved as UTF-8 and nsit can\'t write to it: "%s"'
+              % (rec["id"], rec["file"], one_line(rec["text"])[:90]))
+    if not (done or waiting):
         print("No rule's end has come.")
     found = E.judged(ctx.root, ctx.files, ctx.index, mark=False, everything=True)
     if found:

@@ -198,12 +198,12 @@ def retire(files, index, rec, reason, redactor):
     return changes
 
 
-def retire_ended(root, redactor, files, index, only_writable=False):
-    """Retire every active rule whose checkable end has come. The caller holds the lock and saves. only_writable
-    leaves a rule in a file nsit can't write for later, so it doesn't stop the others."""
+def retire_ended(root, redactor, files, index):
+    """Retire every active rule whose checkable end has come. The caller holds the lock and saves. A rule in a file
+    nsit can't write waits, so it doesn't stop the others."""
     done = []
     for rec in list(index.active()):
-        if not checkable(rec) or (only_writable and rec.get("file") and not files.writable(rec["file"])):
+        if not checkable(rec) or (rec.get("file") and not files.writable(rec["file"])):
             continue
         evidence = ended(root, rec)
         if evidence:
@@ -228,7 +228,7 @@ def retire_ended_now(root, redactor):
     with locked(root):
         files = P.Files(root)
         index = R.Index(root, files)
-        done = retire_ended(root, redactor, files, index, only_writable=True)
+        done = retire_ended(root, redactor, files, index)
         if done:
             save(root, files, index, redactor)
     return done
