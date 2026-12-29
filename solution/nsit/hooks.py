@@ -245,6 +245,7 @@ def user_prompt_submit(data, root):
     sid = data.get("session_id")
     redactor = Redactor(root)
     state.save_last_prompt(root, redactor.text(prompt), sid, redactor)
+    typed = capture.typed(prompt)  # what the person said; a pasted log or mail states no rule of theirs
     found = capture.classify(prompt)
     files = P.Files(root)
     index = R.Index(root, files)
@@ -260,12 +261,12 @@ def user_prompt_submit(data, root):
         drafts = draft.save_found(root, found_drafts, person(root), sid, index.revision, redactor)
     related = []
     if found["strength"] or drafts:
-        related = [(ref, text, where) for ref, text, where, _, _ in S.find(prompt, _candidates(root, files, index), limit=3)]
+        related = [(ref, text, where) for ref, text, where, _, _ in S.find(typed, _candidates(root, files, index), limit=3)]
     if found["strength"] == "strong" or drafts:
         sess["pending"] = {"cue": found["cue"] or drafts[0]["words"][:80], "revision": index.revision,
                            "when": now_iso(),  # never the prompt itself
                            # with drafts, a reason the draft found; the whole prompt's shape says too little
-                           "reason": any(d.get("why") for d in drafts) if drafts else capture.gives_reason(prompt),
+                           "reason": any(d.get("why") for d in drafts) if drafts else capture.gives_reason(typed),
                            "known": sorted(index.rules),  # a rule not among them was kept after this prompt
                            "drafts": [d["id"] for d in drafts]}
         if related and not found["correction"]:
@@ -278,7 +279,7 @@ def user_prompt_submit(data, root):
     if task_rules:
         triggers.mark(root, sid, [rec for rec, _ in task_rules], "prompt", redactor)
         notes.append(triggers.prompt_note(task_rules))
-    if capture.asks_tidy(prompt):
+    if capture.asks_tidy(typed):
         notes.append(capture.TIDY_NOTE)
     if drafts:
         notes.append(redactor.text(draft.prompt_note(
@@ -286,12 +287,12 @@ def user_prompt_submit(data, root):
             draft.for_now_only(prompt))))
     elif found["strength"]:
         note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
-        who = capture.relayed(prompt)
+        who = capture.relayed(typed)
         if who:
             note += "\n" + capture.RELAYED_NOTE % (who, who, who)
         notes.append(note)
-    if drafts and capture.relayed(prompt):
-        who = capture.relayed(prompt)
+    if drafts and capture.relayed(typed):
+        who = capture.relayed(typed)
         notes.append(capture.RELAYED_NOTE % (who, who, who))
     if (drafts or found["strength"] == "strong") and not found["correction"]:
         changed = draft.changes(prompt)
