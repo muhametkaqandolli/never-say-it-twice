@@ -97,10 +97,11 @@ def _wrapped(ref, f, last):
 
 
 def _retire(wrong, reason):
-    """The fix for a line to take out. `nsit retire` takes out one line, which would cut a wrapped sentence in half."""
+    """The fix for a line to take out. A wrapped text often says more than what is wrong, and `nsit retire` takes out
+    all of it."""
     if wrong[4]:
         return ("ask the person first, then take only what is wrong or said twice out of %s with a normal edit; it is one "
-                "wrapped text, so `nsit retire` would leave half a sentence (%s)" % (wrong[4], reason))
+                "wrapped text, so `nsit retire` would take out all of it (%s)" % (wrong[4], reason))
     return "nsit retire %s --reason %s" % (wrong[0], _q(reason))
 
 
@@ -237,7 +238,7 @@ def _contradiction(root, index, a, b, clash):
         long = [x[4] for x in (a, b) if x[4]]
         if long:  # a line number names only the first line of a wrapped text
             fix = ("ask the person which one holds, then change the other. Change %s with a normal edit: wrapped text, so "
-                   "`nsit retire` or `nsit replace` would leave half a sentence" % " and ".join(long))
+                   "`nsit retire` or `nsit replace` would change all of it" % " and ".join(long))
     return {"kind": "contradiction", "refs": [a[0], b[0]], "texts": [a[1], b[1]], "evidence": evidence,
             "fix": fix, "fix_now": True}
 
@@ -291,7 +292,7 @@ def _one_folder(root, files):
     out = []
     for ref, text, f, last in P.human_items(root, files):
         if _wrapped(ref, f, last):
-            continue  # `nsit move` moves one line, so it would cut a wrapped one in half
+            continue  # a wrapped text often says more than the rule, and `nsit move` would move all of it
         if os.path.basename(f) not in ("CLAUDE.md", "CLAUDE.local.md") or "/" in f.replace(".claude/", ""):
             continue  # a nested CLAUDE.md or a rules file is already scoped to its folder
         if not DIRECTIVE.search(text):

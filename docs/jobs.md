@@ -51,7 +51,7 @@ What the plugin does for each of the contest's six jobs, and the extensions beyo
 - **A tidy pass** reads every line a person wrote and every kept rule, at session start and in `nsit check`:
   - **contradictions**, such as "install with `yarn install`" next to "use npm, not yarn". When the code shows which side holds (a lockfile, `package.json`), the evidence says so;
   - **duplicates**: the fix retires the weaker copy, and a rule with a reason outranks a bare line. A step of a numbered list, a line about a different command, and a line in a sibling folder's `CLAUDE.md` are not duplicates;
-  - a sentence or list item **wrapped over several lines** is read as one. `nsit retire` takes out a single line, so for a wrapped text the fix asks the person and edits it instead;
+  - a sentence or list item **wrapped over several lines** is read as one. Every `nsit` command that takes `FILE:LINE` changes the whole item, whichever of its lines you name, and refuses a wrapped paragraph of several sentences. As a wrapped text often says more than what is wrong, the tidy fix asks the person and edits it instead;
   - **a CLAUDE.md over 200 lines**;
   - **a rule for one folder** sitting in the top CLAUDE.md. `nsit move CLAUDE.md:71 --paths 'src/components/ui/**'` turns it into a folder rule, with who and when from `git blame`.
 - **Contradictions and duplicates are fixed now:** Stop holds the turn once if they're left. Length and one-folder lines are suggestions.

@@ -158,10 +158,12 @@ class WrappedLines(unittest.TestCase):
                 self.p.cleanup()
 
     def test_the_lines_above_a_kept_line_are_still_never_retired_by_number(self):
-        self.p = Project(claude_md=BASE + "- Always use pnpm.\n- Install the packages with npm, as the wiki says, and then\n"
-                         "  open the page in the browser.\n", files={"pnpm-lock.yaml": "x\n"})
-        code, out, err = self.p.run("enforce", "CLAUDE.md:7", "--pattern", "open")
+        self.p = Project(claude_md=BASE + "- Always use pnpm.\n- open the page in the browser.\n", files={"pnpm-lock.yaml": "x\n"})
+        code, out, err = self.p.run("enforce", "CLAUDE.md:6", "--pattern", "open")
         self.assertEqual(code, 0, out + err)
+        # as versions that took one line at a time left it: only the end of the sentence is kept
+        self.p.write("CLAUDE.md", self.p.read("CLAUDE.md").replace(
+            "- open", "- Install the packages with npm, as the wiki says, and then\n  open"))
         it = scan(self.p)[0]
         self.assertNotIn("nsit retire CLAUDE.md", it["fix"])
         self.assertIn("lines 6-7 of CLAUDE.md", it["fix"])
