@@ -23,6 +23,7 @@ import re
 import time
 
 from . import places as P
+from . import rules as R
 from .state import STATE, read_json, write_json
 from .util import git, one_line, through_link
 
@@ -464,8 +465,11 @@ def _drift(files, rec):
     li = P.rule_line_above(lines, ci) if ci is not None else None
     if li is None:
         return []
-    now = P.strip_mark(lines[li])
-    written = P.strip_mark(P.rule_line(rec))
+    # Who asked comes from the record, and a line kept before the plugin showed it has none: neither is an edit.
+    asked = R.asked_by(rec)
+    now, written = P.strip_mark(lines[li]), P.strip_mark(P.rule_line(rec))
+    if asked:
+        now, written = [t[:-len(asked)].rstrip() if t.endswith(asked) else t for t in (now, written)]
     kept = rec["text"] if rec.get("origin") == "person" else written
     # A person's line kept with --why gets " Why: ..." from the plugin itself: that is no edit by hand.
     if one_line(now) in (one_line(kept), one_line(written)):

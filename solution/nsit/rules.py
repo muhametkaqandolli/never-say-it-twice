@@ -14,7 +14,7 @@ import json
 import os
 import re
 
-from .util import PLACEHOLDER, STATE_DIR, atomic_write, clean_text, read_text, sentence
+from .util import PLACEHOLDER, STATE_DIR, atomic_write, clean_text, one_line, read_text, sentence
 
 RECORDS = STATE_DIR + "/records"
 OLD_INDEX = STATE_DIR + "/index.json"
@@ -43,6 +43,18 @@ UNTIL_KINDS = {
     "path-gone": "`{}` is gone",
     "date": "{} has passed",
 }
+
+RELAYED_BY = ", relayed by "  # "Dana, finance, relayed by Sam": Dana asked for the rule, Sam typed it
+_TYPING = {"the user", "user", "the person", "me"}  # no one else, so nothing to show
+
+
+def asked_by(rec):
+    """"Asked by Dana, finance." for a rule passed on from someone else, else "". Claude Code strips a rule's comment
+    and front matter before Claude reads the file, so this goes with the rule's own words. The person typing isn't
+    named there: that would cost context on every rule."""
+    name, relayed, _ = one_line(rec.get("who")).partition(RELAYED_BY)
+    return "Asked by " + sentence(name) if relayed and name.lower() not in _TYPING else ""
+
 
 SOURCE_KINDS = ("prompt", "correction", "failure", "commit", "file", "conversation", "command")
 

@@ -24,7 +24,7 @@ When a note says a command **keeps failing** (it failed the same way in an earli
 
 - **rule** (`--rule`): one plain sentence in the project's words. Say what to do; add what not to do when that is the point ("Use pnpm, not npm").
 - **why** (`--why`): the reason as the person gave it. Never invent one. If they gave none and the context doesn't show it, leave it out.
-- **who** (`--who`): leave it out when the person typing said it. If they relay someone else ("Ana says..."), pass `--who 'Ana'`.
+- **who** (`--who`): leave it out when the person typing said it. If they relay someone else ("Ana from design says..."), pass `--who 'Ana, design'`: the rule then ends with "Asked by Ana, design.", which later sessions can read.
 - **source:** leave it out; the prompt is saved for you. For a correction add `--correction`. For a lesson from a failed command add `--failure fN`, the id the hook gave when it failed (`nsit failures` lists them): the command and its error become the source.
 - **where it applies**, the narrowest one that is true. CLAUDE.md is read in every session, so a rule for one folder, task or moment kept there is in the way everywhere else.
   - project-wide: give no scope; the rule goes into CLAUDE.md;

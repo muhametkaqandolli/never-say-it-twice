@@ -11,7 +11,7 @@ What the plugin does for each of the contest's six jobs, and the extensions beyo
 - **A draft nobody confirmed** stays only if its words leave no doubt ("never", "always", "from now on", "until …"): at the next session start it is kept as a rule, and you get a message. Any other draft is brought up once more in the next session, and dropped if it is left open again.
 - **Not every "never" is a rule.** A question about the project ("Do we always run migrations first?") and an instruction for this turn only ("don't run it yet", "don't change any code") are taken out before the cues are looked for, so they add no note and never hold the turn.
 - **A Stop guard.** If a prompt that clearly states a rule went unkept, Stop holds the turn once and asks Claude to keep it, or to say why it's a one-off.
-- **What every rule carries:** the rule and its reason, in plain words Claude reads. Who said it comes from `git config user.name`, or the name of the person who said it when someone relays it ("Ana says…"). Then when, and the source: the quoted prompt, the correction, the failed command or the commit.
+- **What every rule carries:** the rule and its reason, in plain words Claude reads. Who said it comes from `git config user.name`, or the name of the person who said it when someone relays it ("Ana says…"); the rule's own text then ends with "Asked by Ana.", so Claude can say whose it is. Then when, and the source: the quoted prompt, the correction, the failed command or the commit.
 - **A later session gets it back,** with the reason, which is what makes Claude follow it.
 
 ## 2. Know when a rule stops applying

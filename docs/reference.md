@@ -18,7 +18,7 @@ Everything the plugin keeps is inside your project.
 | `.claude/never-say-it-twice/guard.py` | the commit check; it reads the records when it runs, so it is the same file whatever the rules are. Written once a rule has a pattern | yes, so the team and CI run it |
 | `.claude/never-say-it-twice/.state/` | this machine's session state (below) | no: its own `.gitignore` keeps it out |
 
-**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show no-db-reset-k4f`, `nsit report`), so CLAUDE.md says each rule once:
+**A project-wide rule in CLAUDE.md.** Claude Code strips HTML block comments before Claude sees them, so the bookkeeping costs no context. The source's own words are in the rule's record (`nsit show no-db-reset-k4f`, `nsit report`), so CLAUDE.md says each rule once. A rule passed on from someone else also ends with who asked ("Asked by Dana, finance."), in words Claude reads:
 
 ```markdown
 ## Agreed rules

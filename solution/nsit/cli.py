@@ -126,9 +126,7 @@ def _who(args, root):
         return "the plugin" + ("" if me == "the user" else ", in %s's session" % me)  # the source says what it saw
     if not given or given == me:
         return me
-    if me == "the user":
-        return given
-    return "%s, relayed by %s" % (given, me)
+    return given + R.RELAYED_BY + me
 
 
 def _source(args, root):
