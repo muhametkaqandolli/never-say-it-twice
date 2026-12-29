@@ -165,6 +165,8 @@ def check(root, tool, tool_input, cwd=None):
                 reminded.append(rec)
             P.refresh(files, rec)
         index.save(redactor)
+        for path in [p for p in files.pending if not files.writable(p)]:
+            del files.pending[path]  # its comment is behind for now; the block has to hold
         files.commit()
     if denied:
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",

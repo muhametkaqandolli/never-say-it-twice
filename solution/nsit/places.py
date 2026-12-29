@@ -16,8 +16,8 @@ import os
 import re
 
 from . import rules as R
-from .util import (RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, person, read_text, remove_file,
-                   sentence, slugify, through_link)
+from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, git, is_utf8, now_iso, one_line, person, read_text,
+                   remove_file, sentence, slugify, through_link)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -81,7 +81,24 @@ class Files:
     def delete(self, relpath):
         self.pending[relpath] = None
 
+    def writable(self, relpath):
+        """False when writing the file would damage it, because it isn't saved as UTF-8."""
+        return is_utf8(self._abs(relpath))
+
+    def require(self, relpath):
+        """Raise when the file can't be written."""
+        if not self.writable(relpath):
+            raise NotUtf8("%s is not saved as UTF-8, so writing to it would damage its text. Nothing was changed. "
+                          "Ask the person to save it as UTF-8, then run this again." % relpath)
+
+    def check(self):
+        """Raise, before anything is written, when a pending write would damage a file."""
+        for relpath, text in self.pending.items():
+            if text is not None:
+                self.require(relpath)
+
     def commit(self):
+        self.check()
         for relpath, text in self.pending.items():
             if text is None:
                 remove_file(self._abs(relpath))
@@ -518,6 +535,7 @@ def unplace(files, rec):
         before = files.read(path).splitlines()
         files.delete(path)
         return [Change(path, "deleted", before, [])]
+    files.require(path)  # in UTF-16 the rule's line would not be found, and would stay
     lines, nl = _split(files.read(path))
     ci = find_comment(lines, rec)
     if ci is None:

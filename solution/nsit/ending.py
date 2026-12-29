@@ -199,10 +199,11 @@ def retire(files, index, rec, reason, redactor):
 
 
 def retire_ended(root, redactor, files, index):
-    """Retire every active rule whose checkable end has come. The caller holds the lock and saves."""
+    """Retire every active rule whose checkable end has come. The caller holds the lock and saves. A rule in a file
+    nsit can't write waits, so it doesn't stop the others."""
     done = []
     for rec in list(index.active()):
-        if not checkable(rec):
+        if not checkable(rec) or (rec.get("file") and not files.writable(rec["file"])):
             continue
         evidence = ended(root, rec)
         if evidence:

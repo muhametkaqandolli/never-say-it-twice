@@ -97,6 +97,23 @@ def read_text(path):
         return ""
 
 
+class NotUtf8(ValueError):
+    """A file in another encoding: written back from what read_text gives, its text would be damaged."""
+
+
+def is_utf8(path):
+    """False for a file that exists and isn't UTF-8 text. A zero byte means UTF-16 or no text at all."""
+    try:
+        with open(path, "rb") as f:
+            raw = f.read()
+        raw.decode("utf-8")
+        return b"\0" not in raw
+    except UnicodeDecodeError:
+        return False
+    except FileNotFoundError:
+        return True
+
+
 def atomic_write(path, text):
     """Write a file in one swap, keeping its permissions, so a crash never leaves half a file."""
     folder = os.path.dirname(os.path.abspath(path))
