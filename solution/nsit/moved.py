@@ -10,9 +10,8 @@ What the scan found is kept in the session's state, so a call costs one small fi
 
 import os
 import re
-import shlex
 
-from .shell import ASSIGNMENT, HEREDOC_KEEP, OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, WRAPPERS, _redirect_targets
+from .shell import ASSIGNMENT, HEREDOC_KEEP, OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, WRAPPERS, _redirect_targets, split
 from .util import one_line
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
@@ -44,10 +43,7 @@ def _commands(text, tool, depth=0):
     if tool == "PowerShell":
         text = text.replace("\\", "/")
     try:
-        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        tokens = list(lex)
+        tokens = split(text)
     except ValueError:
         return inner
     out, words = [], []
