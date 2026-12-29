@@ -16,8 +16,8 @@ import os
 import re
 
 from . import rules as R
-from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, git, is_utf8, now_iso, one_line, person, read_text,
-                   remove_file, sentence, slugify, through_link)
+from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, changed, git, is_utf8, now_iso, one_line, person,
+                   read_text, remove_file, sentence, slugify, through_link, walk)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -104,6 +104,7 @@ class Files:
                 remove_file(self._abs(relpath))
             else:  # through a link (CLAUDE.md -> AGENTS.md), not over it
                 atomic_write(self._abs(through_link(self.root, relpath)), text)
+            changed(self.root, relpath)
         self.pending = {}
 
 
@@ -319,7 +320,7 @@ def instruction_files(root):
         if os.path.isfile(os.path.join(root, cand)):
             found.append(cand)
     base = root.rstrip(os.sep).count(os.sep)
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root):
         depth = dirpath.rstrip(os.sep).count(os.sep) - base
         dirnames[:] = [] if depth >= 5 else sorted(d for d in dirnames if d not in PRUNE and d != ".claude")
         if dirpath == root:

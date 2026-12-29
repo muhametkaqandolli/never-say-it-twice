@@ -40,7 +40,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, shown, person, project_root, split_commas
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, one_walk, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -1456,6 +1456,7 @@ def build_parser():
     return ap
 
 
+@one_walk()
 def main(argv=None):
     ap = build_parser()
     args, extra = ap.parse_known_args(argv)
