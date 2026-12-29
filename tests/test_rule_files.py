@@ -50,7 +50,7 @@ class Ids(unittest.TestCase):
         self.assertTrue(rid.startswith("no-run-supabase-db-reset-"), rid)
         rec = json.loads(self.p.read(RECORDS + "/" + rid + ".json"))
         self.assertEqual((rec["text"], rec["why"]), ("Never run supabase db reset.", "it wipes the shared database."))
-        self.assertIn("<!-- nsit:%s |" % rid, open(self.p.path("CLAUDE.md"), encoding="utf-8").read())
+        self.assertIn("<!-- nsit:%s |" % rid[-3:], open(self.p.path("CLAUDE.md"), encoding="utf-8").read())
         self.assertFalse(self.p.exists(OLD_INDEX))  # no shared index any more
 
     def test_a_folder_rule_file_is_named_by_its_id(self):

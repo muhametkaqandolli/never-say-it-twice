@@ -461,7 +461,7 @@ def _drift(files, rec):
     if rec.get("place") != "inline" or not rec.get("file"):
         return []
     lines = _lines(files, rec["file"])
-    ci = P.find_comment(lines, rec["id"])
+    ci = P.find_comment(lines, rec)
     li = P.rule_line_above(lines, ci) if ci is not None else None
     if li is None:
         return []

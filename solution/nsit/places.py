@@ -31,7 +31,7 @@ SECTION_NOTE = (
     "<!-- Kept by the never-say-it-twice plugin. Each rule gives its reason; the comment under it says who "
     "said it, when, and where it came from. Change these through the plugin so the record stays true. -->"
 )
-COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-]).*-->\s*$")
+COMMENT_RE = R.COMMENT_RE
 HEADING_RE = re.compile(r"^#{1,2}\s")
 LIST_MARK_RE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 WRAPS_FROM = 50   # a line shorter than this was ended by the person, not wrapped
@@ -164,17 +164,20 @@ def comment_line(rec):
     # The source by its kind only: its words are in the rule's record (`nsit show`). Quoted here, they said the rule's
     # key words a second time in CLAUDE.md ("we're on 2-space indent now" under "Indent with 2 spaces"), read in
     # every session.
-    # The same for what repeats the rule's own words: its anchors, its pattern, an update's old and new text.
+    # The same for what repeats the rule's own words: its anchors, its pattern, an update's old and new text, and the
+    # readable part of an id, its own or the one it replaced.
     kind = (rec.get("source") or {}).get("kind") or "prompt"
     shown = {
-        "source": "%s (nsit show %s)" % (SOURCE_KINDS_SAID.get(kind, kind), rec["id"]),
+        "source": "%s (nsit show %s)" % (SOURCE_KINDS_SAID.get(kind, kind), R.short_id(rec["id"])),
         "enforced": R.enforce_label(rec, what=False),
         "updated": (rec.get("updates") or [{}])[-1].get("when", "")[:10],
     }
+    if (rec.get("supersedes") or {}).get("id"):
+        shown["replaces"] = R.short_id(rec["supersedes"]["id"])
     items = [(k, shown.get(k, v)) for k, v in meta_items(rec) if k != "anchors"]
     if rec.get("origin") == "person" and rec.get("why") and rec["why"] not in rec["text"]:
         items = [("why", rec["why"])] + items  # a person's line keeps their words; the reason given later goes here
-    body = " | ".join(["nsit:" + rec["id"]] + ["%s: %s" % kv for kv in items])
+    body = " | ".join(["nsit:" + R.short_id(rec["id"])] + ["%s: %s" % kv for kv in items])
     return "<!-- %s -->" % one_line(body).replace("-->", "->")
 
 
@@ -228,11 +231,18 @@ def claude_md_target(files):
     return "CLAUDE.md"
 
 
-def find_comment(lines, rid):
+def find_comment(lines, rec):
+    """The line of a rule's comment. One with its letters but another time (edited by hand) is still its own when the
+    line above says the rule; otherwise it may be a rule from another branch that drew the same letters."""
+    ci = next((i for i, line in enumerate(lines) if R.names(line, rec)), None)
+    if ci is not None:
+        return ci
     for i, line in enumerate(lines):
         m = COMMENT_RE.match(line)
-        if m and m.group(1) == rid:
-            return i
+        if m and m.group(1) == R.short_id(rec["id"]):
+            li = rule_line_above(lines, i)
+            if li is not None and strip_mark(lines[li]).startswith(rec["text"]):
+                return i
     return None
 
 
@@ -464,7 +474,7 @@ def unplace(files, rec):
         files.delete(path)
         return [Change(path, "deleted", before, [])]
     lines, nl = _split(files.read(path))
-    ci = find_comment(lines, rec["id"])
+    ci = find_comment(lines, rec)
     if ci is None:
         return []
     li = rule_line_above(lines, ci)
@@ -488,7 +498,7 @@ def refresh(files, rec):
         files.write(path, after)
         return [Change(path, "updated", [], [l for l in after.splitlines() if l.startswith(("enforced:", "breaks:"))])]
     lines, nl = _split(files.read(path))
-    ci = find_comment(lines, rec["id"])
+    ci = find_comment(lines, rec)
     if ci is None:
         return []
     old = lines[ci]
