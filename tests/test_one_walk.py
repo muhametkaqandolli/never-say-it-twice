@@ -2,6 +2,7 @@
 
 import collections
 import os
+import subprocess
 import tempfile
 import unittest
 from unittest import mock
@@ -95,6 +96,10 @@ class Walk(unittest.TestCase):
                 os.symlink(os.path.join(root, "a"), os.path.join(root, "e", "link"), target_is_directory=True)
             except OSError:  # Windows allows it only with developer mode
                 pass
+            if os.name == "nt":  # a junction needs no rights, and os.walk goes into it
+                subprocess.run(["cmd", "/c", "mklink", "/J", os.path.join(root, "e", "joined"), os.path.join(root, "a")],
+                               check=True, stdout=subprocess.DEVNULL)
+                self.assertIn(os.path.join(root, "e", "joined", "b"), [top for top, _, _ in util.walk(root)])
 
             def shape(walked):
                 return [(top, sorted(dirs), sorted(names)) for top, dirs, names in walked]

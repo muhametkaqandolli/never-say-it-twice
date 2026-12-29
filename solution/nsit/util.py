@@ -121,7 +121,7 @@ def _listing(path):
                 except OSError:
                     is_dir = False
                 (dirs if is_dir else names).append(e.name)
-                if is_dir and (e.is_symlink() or getattr(e, "is_junction", bool)()):
+                if is_dir and e.is_symlink():  # not a junction on Windows: os.walk goes into those
                     links.add(e.name)
         found = dirs, names, links
     except OSError:
