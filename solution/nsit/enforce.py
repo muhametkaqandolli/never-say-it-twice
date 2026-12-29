@@ -41,6 +41,44 @@ def suggest_pattern(text):
     return r"\b" + r"\s+".join(words) + r"\b" + "".join(r".*" + f for f in flags)
 
 
+def move_pattern(pattern, old, new):
+    """The pattern with a path or command that moved swapped, where it stands in it plainly (`^src/gen/`,
+    `admin-api\\.ts`, `npm\\s+run\\s+x`). `src/general/`, `src/gen\\.md` and `lib/src/gen/` are other places, and stay.
+    So does a pattern that the swap would break."""
+    old, new = old.rstrip("/") or old, new.rstrip("/") or new
+    plain = "".join(c if c.isalnum() else r"(?:\\s[+*]?|\\? )" if c == " " else r"\\?" + re.escape(c) for c in old)
+    ends = r"(?![\w-]|\\?[.:]\w|[?*+{])" if old[-1:].isalnum() else r"(?![?*+{])"
+    there = re.compile(r"(?:(?<![\w./\\-])(?<!\w:)|(?<=\\[AbBdDsSwW]))" + plain + ends)
+    now = SPECIAL.sub(r"\\\1", new)
+
+    def swap(m):
+        # \b before `./gen.sh` never matches where it did before `npm run gen`.
+        before, after = m.string[:m.start()], m.string[m.end():]
+        if before[-2:] in (r"\b", r"\B") and _wordy(old[0]) != _wordy(new[0]) or \
+                after[:2] in (r"\b", r"\B") and _wordy(old[-1]) != _wordy(new[-1]):
+            return m.group(0)
+        return now.replace(" ", r"\s+") if r"\s" in m.group(0) else now
+
+    out = there.sub(swap, pattern or "")
+    try:
+        re.compile(out)
+    except re.error:
+        return pattern
+    return out
+
+
+def _wordy(c):
+    return c.isalnum() or c == "_"
+
+
+def still_names(pattern, old, new):
+    """Does the pattern hold a part of the old place that the new one lacks: `gen` in `^src/(gen|old)/`?"""
+    text = re.sub(r"\\[AbBdDsSwW]", " ", pattern or "").replace("\\", "")
+    kept = re.split(r"[/ ]+", new)
+    gone = [re.sub(r"(?<=.)\.\w+$", "", part) for part in re.split(r"[/ ]+", old) if part and part not in kept]
+    return any(re.search(r"(?<![\w-])" + re.escape(part) + r"(?![\w-]|:\w)", text) for part in gone)
+
+
 def tool_matches(rule_tool, tool):
     rule_tool = (rule_tool or "Bash").strip()
     if rule_tool in ("*", tool):
