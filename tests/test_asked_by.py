@@ -1,6 +1,7 @@
 """Who asked for a rule, where Claude can read it: Claude Code strips the comment and the front matter."""
 
 import re
+import shlex
 import unittest
 from unittest import mock
 
@@ -8,6 +9,7 @@ from tests.helpers import Project
 from nsit import rules as R
 from nsit import stale as ST
 from nsit import places as P
+from tests.test_run_fixes import context
 
 
 def seen(text):
@@ -81,6 +83,32 @@ class AskedBy(unittest.TestCase):
         text = seen(self.p.read("CLAUDE.md"))
         self.assertIn("Why: rounding up cost us. Asked by Dana.\n", text)
         self.assertEqual(text.count("Asked by"), 1)
+
+    def test_the_prompt_note_asks_for_the_team_too(self):
+        for prompt in ("Ines from legal wants us to never say 'user' in emails.",  # saved as a draft
+                       "Ana from design messaged me: dates are dd.MM.yyyy from now on."):
+            with self.subTest(prompt=prompt):
+                name = prompt.split()[0]
+                note = context(self.p.hook("UserPromptSubmit", session_id=name, prompt=prompt))
+                self.assertIn("`--who '%s, <their team>'`" % name, note)
+
+    def test_an_update_leaves_the_name_alone(self):
+        self.p.run("add", "--rule", "Say member, as legal says", "--source", "s", "--who", "Ines, legal")
+        self.p.run("update", "r1", "--from", "legal", "--to", "counsel")
+        self.assertIn("- Say member, as counsel says. Asked by Ines, legal.\n", self.p.read("CLAUDE.md"))
+        self.assertEqual(self.edited(), [])
+
+    def test_a_name_put_right_by_hand_goes_to_who(self):
+        self.add("--who", "Dana")
+        self.p.write("CLAUDE.md", self.p.read("CLAUDE.md").replace("Asked by Dana.", "Asked by Dina."))
+        fix = self.edited()[0]["fix"].split(" (keeps")[0]
+        self.assertTrue(fix.endswith("--why 'the auditors flagged us.' --who 'Dina'"), fix)
+        code, out, err = self.p.run(*shlex.split(fix)[1:])
+        self.assertEqual(code, 0, out + err)
+        text = seen(self.p.read("CLAUDE.md"))
+        self.assertIn("flagged us. Asked by Dina.\n", text)
+        self.assertEqual(text.count("Asked by"), 1)
+        self.assertEqual(self.edited(), [])
 
 
 if __name__ == "__main__":

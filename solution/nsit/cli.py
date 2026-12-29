@@ -375,6 +375,8 @@ def _new_from_args(ctx, args, rid=None, base=None):
     why = args.why if args.why else (base.get("why") if base else "")
     if same or _keeps_origin(ctx, args, base):  # the same rule, or reworded while tidying: from the same place
         who, when, source = base["who"], base["when"], dict(base["source"])
+        if args.who and R.asked_by(base):  # who asked, put right
+            who = _who(args, ctx.root)
     else:
         who, when, source = _who(args, ctx.root), getattr(args, "when", None) or now_iso(), _source(args, ctx.root)
     rec = R.new_record(
@@ -983,7 +985,9 @@ def cmd_update(ctx, args):
         li = P.rule_line_above(lines, ci) if ci is not None else None
         if li is not None:
             was = [lines[li], lines[ci]]
-            lines[li] = lines[li].replace(old, new)
+            asked = R.asked_by(rec)  # a person's or a team's name, not something the code changed
+            asked = asked if asked and lines[li].endswith(asked) else ""
+            lines[li] = lines[li][:len(lines[li]) - len(asked)].replace(old, new) + asked
             lines[ci] = P.comment_line(rec)
             ctx.files.write(rec["file"], P._join(lines, nl))
             ctx.changes.append(P.Change(rec["file"], "updated", was, [lines[li], lines[ci]]))
