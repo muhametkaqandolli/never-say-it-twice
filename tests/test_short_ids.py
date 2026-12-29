@@ -80,6 +80,16 @@ class ShortIds(unittest.TestCase):
         self.assertIn("Indent with tabs", self.md())
         self.assertNotIn("Store money", self.md())
 
+    def test_a_time_edited_by_hand_does_not_hide_the_rule(self):
+        rid = self.add()
+        self.p.write("CLAUDE.md", re.sub(r"when: \S+", "when: last week", self.md()))
+        line = self.md().splitlines().index("- Indent with tabs. Why: w.") + 1
+        self.ok("break", "CLAUDE.md:%d" % line, "--what", "x")
+        self.assertEqual((self.md().count("nsit:"), len(self.index().rules)), (1, 1))  # not adopted a second time
+        self.p.write("CLAUDE.md", re.sub(r"when: \S+", "when: last week", self.md()))
+        self.ok("retire", rid, "--reason", "done")
+        self.assertNotIn("Indent with tabs", self.md())
+
     def test_a_new_id_never_takes_letters_in_use(self):
         rid = self.add()
         letters = iter(rid[-3:] + "k4f")

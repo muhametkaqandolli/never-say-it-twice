@@ -232,7 +232,18 @@ def claude_md_target(files):
 
 
 def find_comment(lines, rec):
-    return next((i for i, line in enumerate(lines) if R.names(line, rec)), None)
+    """The line of a rule's comment. One with its letters but another time (edited by hand) is still its own when the
+    line above says the rule; otherwise it may be a rule from another branch that drew the same letters."""
+    ci = next((i for i, line in enumerate(lines) if R.names(line, rec)), None)
+    if ci is not None:
+        return ci
+    for i, line in enumerate(lines):
+        m = COMMENT_RE.match(line)
+        if m and m.group(1) == R.short_id(rec["id"]):
+            li = rule_line_above(lines, i)
+            if li is not None and strip_mark(lines[li]).startswith(rec["text"]):
+                return i
+    return None
 
 
 def rule_line_above(lines, ci):

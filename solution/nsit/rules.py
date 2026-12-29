@@ -253,8 +253,11 @@ class Index:
         return [r for r in self.rules.values() if short_id(r["id"]) == short]
 
     def of_comment(self, line):
-        """The rule a comment line belongs to, or None."""
-        return next((r for r in self.rules.values() if names(line, r)), None)
+        """The rule a comment line belongs to, or None. Its letters alone will do when only one rule has them."""
+        found = next((r for r in self.rules.values() if names(line, r)), None)
+        m = COMMENT_RE.match(line)
+        same = self.with_short(m.group(1)) if m and not found else []
+        return same[0] if len(same) == 1 else found
 
     def put(self, rec):
         self.rules[rec["id"]] = rec
