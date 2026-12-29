@@ -11,7 +11,7 @@ What the scan found is kept in the session's state, so a call costs one small fi
 import os
 import re
 
-from .shell import ASSIGNMENT, HEREDOC_KEEP, OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, WRAPPERS, _redirect_targets, split
+from .shell import OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, _redirect_targets, _script, _unwrapped, lines, split
 from .util import one_line
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
@@ -34,7 +34,7 @@ def found(items):
 
 def _commands(text, tool, depth=0):
     """The words of each simple command, a program's folder kept: `./scripts/seed.sh` stays as written."""
-    text = HEREDOC_KEEP.sub(r"\3", text or "")  # the body is data; the line that opens it may write a file
+    text = lines(text) if tool != "PowerShell" else text or ""
     inner = []
     if depth < 3:
         for m in SUBSHELL.finditer(text):
@@ -51,10 +51,10 @@ def _commands(text, tool, depth=0):
         if tok not in OPERATORS:
             words.append(tok)
             continue
-        while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS):
-            words.pop(0)
-        if words and os.path.basename(words[0]) in SHELLS and "-c" in words[:-1] and depth < 3:
-            out += _commands(words[words.index("-c") + 1], tool, depth + 1)
+        words = _unwrapped(words)
+        script = _script(words[1:]) if words and os.path.basename(words[0]) in SHELLS else None
+        if script is not None and depth < 3:
+            out += _commands(script, tool, depth + 1)
         elif words:
             out.append(words)
         words = []

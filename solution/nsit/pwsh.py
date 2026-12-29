@@ -503,7 +503,7 @@ def _one(words, reader):
     out = [_unix_form(words[0], key, unix, args)]
     if reader.both and key in CMDLET:
         out.append(_cmdlet_form(key, args))
-    return out
+    return out + S.git_command(key, args) if reader.both else out
 
 
 def _unix_form(word, key, unix, args):

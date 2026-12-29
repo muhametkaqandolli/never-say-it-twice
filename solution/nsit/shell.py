@@ -18,11 +18,25 @@ import re
 import shlex
 
 OPERATORS = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")", "{", "}"}
-WRAPPERS = {"sudo", "env", "command", "exec", "nohup", "time", "builtin", "nice", "xargs", "stdbuf", "doas"}
+# Programs that run the rest of their line, each with its options that take the next word: `sudo -u deploy npm ci`.
+WRAPPERS = {
+    "sudo": "-u -g -h -p -r -t -C -D -R -T -U --user --group --host --prompt --role --type --chdir --chroot",
+    "doas": "-u -C", "env": "-u -C --unset --chdir", "command": "", "exec": "-a", "builtin": "", "nohup": "", "setsid": "",
+    "time": "-f -o --format --output", "nice": "-n --adjustment", "ionice": "-c -n -p --class --classdata",
+    "timeout": "-s -k --signal --kill-after", "gtimeout": "-s -k --signal --kill-after",
+    "stdbuf": "-i -o -e --input --output --error",
+    "xargs": "-I -n -P -L -d -s -a -E --max-args --max-procs --max-lines --max-chars --delimiter --arg-file",
+}
+RUNNERS = {"npx": "-p --package", "pnpx": "-p --package", "bunx": "-p --package"}  # they run a package's program
+KEYWORDS = {"if", "then", "elif", "else", "while", "until", "do", "!"}  # a command follows
+GIT_VALUES = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"}
 SHELLS = {"bash", "sh", "zsh", "dash"}
 PRINTS = {"echo", "printf"}  # every argument is text to print
 SEARCHES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # the first argument is a pattern to look for
-HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?\n\s*\2[ \t]*(?=\n|$)", re.S)
+# A heredoc: the rest of the line it starts on, which stays (`cat <<EOF > file` writes that file), and its body.
+HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n((?:.*?\n)?)[ \t]*\2[ \t]*(?=\n|$)", re.S)
+# A backslash that ends a line joins the next one to it, but not in a comment and not when it is escaped itself.
+JOINED = re.compile(r"(^[ \t]*#[^\n]*|\\[^\r\n])|\\\r?\n", re.M)
 SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 # Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
 QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
@@ -43,6 +57,73 @@ def split(text):
     lex.whitespace_split = True
     lex.commenters = ""
     return list(lex)
+
+
+def lines(command):
+    """The command without its heredocs and with its wrapped lines joined. A heredoc's body is data, unless a shell
+    reads it: `bash <<EOF` and `cat <<EOF | sh` run it, so it is read as `sh -c`."""
+    def heredoc(m):
+        before = JOINED.sub(r"\1", m.string[:m.start()]).rpartition("\n")[2]
+        return m.group(3) + (" ; sh -c " + shlex.quote(m.group(4)) if _shell_reads(before, m.group(3)) else "")
+    return JOINED.sub(r"\1", HEREDOC.sub(heredoc, command or ""))
+
+
+def _shell_reads(before, after):
+    """Does a shell run the heredoc that stands between these two parts of a line, or get it through a pipe?"""
+    try:
+        before, after = split(before), split(after)
+    except ValueError:  # inside quotes: `git commit -m "$(cat <<EOF`
+        return False
+    words = before[max([i + 1 for i, tok in enumerate(before) if tok in OPERATORS] or [0]):]
+    for tok in after + [";"]:
+        if tok not in OPERATORS:
+            words.append(tok)
+            continue
+        words = _unwrapped(_without_redirects(words))
+        if words and _base(words[0]) in SHELLS and _script(words[1:]) is None:
+            plain = [a for i, a in enumerate(words[1:]) if a[:1] not in "-+" and words[i] not in ("-o", "+o", "-O", "+O")]
+            if not plain or "-s" in words:  # `bash run.sh <<EOF` runs the file, and the text is its input
+                return True
+        if tok not in ("|", "|&"):
+            return False
+        words = []
+    return False
+
+
+def _unwrapped(words, also=()):
+    """The words without what stands before the program: `then`, `!`, VAR=1, and wrappers with their options."""
+    words = list(words)
+    while words:
+        name = os.path.basename(words[0])
+        values = WRAPPERS.get(name, RUNNERS.get(name) if name in also else None)
+        if values is None and words[0] not in KEYWORDS and not ASSIGNMENT.match(words[0]):
+            break
+        words.pop(0)
+        if values is None or name == "command" and words[:1] in (["-v"], ["-V"]):  # -v only asks where it is
+            continue
+        while words and words[0].startswith("-"):
+            flag = words.pop(0)
+            if flag == "--":
+                break
+            if _takes_next(flag, values.split()) and words:
+                words.pop(0)
+        if name in ("timeout", "gtimeout") and words:
+            words.pop(0)  # how long
+    return words
+
+
+def _takes_next(flag, values):
+    """Is the word after this option its value: `-u bob`, `-Eu bob`, `--user bob`, and not `-ubob` or `--user=bob`?"""
+    if flag.startswith("--"):
+        return flag in values
+    first = next((i for i, c in enumerate(flag) if i and "-" + c in values), None)
+    return first is not None and first == len(flag) - 1
+
+
+def _script(args):
+    """What a shell started with these arguments runs from its -c: `-c '...'`, `-lc '...'`; None without one."""
+    i = next((i for i, a in enumerate(args) if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", a)), None)
+    return None if i is None else next((a for a in args[i + 1:] if not a.startswith("-")), "")
 
 
 def commands_of(command, tool="Bash", both=False):
@@ -82,10 +163,11 @@ def _runs_line(program, args):
 
 def simple_commands(command, _depth=0, both=False):
     """The simple commands `command` runs, each as one normalised string, or None if it can't be read. With both,
-    a cmdlet in a PowerShell command line it starts is also listed by its full name (see pwsh.py)."""
+    a cmdlet in a PowerShell command line it starts is also listed by its full name (see pwsh.py), and a git command
+    also without git's own options."""
     if _depth > MAX_DEPTH:
         return None
-    text = HEREDOC.sub(" ", command or "")  # a heredoc body is data
+    text = lines(command)
     inner = []
     for m in SUBSHELL.finditer(text):
         found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1, both)
@@ -112,13 +194,7 @@ def simple_commands(command, _depth=0, both=False):
 
 def _one(words, depth, both=False):
     """Normalise one simple command's words; a shell `-c` script or an `eval` is read as commands of its own."""
-    words = _without_redirects(words)
-    while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS):
-        wrapper = os.path.basename(words.pop(0))
-        while words and words[0].startswith("-") and wrapper in ("sudo", "env", "nice", "xargs", "stdbuf", "doas"):
-            flag = words.pop(0)
-            if wrapper == "sudo" and flag in ("-u", "-g") and words:
-                words.pop(0)
+    words = _unwrapped(_without_redirects(words))
     if not words:
         return []
     program = _base(words[0])
@@ -129,12 +205,27 @@ def _one(words, depth, both=False):
             from . import pwsh
             return pwsh.from_bash(program, args, depth, both)
         return simple_commands(line[1], depth + 1, both)
-    if program in SHELLS and "-c" in args:
-        i = args.index("-c")
-        return simple_commands(args[i + 1], depth + 1, both) if i + 1 < len(args) else []
+    script = _script(args) if program in SHELLS else None
+    if script is not None:
+        return simple_commands(script, depth + 1, both)
     if program == "eval":
         return simple_commands(" ".join(args), depth + 1, both)
-    return [" ".join([program] + _data_left_out(program, args))]
+    out = [" ".join([program] + _data_left_out(program, args))]
+    return out + git_command(program, args) if both else out
+
+
+def _git_options(args):
+    """How many of git's arguments stand before its command: two in `git -C app push`."""
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        i += 2 if args[i] in GIT_VALUES else 1
+    return i
+
+
+def git_command(program, args):
+    """`git -C app push` also as `git push`, the way a rule's pattern names it."""
+    i = _git_options(args) if program == "git" else 0
+    return [" ".join(["git"] + _data_left_out("git", args[i:]))] if i else []
 
 
 def _without_redirects(words):
@@ -159,11 +250,11 @@ def _data_left_out(program, args):
     if program in SEARCHES:
         return _without_pattern(args)
     if program == "git" and args:
-        sub = next((a for a in args if not a.startswith("-")), "")
+        i = _git_options(args)
+        sub = args[i] if i < len(args) else ""
         if sub in ("commit", "tag", "merge", "stash"):
-            return _without_message(args)
+            return args[:i] + _without_message(args[i:])
         if sub == "grep":
-            i = args.index("grep")
             return args[:i + 1] + _without_pattern(args[i + 1:])
     return args
 
@@ -215,8 +306,6 @@ def matches(pattern, command, tool="Bash"):
 
 # ---------- what a command writes ----------
 
-# The rest of the line a heredoc starts on stays: `cat <<EOF > file` writes that file.
-HEREDOC_KEEP = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n(?:.*?\n)?[ \t]*\2[ \t]*(?=\n|$)", re.S)
 ALL_ARGS = {"rm", "touch", "mkdir", "rmdir", "truncate", "tee", "unlink", "shred", "mv"}
 LAST_ARG = {"cp", "install", "ln", "rsync"}
 WHOLE = {"rm", "mv", "rmdir"}                      # a folder named here goes with everything in it
@@ -234,7 +323,7 @@ def written(command, base="", _depth=0):
     effort, from the command's words: a path a script or a variable builds is not seen."""
     if _depth > MAX_DEPTH:
         return []
-    text = HEREDOC_KEEP.sub(r"\3", command or "")
+    text = lines(command)
     found = []
     for m in SUBSHELL.finditer(text):
         found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1)
@@ -261,8 +350,8 @@ def written(command, base="", _depth=0):
                 found += pwsh.bash_written(args, base, _depth)
             else:
                 found += written(line[1], base, _depth + 1)
-        elif program in SHELLS and "-c" in args:
-            found += written(" ".join(args[args.index("-c") + 1:][:1]), base, _depth + 1)
+        elif program in SHELLS and _script(args) is not None:
+            found += written(_script(args), base, _depth + 1)
         elif program == "eval":
             found += written(" ".join(args), base, _depth + 1)
         elif program:
@@ -298,13 +387,7 @@ def _redirect_targets(words):
 
 def _program(words):
     """(program, arguments) of one command, without VAR=1 and wrappers such as sudo, env or xargs."""
-    words = list(words)
-    while words and (ASSIGNMENT.match(words[0]) or os.path.basename(words[0]) in WRAPPERS | {"npx", "pnpx", "bunx"}):
-        wrapper = os.path.basename(words.pop(0))
-        while words and words[0].startswith("-"):
-            flag = words.pop(0)
-            if (wrapper, flag) in (("sudo", "-u"), ("sudo", "-g"), ("xargs", "-I"), ("xargs", "-n")) and words:
-                words.pop(0)
+    words = _unwrapped(words, also=RUNNERS)
     return (_base(words[0]), words[1:]) if words else ("", [])
 
 
