@@ -18,7 +18,7 @@ import re
 from . import general as G
 from . import shell
 from . import similar as S
-from .util import shown
+from .util import shown, walk
 
 # ---------- sentences ----------
 
@@ -285,7 +285,7 @@ _SKIP = {".git", "node_modules", ".claude", "dist", "build", "vendor", ".venv", 
 def _folders(root, most=1500):
     found = {}
     count = 0
-    for dirpath, dirnames, _ in os.walk(root):
+    for dirpath, dirnames, _ in walk(root):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP and not d.startswith("."))
         if os.path.relpath(dirpath, root).count(os.sep) >= 3:
             dirnames[:] = []

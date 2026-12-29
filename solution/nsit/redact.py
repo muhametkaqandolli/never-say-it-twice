@@ -16,7 +16,7 @@ import re
 from urllib.parse import unquote
 
 from . import spoken
-from .util import PLACEHOLDER
+from .util import PLACEHOLDER, walk
 
 # Known token shapes. A superset of the patterns the hackathon kit's ./check greps for.
 TOKEN_PATTERNS = [
@@ -207,7 +207,7 @@ def _env(root, max_depth=3):
     if not root or not os.path.isdir(root):
         return values, parts
     base_depth = root.rstrip(os.sep).count(os.sep)
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root):
         depth = dirpath.rstrip(os.sep).count(os.sep) - base_depth
         dirnames[:] = [] if depth >= max_depth else [d for d in dirnames if d not in PRUNE_DIRS]
         for name in filenames:

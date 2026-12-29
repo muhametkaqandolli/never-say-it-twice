@@ -90,6 +90,66 @@ def through_link(root, relpath):
     return relpath
 
 
+_listings = None  # {folder: its listing}, only inside one_walk()
+
+
+@contextlib.contextmanager
+def one_walk():
+    """For one hook or command: list each folder of the project once, however often walk() goes through it. Listing
+    is slow on Windows, and one session start looks for instruction files eight times. One inside another shares."""
+    global _listings
+    if _listings is not None:
+        yield
+        return
+    _listings = {}
+    try:
+        yield
+    finally:
+        _listings = None
+
+
+def _listing(path):
+    """(folders, files, folders that are links) in a folder, or None when it can't be read."""
+    if _listings is not None and path in _listings:
+        return _listings[path]
+    dirs, names, links = [], [], set()
+    try:
+        with os.scandir(path) as entries:
+            for e in entries:
+                try:
+                    is_dir = e.is_dir()
+                except OSError:
+                    is_dir = False
+                (dirs if is_dir else names).append(e.name)
+                if is_dir and e.is_symlink():  # not a junction on Windows: os.walk goes into those
+                    links.add(e.name)
+        found = dirs, names, links
+    except OSError:
+        found = None
+    if _listings is not None:
+        _listings[path] = found
+    return found
+
+
+def walk(top):
+    """os.walk(top), with the listings of one_walk(). The caller may cut the folders it gets, as with os.walk."""
+    found = _listing(top)
+    if found is None:
+        return
+    dirs = list(found[0])
+    yield top, dirs, found[1]
+    for name in dirs:
+        if name not in found[2]:
+            yield from walk(os.path.join(top, name))
+
+
+def changed(root, relpath):
+    """A file was written or removed: list the folders above it again."""
+    parts = relpath.split("/")[:-1]
+    for i in range(len(parts) + 1) if _listings else ():
+        _listings.pop(os.path.join(root, *parts[:i]), None)
+
+
 def read_text(path):
     try:
         with open(path, "r", encoding="utf-8", errors="replace", newline="") as f:

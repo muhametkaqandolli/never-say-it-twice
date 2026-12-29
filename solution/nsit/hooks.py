@@ -12,7 +12,7 @@ import re
 import sys
 
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, has_rules, locked, now_iso, one_line, project_root, session_key
+from .util import STATE_DIR, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
 
 
 class _Lazy:
@@ -609,6 +609,7 @@ def _read_input(stream):
     return data if isinstance(data, dict) else {}
 
 
+@one_walk()
 def main(argv, stdin=None, stdout=None):
     stdin = stdin or sys.stdin
     stdout = stdout or sys.stdout
