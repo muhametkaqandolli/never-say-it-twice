@@ -11,6 +11,7 @@ What the plugin does not do, or does only partly. The README lists the main ones
 - Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
 - The commit check is shared only if `.claude/` is committed. On a project whose git ignores `.claude/`, the script stays on the machine that wrote it, and `nsit guard` says so.
 - The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.
+- A content pattern isn't looked for in the files that say the rules, neither before an edit nor in a commit: `CLAUDE.md`, `CLAUDE.local.md`, `AGENTS.md`, `.claude/rules/`, and the plugin's own files. The commit check skips the page `nsit report --out` writes too. Another text that names the words, such as a README, still counts as a break unless the rule has a path pattern.
 - A secret that isn't in an `.env` file can still slip past the filter when it is said in an unusual way.
   - We measured this on prompts written by someone else, the hackathon winner's test sets. On 80 planted secrets whose text we hadn't read, the filter missed 67 before we widened it and 25 after. We then improved it with three of those four sets. On the fourth, still unread, it missed 5 of 20.
   - A password made only of ordinary words, with no quotes and no digit, is not recognised ("the password is correct horse").

@@ -9,8 +9,9 @@ is the same file whatever the rules are: change the rules, not this file. It nee
   python3 .claude/never-say-it-twice/guard.py --list             what it checks and what it can't
 
 It checks two kinds of pattern: a path pattern on an Edit or Write rule (no change may touch a
-matching file) and a content pattern (no added line may match). A pattern for commands has nothing
-to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
+matching file) and a content pattern (no added line may match). A content pattern isn't looked for in
+the files that say the rules: CLAUDE.md, AGENTS.md, .claude/rules/ and the plugin's own. A pattern for
+commands has nothing to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
 """
 
 import json
@@ -24,6 +25,8 @@ RECORDS = os.path.join(HERE, "records")
 ROOT = os.path.dirname(os.path.dirname(HERE))
 SHOWN = 5  # matching lines shown per rule
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
+SAYS_RULES = re.compile(r"(?:^|/)(?:(?:CLAUDE(?:\.local)?|AGENTS)\.md$|\.claude/(?:rules|never-say-it-twice)/)")
+REPORT = "<!-- nsit report:"  # how the page `nsit report --out` writes begins
 
 
 class RecordError(Exception):
@@ -176,15 +179,29 @@ def changes(diff_range=None):
     return touched, added
 
 
+def says_rules(path):
+    """True for a file that says the rules, so it holds the very words a content pattern looks for."""
+    if SAYS_RULES.search(path):
+        return True
+    if not path.lower().endswith(".md"):
+        return False
+    try:
+        with open(os.path.join(ROOT, path), encoding="utf-8", errors="replace") as f:
+            return f.readline().startswith(REPORT)
+    except OSError:
+        return False
+
+
 def broken(checked, touched, added):
     """[(rule, [what was found])] for every rule the change breaks."""
     out = []
+    code = [path for path in sorted(added) if not says_rules(path)]
     for rule in checked:
         where = re.compile(rule["path"]) if rule.get("path") else None
         found = []
         if rule.get("content"):
             what = re.compile(rule["content"])
-            for path in sorted(added):
+            for path in code:
                 if where and not where.search(path):
                     continue
                 found += ["%s:%d  + %s" % (path, n, text.strip()[:120]) for n, text in added[path] if what.search(text)]

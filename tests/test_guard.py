@@ -179,6 +179,74 @@ class Install(unittest.TestCase):
             sub.cleanup()
 
 
+class SayingTheRule(unittest.TestCase):
+    """The files that say a rule contain its words, so a content pattern isn't looked for in them."""
+
+    def setUp(self):
+        self.p = Project(claude_md="# Shop\n", files={"src/app.ts": "export const x = 1;\n"})
+        self.addCleanup(self.p.cleanup)
+
+    def add(self, *args):
+        code, out, err = self.p.run("add", "--rule", "Don't use console.log in the code", "--why", "console.log is lost",
+                                    "--content", r"console\.log", *args)
+        self.assertEqual(code, 0, out + err)
+
+    def staged(self):
+        git(self.p.root, "add", "-A")
+        return run_guard(self.p)
+
+    def test_the_commit_that_adds_the_rule_passes(self):
+        self.add()
+        self.assertIn("console.log", self.p.read("CLAUDE.md"))
+        self.assertEqual(self.staged(), (0, ""))
+
+    def test_a_folder_rule_and_a_retired_one_pass_too(self):
+        self.add("--paths", "src/**")
+        self.assertEqual(self.staged(), (0, ""))
+        self.p.run("add", "--rule", "Never call alert in the code", "--content", r"alert|console", "--force")
+        self.p.run("retire", "r1", "--reason", "console.log is fine now")
+        self.assertEqual(self.staged(), (0, ""))
+
+    def test_the_report_passes(self):
+        self.add()
+        code, out, err = self.p.run("report", "--out", "docs/rules.md")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("console.log", self.p.read("docs/rules.md"))
+        self.assertEqual(self.staged(), (0, ""))
+
+    def test_other_instruction_files_pass(self):
+        self.add()
+        for path in ("AGENTS.md", "CLAUDE.local.md", ".claude/CLAUDE.md", "app/CLAUDE.md", ".claude/rules/code.md"):
+            self.p.write(path, "- No console.log here\n")
+        self.assertEqual(self.staged(), (0, ""))
+
+    def test_code_in_the_same_commit_is_still_stopped(self):
+        self.add()
+        self.p.write("src/app.ts", "console.log(1)\n")
+        self.p.write("src/MYCLAUDE.md", "console.log(2)\n")
+        self.p.write(".claude/hooks/a.js", "console.log(3)\n")
+        code, out = self.staged()
+        self.assertEqual(code, 1)
+        for line in ("src/app.ts:1", "src/MYCLAUDE.md:1", ".claude/hooks/a.js:1"):
+            self.assertIn(line, out)
+        self.assertNotIn("  CLAUDE.md:", out)
+        self.assertNotIn("records/", out)
+
+    def test_a_path_rule_still_guards_an_instruction_file(self):
+        self.p.run("add", "--rule", "Leave the top file to Dana", "--tool", "Edit", "--pattern", r"^AGENTS\.md$", "--force")
+        self.p.write("AGENTS.md", "x\n")
+        code, out = self.staged()
+        self.assertEqual(code, 1)
+        self.assertIn("AGENTS.md (added)", out)
+
+    def test_claude_writing_the_rule_down_is_no_break(self):
+        self.add()
+        note = {"file_path": self.p.path("app/CLAUDE.md"), "content": "- No console.log here\n"}
+        self.assertNotIn("goes against rule", str(self.p.hook("PreToolUse", tool_name="Write", tool_input=note)))
+        code = {"file_path": self.p.path("src/new.ts"), "content": "console.log(1)\n"}
+        self.assertIn("goes against rule", str(self.p.hook("PreToolUse", tool_name="Write", tool_input=code)))
+
+
 class ContentInClaude(unittest.TestCase):
     """The same content pattern is checked before Claude's edits, on the lines they add."""
 
