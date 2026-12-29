@@ -453,7 +453,22 @@ def scan(root, files, index):
                 items += _drift(files, rec)
     # Bottom of each file first, so a retire never shifts the line number of a fix still to come.
     items.sort(key=lambda it: (it["ref"].rsplit(":", 1)[0], -int(it["ref"].rsplit(":", 1)[1]) if ":" in it["ref"] else 0))
+    _one_retire(files, items)
     return items[:MAX_ITEMS]
+
+
+def _one_retire(files, items):
+    """`nsit retire` takes out a whole item, so it is offered once for each: a second one would hit the rule below."""
+    offered = set()
+    for it in items:
+        head, sep, _ = it["fix"].partition(", or nsit retire ")
+        if not sep:
+            continue
+        path, _, n = it["ref"].rpartition(":")
+        item = (path, P.item_at(_lines(files, path), int(n) - 1)[0]) if path else it["ref"]
+        if item in offered:
+            it["fix"] = head
+        offered.add(item)
 
 
 def _drift(files, rec):

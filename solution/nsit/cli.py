@@ -40,7 +40,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, person, project_root
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, shown, person, project_root
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -247,7 +247,7 @@ class Ctx:
     def candidates(self):
         """Kept rules and lines a person wrote: (ref, text, where)."""
         out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()]
-        return out + [(ref, text, f) for ref, text, f in P.human_lines(self.root, self.files)]
+        return out + [(ref, text, f) for ref, text, f in P.whole_lines(self.root, self.files)]
 
     def clean_record(self, rec):
         """Run a record through the secret filter before it is written anywhere."""
@@ -257,7 +257,8 @@ class Ctx:
         return rec
 
     def resolve(self, ref, allow_line=True):
-        """A rule id, or FILE:LINE. Returns (record or None, (path, line_index) or None)."""
+        """A rule id, or FILE:LINE. Returns (record or None, (path, first line, last line) or None): any line of a
+        wrapped item stands for the whole item."""
         ref = (ref or "").strip()
         if R.ID_RE.fullmatch(ref):
             rec = self.index.get(ref)
@@ -297,7 +298,16 @@ class Ctx:
         if what:
             raise Fail("%s:%d is %s, not a rule: `%s`. Find the rule's own line with `grep -n '<a few of its words>' %s`, "
                        "or use its id from `nsit list`" % (path, lineno, what, one_line(lines[i])[:60], path))
-        return None, (path, i)
+        first, last = P.item_at(lines, i)
+        if last > first:
+            where = "%s:%d is part of a text wrapped over lines %d-%d" % (path, lineno, first + 1, last + 1)
+            if P.comment_below(lines, last):  # cut in half by a version that took one line at a time
+                raise Fail("%s, and its last line is already kept as %s. Join them on one line above the comment with a "
+                           "normal edit first" % (where, P.comment_below(lines, last)))
+            if not P.is_item(lines[first]):
+                raise Fail("%s with no list mark, so nsit can't tell where the rule begins and ends. Put the rule on one "
+                           "line that starts with `- ` with a normal edit first" % where)
+        return None, (path, first, last)
 
 
 # ---------- output ----------
@@ -326,14 +336,14 @@ def _similar_candidates(ctx, exclude=()):
     for rec in ctx.index.active():
         if rec["id"] not in exclude:
             yield rec["id"], rec["text"], rec.get("file") or ""
-    for ref, text, f in P.human_lines(ctx.root, ctx.files):
+    for ref, text, f in P.whole_lines(ctx.root, ctx.files):
         if ref not in exclude:
             yield ref, text, f
 
 
 def _print_similar(hits):
     for ref, text, where, score, reason in hits:
-        print("  %-22s %s  [%s]" % (ref, one_line(text)[:110], reason))
+        print("  %-22s %s  [%s]" % (ref, shown(text), reason))
 
 
 # ---------- commands ----------
@@ -442,7 +452,7 @@ def _old_line_first(ctx, args, rule):
     did = getattr(args, "ref", None)
     print("Not added yet: the person changed how something is done, and an older line may be what it replaces:")
     for ref, text, where in near:
-        print("  %-22s %s" % (ref, one_line(text)[:110]))
+        print("  %-22s %s" % (ref, shown(text)))
     print("If it replaces one, run `%s`." % D.replace_command(near[0][0], did))
     print("If you can't tell which one, ask the person. If it replaces none, run the same command again with --force.")
     return True
@@ -531,7 +541,7 @@ def cmd_keep(ctx, args):
         stale = D.outdated(d["words"], ctx.candidates())
         if stale:
             for ref, text, where in stale:
-                print('%s says "%s" (%s)' % (ref, one_line(text)[:160], where))
+                print('%s says "%s" (%s)' % (ref, shown(text), where))
             raise Fail("the draft makes %s out of date: replace it, so the two don't contradict each other: "
                        "`nsit replace %s --draft %s --rule '<one plain sentence>'`. If it is still right as it is, "
                        "keep the draft with --force." % (stale[0][0], stale[0][0], d["id"]), EXIT_SIMILAR)
@@ -630,8 +640,8 @@ def cmd_replace(ctx, args):
     base = old
     kept = False  # a line a person wrote, given again in their words: still their rule
     if line is not None:
-        path, i = line
-        written = P.strip_mark(ctx.files.read(path).splitlines()[i])
+        path, i, last = line
+        written = P.strip_mark(P.item_text(ctx.files.read(path).splitlines(), i, last))
         old_text = ctx.redactor.text(written)
         base = {"scope": {"paths": [], "words": [], "tools": []}, "why": "", "until": None}
         said, _, why = written.partition(" Why: ")
@@ -648,14 +658,13 @@ def cmd_replace(ctx, args):
     inline_scope = not (rec["scope"]["paths"] or rec["scope"]["words"] or rec["scope"]["tools"])
 
     if line is not None:  # a line a person wrote
-        path, i = line
         ref = "%s:%d" % (path, i + 1)
         if not kept:
             rec["supersedes"] = {"ref": ref, "text": old_text}
         if inline_scope:
-            ctx.changes.append(P.replace_inline(ctx.files, path, i, rec))
+            ctx.changes.append(P.replace_inline(ctx.files, path, i, rec, last))
         else:
-            ctx.changes.append(P.remove_line(ctx.files, path, i))
+            ctx.changes.append(P.remove_item(ctx.files, path, i, last))
             ctx.changes += P.place(ctx.files, rec)
         if not kept:
             ctx.changes.append(P.archive(ctx.files, None, "Replaced: a line a person wrote in %s." % ref,
@@ -674,7 +683,7 @@ def cmd_replace(ctx, args):
             ci = P.find_comment(lines, old)
             li = P.rule_line_above(lines, ci) if ci is not None else None
             if ci is not None and li is not None:
-                ctx.changes.append(P.replace_inline(ctx.files, old["file"], li, rec, old_comment_index=ci))
+                ctx.changes.append(P.replace_inline(ctx.files, old["file"], li, rec, ci))
             else:
                 ctx.changes += P.place(ctx.files, rec, target=old["file"])
         else:
@@ -704,9 +713,9 @@ def cmd_retire(ctx, args):
         raise Fail("--reason is required: say what ended the rule")
     rec, line = ctx.resolve(args.ref)
     if line is not None:
-        path, i = line
-        old_text = P.strip_mark(ctx.files.read(path).splitlines()[i])
-        ctx.changes.append(P.remove_line(ctx.files, path, i))
+        path, i, last = line
+        old_text = P.strip_mark(P.item_text(ctx.files.read(path).splitlines(), i, last))
+        ctx.changes.append(P.remove_item(ctx.files, path, i, last))
         b = P.blame(ctx.root, path, i + 1)
         who = (" Written by %s on %s." % b) if b else ""
         ctx.changes.append(P.archive(ctx.files, None, ctx.redactor.text("%s (was %s:%d.%s)" % (reason, path, i + 1, who)),
@@ -747,8 +756,7 @@ def cmd_similar(ctx, args):
 def _adopt_if_line(ctx, rec, line):
     if rec is not None:
         return rec
-    path, i = line
-    rec, change = P.adopt(ctx.root, ctx.files, ctx.index, path, i)
+    rec, change = P.adopt(ctx.root, ctx.files, ctx.index, *line)
     ctx.clean_record(rec)
     ctx.changes.append(change)
     return rec
@@ -1020,7 +1028,7 @@ def cmd_check(ctx, args):
     if found:
         print("Ends in words, to judge against the log (retire one with `nsit retire <ref> --reason ...`):")
         for ref, text, end, log in found:
-            print('  %s  "%s"%s' % (ref, one_line(text)[:90], ("  ends: " + end) if end else ""))
+            print('  %s  "%s"%s' % (ref, shown(text), ("  ends: " + end) if end else ""))
             for line in log[:5]:
                 print("        " + line)
     items = ST.scan(ctx.root, ctx.files, ctx.index)
@@ -1064,8 +1072,8 @@ def cmd_move(ctx, args):
     reason = clean_text(args.reason) or "It applies only there, so it should load only there, not in every session."
     rec, line = ctx.resolve(args.ref)
     if line is not None:  # a line a person wrote: keep their words, who and when
-        path, i = line
-        before = ctx.files.read(path).splitlines()[i]
+        path, i, last = line
+        before = P.item_text(ctx.files.read(path).splitlines(), i, last)
         rule, _, why = P.strip_mark(before).partition(" Why: ")
         b = P.blame(ctx.root, path, i + 1)
         who, when = b if b else (person(ctx.root), now_iso())
@@ -1089,7 +1097,7 @@ def cmd_move(ctx, args):
             indent = re.match(r"\s*(?:[-*+]\s+|\d+[.)]\s+)?", before).group(0)
             leave = leave if leave.startswith(indent) else indent + leave.lstrip("-*+ ")
             rec["left"] = leave[len(indent):].strip()  # said on purpose in both places: not a duplicate
-        ctx.changes.append(P.remove_line(ctx.files, path, i, leave=leave))
+        ctx.changes.append(P.remove_item(ctx.files, path, i, last, leave=leave))
         ctx.changes += P.place(ctx.files, rec)
         ref = "%s:%d" % (path, i + 1)
     else:

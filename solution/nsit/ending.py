@@ -282,7 +282,7 @@ def judged(root, files, index, mark=True, redactor=None, everything=False):
         log = _log(root, until.get("base"))
         if log or everything:
             found.append((rec["id"], rec["text"], _end_text(rec), log, rec["id"]))
-    for ref, text, f in P.human_lines(root, files):
+    for ref, text, f in P.whole_lines(root, files):
         if not END_WORDS.search(text):
             continue
         key = "%s|%s" % (f, hashlib.sha1(text.encode("utf-8")).hexdigest()[:12])

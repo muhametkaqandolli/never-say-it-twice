@@ -396,6 +396,51 @@ def human_items(root, files):
     return out
 
 
+def _is_fence(line):
+    return line.strip().startswith(("```", "~~~"))
+
+
+def item_at(lines, i):
+    """(first, last) line of the list item or sentence line i is part of: just (i, i) unless the person wrapped it."""
+    if sum(map(_is_fence, lines[:i + 1])) % 2:
+        return i, i  # in a code block each line stands on its own
+    return _span(lines, i)
+
+
+def is_item(line):
+    """True when the line opens a list item, so the wrapped lines under it are surely part of it."""
+    return bool(LIST_MARK_RE.match(line) or BULLET_RE.match(line))
+
+
+def whole_lines(root, files):
+    """human_lines with a wrapped list item given once and whole, as the commands that take FILE:LINE change it."""
+    out, seen, read = [], set(), {}
+    for ref, text, f in human_lines(root, files):
+        lines = read[f] if f in read else read.setdefault(f, _split(files.read(f))[0])
+        first, last = _span(lines, int(ref.rpartition(":")[2]) - 1)
+        if last > first and is_item(lines[first]) and not comment_below(lines, last):
+            if (f, first) in seen:
+                continue
+            seen.add((f, first))
+            ref, text = "%s:%d" % (f, first + 1), strip_mark(item_text(lines, first, last))
+        out.append((ref, text, f))
+    return out
+
+
+def _span(lines, i):
+    first = last = i
+    while _goes_on(lines, first) and not _is_fence(lines[first - 1]):
+        first -= 1
+    while last + 1 < len(lines) and _goes_on(lines, last + 1) and not _is_fence(lines[last + 1]):
+        last += 1
+    return first, last
+
+
+def item_text(lines, first, last):
+    """A wrapped item on one line, its words and its list mark as written."""
+    return " ".join([lines[first].rstrip()] + [x.strip() for x in lines[first + 1:last + 1]]) if last > first else lines[first]
+
+
 def blame(root, relpath, lineno):
     """(author, date) of one line from git blame, or None when it is not committed."""
     relpath = through_link(root, relpath)  # git blames a link's own text, not the lines it shows
@@ -509,33 +554,31 @@ def refresh(files, rec):
     return [Change(path, "updated", [old], [lines[ci]])]
 
 
-def replace_inline(files, path, line_index, rec, old_comment_index=None):
-    """Put a new rule in place of an existing line (and its comment, if it had one)."""
+def replace_inline(files, path, line_index, rec, last):
+    """Put a new rule in place of an existing one: line_index to last, its comment included if it had one."""
     lines, nl = _split(files.read(path))
-    end = old_comment_index if old_comment_index is not None else line_index
-    before = lines[line_index:end + 1]
+    before = lines[line_index:last + 1]
     rec["place"], rec["file"] = "inline", path  # before the comment: it says where the rule applies
     new = [rule_line(rec), comment_line(rec)]
-    lines[line_index:end + 1] = new
+    lines[line_index:last + 1] = new
     files.write(path, _join(lines, nl))
     return Change(path, "replaced", before, new)
 
 
-def remove_line(files, path, line_index, leave=None):
-    """Take a line out; with `leave`, put that text in its place instead (the part that still belongs there)."""
+def remove_item(files, path, first, last, leave=None):
+    """Take an item's lines out; with `leave`, put that text in their place instead (the part that still belongs there)."""
     lines, nl = _split(files.read(path))
-    removed = [lines[line_index]]
-    if leave:
-        lines[line_index] = leave
-    else:
-        del lines[line_index]
+    removed = lines[first:last + 1]
+    lines[first:last + 1] = [leave] if leave else []
     files.write(path, _join(lines, nl))
     return Change(path, "updated" if leave else "removed", removed, [leave] if leave else [])
 
 
-def adopt(root, files, index, path, line_index):
-    """Give a line a person wrote an id and bookkeeping, so it can be counted and enforced."""
+def adopt(root, files, index, path, line_index, last):
+    """Give a line a person wrote an id and bookkeeping, so it can be counted and enforced. A wrapped one is put on
+    one line, its words unchanged: the comment would otherwise stand in the middle of the sentence."""
     lines, nl = _split(files.read(path))
+    lines[line_index:last + 1] = [item_text(lines, line_index, last)]
     text = strip_mark(lines[line_index])
     b = blame(root, path, line_index + 1)
     who, when = (b if b else (person(root), now_iso()))
