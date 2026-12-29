@@ -40,7 +40,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, person, project_root, sentence
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, person, project_root
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -796,8 +796,8 @@ def cmd_break(ctx, args):
     print(status)
     _settle_draft(ctx, rec, source=(R.load_last_prompt(ctx.root) or ""))
     if unused:
-        print("%s keeps the reason it had: %s If the new one is better: nsit why %s '<the reason, in their words>'"
-              % (rec["id"], sentence(rec["why"]), rec["id"]))
+        print("%s keeps the reason it had: %s. If the new one is better: nsit why %s '<the reason, in their words>'"
+              % (rec["id"], rec["why"].rstrip("."), rec["id"]))
     if not rec.get("why"):
         print("%s has no reason, so a reader can't tell why it holds. If the person gave one (a correction usually "
               "does), add it now: nsit why %s '<the reason, in their words>'" % (rec["id"], rec["id"]))
