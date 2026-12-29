@@ -40,12 +40,11 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, person, project_root
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, shown, person, project_root
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
 REF_LINE = re.compile(r"^(.+):(\d+)$")
-SENTENCES = re.compile(r"[.!?][\"')*`]*\s+\S")  # one ends and another begins
 
 
 class Fail(Exception):
@@ -248,7 +247,7 @@ class Ctx:
     def candidates(self):
         """Kept rules and lines a person wrote: (ref, text, where)."""
         out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()]
-        return out + [(ref, text, f) for ref, text, f in P.human_lines(self.root, self.files)]
+        return out + [(ref, text, f) for ref, text, f in P.whole_lines(self.root, self.files)]
 
     def clean_record(self, rec):
         """Run a record through the secret filter before it is written anywhere."""
@@ -305,9 +304,9 @@ class Ctx:
             if P.comment_below(lines, last):  # cut in half by a version that took one line at a time
                 raise Fail("%s, and its last line is already kept as %s. Join them on one line above the comment with a "
                            "normal edit first" % (where, P.comment_below(lines, last)))
-            if not P.LIST_MARK_RE.match(lines[first]) and SENTENCES.search(P.item_text(lines, first, last)):
-                raise Fail("%s, a paragraph of several sentences, so nsit can't tell which of them is the rule. Put the "
-                           "rule on a line of its own with a normal edit first" % where)
+            if not P.is_item(lines[first]):
+                raise Fail("%s with no list mark, so nsit can't tell where the rule begins and ends. Put the rule on one "
+                           "line that starts with `- ` with a normal edit first" % where)
         return None, (path, first, last)
 
 
@@ -337,14 +336,14 @@ def _similar_candidates(ctx, exclude=()):
     for rec in ctx.index.active():
         if rec["id"] not in exclude:
             yield rec["id"], rec["text"], rec.get("file") or ""
-    for ref, text, f in P.human_lines(ctx.root, ctx.files):
+    for ref, text, f in P.whole_lines(ctx.root, ctx.files):
         if ref not in exclude:
             yield ref, text, f
 
 
 def _print_similar(hits):
     for ref, text, where, score, reason in hits:
-        print("  %-22s %s  [%s]" % (ref, one_line(text)[:110], reason))
+        print("  %-22s %s  [%s]" % (ref, shown(text), reason))
 
 
 # ---------- commands ----------
@@ -453,7 +452,7 @@ def _old_line_first(ctx, args, rule):
     did = getattr(args, "ref", None)
     print("Not added yet: the person changed how something is done, and an older line may be what it replaces:")
     for ref, text, where in near:
-        print("  %-22s %s" % (ref, one_line(text)[:110]))
+        print("  %-22s %s" % (ref, shown(text)))
     print("If it replaces one, run `%s`." % D.replace_command(near[0][0], did))
     print("If you can't tell which one, ask the person. If it replaces none, run the same command again with --force.")
     return True
@@ -542,7 +541,7 @@ def cmd_keep(ctx, args):
         stale = D.outdated(d["words"], ctx.candidates())
         if stale:
             for ref, text, where in stale:
-                print('%s says "%s" (%s)' % (ref, one_line(text)[:160], where))
+                print('%s says "%s" (%s)' % (ref, shown(text), where))
             raise Fail("the draft makes %s out of date: replace it, so the two don't contradict each other: "
                        "`nsit replace %s --draft %s --rule '<one plain sentence>'`. If it is still right as it is, "
                        "keep the draft with --force." % (stale[0][0], stale[0][0], d["id"]), EXIT_SIMILAR)
@@ -1029,7 +1028,7 @@ def cmd_check(ctx, args):
     if found:
         print("Ends in words, to judge against the log (retire one with `nsit retire <ref> --reason ...`):")
         for ref, text, end, log in found:
-            print('  %s  "%s"%s' % (ref, one_line(text)[:90], ("  ends: " + end) if end else ""))
+            print('  %s  "%s"%s' % (ref, shown(text), ("  ends: " + end) if end else ""))
             for line in log[:5]:
                 print("        " + line)
     items = ST.scan(ctx.root, ctx.files, ctx.index)

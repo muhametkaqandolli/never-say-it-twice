@@ -2,7 +2,7 @@
 
 import unittest
 
-from tests.helpers import Project
+from tests.helpers import Project, git
 from nsit import places as P
 from nsit import rules as R
 
@@ -85,10 +85,41 @@ class WrappedLines(unittest.TestCase):
                 self.assertIn("lines 3-5", err)
                 self.assertEqual(p.read("CLAUDE.md"), PROSE)
 
-    def test_a_wrapped_sentence_with_no_bullet_is_one_item(self):
-        p = self.project("# Shop\n\n%s\n%s\n" % (FIRST[2:], SECOND.strip()))
-        self.ok(p, "retire", "CLAUDE.md:4", "--reason", "x")
-        self.assertEqual(self.lines(p), ["# Shop"])
+    def test_long_lines_with_no_bullet_are_refused_as_they_may_be_two_rules(self):
+        md = ("# Shop\n\nnever call the payment API from the browser code in src\n"
+              "never log the email address of a customer in the app\n")
+        for argv in (("retire", "CLAUDE.md:3", "--reason", "x"), ("adopt", "CLAUDE.md:4")):
+            with self.subTest(command=argv[0]):
+                p = self.project(md)
+                code, out, err = p.run(*argv)
+                self.assertEqual(code, 2, out + err)
+                self.assertIn("lines 3-4", err)
+                self.assertEqual(p.read("CLAUDE.md"), md)
+
+    def test_an_item_with_two_stale_lines_offers_one_retire(self):
+        p = self.project("# Shop\n\n- Read `docs/a.md` before you change how the invoices are made and\n"
+                         "  `docs/b.md` before you change the taxes.\n- Never push on Friday\n",
+                         files={"docs/a.md": "a\n" * 50, "docs/b.md": "b\n" * 50})
+        git(p.root, "rm", "-q", "docs/a.md", "docs/b.md")
+        git(p.root, "commit", "-q", "-m", "gone")
+        out = self.ok(p, "check")
+        self.assertIn("nsit update CLAUDE.md:3", out)
+        self.assertIn("nsit update CLAUDE.md:4", out)
+        self.assertEqual(out.count("nsit retire CLAUDE.md"), 1, out)
+
+    def test_the_whole_item_is_shown_before_a_command_that_changes_all_of_it(self):
+        p = self.project("# Shop\n\n- Use npm to install the packages of every app in this repo. Deploys always go through\n"
+                         "  the release script, never by hand, until the new pipeline ships.\n")
+        end = "never by hand, until the new pipeline ships."
+        code, out, err = p.run("add", "--rule", "Use pnpm to install the packages of every app")
+        self.assertEqual(code, 3, out + err)
+        self.assertIn(end, out)
+        for event, more in (("UserPromptSubmit", {"prompt": "From now on use pnpm to install the packages of every app."}),
+                            ("SessionStart", {"source": "startup"})):
+            with self.subTest(event=event):
+                note = str(p.hook(event, **more))
+                self.assertIn(end, note)
+                self.assertEqual(note.count("CLAUDE.md:4"), 0, note)
 
     def test_what_stands_beside_an_item_is_not_part_of_it(self):
         md = "# Shop\n\n- Tests:\n  - Never mock the database in tests\n  - Use the factories\n\nBe brief here.\n"

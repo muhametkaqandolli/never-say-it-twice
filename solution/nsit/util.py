@@ -193,6 +193,12 @@ def one_line(text):
     return re.sub(r"\s+", " ", str(text or "")).strip()
 
 
+def shown(text, most=400):
+    """A rule's text where Claude is told to change or retire it: whole, or with a mark that there is more."""
+    text = one_line(text)
+    return text if len(text) <= most else text[:most].rstrip() + "... (read the rest in the file)"
+
+
 def clean_text(text):
     """Drop control characters (they break YAML and markdown) and trim."""
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]", "", str(text or ""))

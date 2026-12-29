@@ -18,6 +18,7 @@ import re
 from . import general as G
 from . import shell
 from . import similar as S
+from .util import shown
 
 # ---------- sentences ----------
 
@@ -606,7 +607,7 @@ def old_line_note(near, did=None):
     if not near:
         return lead + ("None shares its words, so read the project's instructions for one that says otherwise. If there "
                        "is one, change it with `nsit replace <id or FILE:LINE>` instead of adding a second line.")
-    return (lead + "The closest: " + "; ".join('%s: "%s"' % (ref, text[:120]) for ref, text, _ in near) +
+    return (lead + "The closest: " + "; ".join('%s: "%s"' % (ref, shown(text)) for ref, text, _ in near) +
             ". If the new way replaces one, change that line: `%s`. If you can't tell which one it replaces, ask the "
             "person. If it replaces none, keep the new rule as usual." % replace_command(near[0][0], did))
 
@@ -779,7 +780,7 @@ def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
         for ref, text, where in d.get("outdated") or []:
             lines.append('  it makes %s out of date: "%s". Replace that line rather than keep a second one beside '
                          "it, and write the rule as it stands now: naming the command or value that is gone keeps it "
-                         "in the file." % (ref, text[:160]))
+                         "in the file." % (ref, shown(text)))
         if d.get("relayed"):
             lines.append("  it passes on what %s needs, with the reason: that holds for later changes of this kind "
                          "too, unless the person said it is for this one only." % d["relayed"])
@@ -796,7 +797,7 @@ def prompt_note(drafts, related=None, filtered="", same_line="", now_only=()):
                  "`nsit drop %s`." % drafts[0]["id"])
     if related:
         lines.append("Rules already kept that look related: " + "; ".join(
-            "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
+            "%s (%s): %s" % (ref, where, shown(text)) for ref, text, where in related))
         if same_line:
             lines.append(same_line)
     if filtered:

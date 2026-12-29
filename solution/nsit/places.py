@@ -404,6 +404,30 @@ def item_at(lines, i):
     """(first, last) line of the list item or sentence line i is part of: just (i, i) unless the person wrapped it."""
     if sum(map(_is_fence, lines[:i + 1])) % 2:
         return i, i  # in a code block each line stands on its own
+    return _span(lines, i)
+
+
+def is_item(line):
+    """True when the line opens a list item, so the wrapped lines under it are surely part of it."""
+    return bool(LIST_MARK_RE.match(line) or BULLET_RE.match(line))
+
+
+def whole_lines(root, files):
+    """human_lines with a wrapped list item given once and whole, as the commands that take FILE:LINE change it."""
+    out, seen, read = [], set(), {}
+    for ref, text, f in human_lines(root, files):
+        lines = read[f] if f in read else read.setdefault(f, _split(files.read(f))[0])
+        first, last = _span(lines, int(ref.rpartition(":")[2]) - 1)
+        if last > first and is_item(lines[first]) and not comment_below(lines, last):
+            if (f, first) in seen:
+                continue
+            seen.add((f, first))
+            ref, text = "%s:%d" % (f, first + 1), strip_mark(item_text(lines, first, last))
+        out.append((ref, text, f))
+    return out
+
+
+def _span(lines, i):
     first = last = i
     while _goes_on(lines, first) and not _is_fence(lines[first - 1]):
         first -= 1

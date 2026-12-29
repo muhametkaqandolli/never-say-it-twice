@@ -148,12 +148,15 @@ class WrappedLines(unittest.TestCase):
         self.assertIn("normal edit", it["fix"])
 
     def test_a_wrapped_line_kept_as_a_rule_is_no_duplicate_of_its_own_text(self):
-        for text in ("- Set up the machine first, as the notes in the wiki say, then\n  always install the web packages with pnpm, never npm.\n",
-                     "These are the house rules that the whole team agreed on last year\nstore money amounts as integer cents, never floats\n"):
-            with self.subTest(text=text):
+        # The second text has no list mark, so nsit refuses to keep its last line; versions before that kept it.
+        for text, above in (("- Set up the machine first, as the notes in the wiki say, then\n  always install the web packages with pnpm, never npm.\n", ""),
+                            ("store money amounts as integer cents, never floats\n",
+                             "These are the house rules that the whole team agreed on last year\n")):
+            with self.subTest(text=above + text):
                 self.p = Project(claude_md=BASE + text)
-                code, out, err = self.p.run("enforce", "CLAUDE.md:6", "--pattern", "npm install")
+                code, out, err = self.p.run("enforce", "CLAUDE.md:%d" % (5 if above else 6), "--pattern", "npm install")
                 self.assertEqual(code, 0, out + err)
+                self.p.write("CLAUDE.md", self.p.read("CLAUDE.md").replace(BASE, BASE + above))
                 self.assertEqual(scan(self.p), [])
                 self.p.cleanup()
 

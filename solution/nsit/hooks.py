@@ -54,7 +54,7 @@ def handler(event):
 def _candidates(root, files, index):
     for rec in index.active():
         yield rec["id"], rec["text"], rec.get("file") or ""
-    for ref, text, f in P.human_lines(root, files):
+    for ref, text, f in P.whole_lines(root, files):
         yield ref, text, f
 
 

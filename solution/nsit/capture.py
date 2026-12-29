@@ -6,6 +6,8 @@ Stop guard; weak cues ("don't", "should", "because") only add a short note to th
 
 import re
 
+from .util import shown
+
 STRONG = [
     r"from now on", r"going forward", r"from here on", r"in (?:the )?future", r"\balways\b", r"\bnever\b",
     r"\bwe (?:use|don'?t|never|always|prefer|decided|agreed|switched|moved|want|keep|only)\b",
@@ -126,7 +128,7 @@ def nudge(cue, correction, related):
                      "blocked next time.")
     if related:
         lines.append("Rules already kept that look related: " + "; ".join(
-            "%s (%s): %s" % (ref, where, text[:120]) for ref, text, where in related))
+            "%s (%s): %s" % (ref, where, shown(text)) for ref, text, where in related))
         if not correction:  # a correction is counted with `nsit break`, said above; a replace would lose the person's line
             lines.append(SAME_LINE % {"ref": related[0][0]})
     return "\n".join(lines)
