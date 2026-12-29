@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import hashlib
+import itertools
 import os
 import re
 
@@ -229,15 +230,22 @@ def split_commas(text):
 
 
 def expand_braces(glob):
-    """The globs a glob with braces stands for: `*.{ts,tsx}` -> `*.ts` and `*.tsx`."""
+    """The globs a glob with braces stands for: `*.{ts,tsx}` -> `*.ts` and `*.tsx`. At most 1000, because each
+    pair of braces multiplies them and the hooks read them on every call."""
+    return list(itertools.islice(_each_choice(glob), 1000))
+
+
+def _each_choice(glob):
     start = glob.find("{")
     while start >= 0:
         end = _brace_end(glob, start)
         choices = split_commas(glob[start + 1:end]) if end > 0 else []
         if len(choices) > 1:
-            return [g for c in choices for g in expand_braces(glob[:start] + c + glob[end + 1:])]
+            for c in choices:
+                yield from _each_choice(glob[:start] + c + glob[end + 1:])
+            return
         start = glob.find("{", start + 1)
-    return [glob]
+    yield glob
 
 
 def one_line(text):

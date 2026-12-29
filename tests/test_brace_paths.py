@@ -6,6 +6,7 @@ from tests.helpers import Project
 
 from nsit.cli import _list_arg
 from nsit.triggers import _covers, _glob
+from nsit.util import expand_braces
 
 
 class BracePaths(unittest.TestCase):
@@ -50,6 +51,9 @@ class BracePaths(unittest.TestCase):
                                   ("{{app}}/a.py", "{{app}}/**", True)):  # a template's folder: no comma, so no choice
             with self.subTest(path=path, glob=glob):
                 self.assertEqual(_glob(path, glob), match)
+
+    def test_many_braces_do_not_hang_a_hook(self):
+        self.assertEqual(len(expand_braces("{a,b}" * 40)), 1000)
 
     def test_looking_in_a_folder_the_braces_name_is_enough(self):
         self.assertTrue(_covers("src/api", "src/{api,web}/**/*.ts", strict=False))
