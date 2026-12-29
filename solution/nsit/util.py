@@ -3,6 +3,7 @@
 import contextlib
 import datetime
 import hashlib
+import itertools
 import os
 import re
 
@@ -203,6 +204,48 @@ def slugify(text, words=6, limit=48):
     parts = re.findall(r"[a-z0-9]+", text.lower())
     slug = "-".join(parts[:words])[:limit].strip("-")
     return slug or "rule"
+
+
+def _brace_end(text, start):
+    """Where the brace that opens at start is closed, or -1."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if not depth:
+            return i
+    return -1
+
+
+def split_commas(text):
+    """The parts between the commas. A comma inside braces belongs to its glob: `src/*.{ts,tsx}` is one part."""
+    parts, start, i = [], 0, 0
+    while i < len(text):
+        if text[i] == "{":
+            i = max(i, _brace_end(text, i))
+        elif text[i] == ",":
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    return parts + [text[start:]]
+
+
+def expand_braces(glob):
+    """The globs a glob with braces stands for: `*.{ts,tsx}` -> `*.ts` and `*.tsx`. At most 1000, because each
+    pair of braces multiplies them and the hooks read them on every call."""
+    return list(itertools.islice(_each_choice(glob), 1000))
+
+
+def _each_choice(glob):
+    start = glob.find("{")
+    while start >= 0:
+        end = _brace_end(glob, start)
+        choices = split_commas(glob[start + 1:end]) if end > 0 else []
+        if len(choices) > 1:
+            for c in choices:
+                yield from _each_choice(glob[:start] + c + glob[end + 1:])
+            return
+        start = glob.find("{", start + 1)
+    yield glob
 
 
 def one_line(text):
