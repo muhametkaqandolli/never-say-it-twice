@@ -3,6 +3,7 @@
 import unittest
 
 from tests.helpers import Project
+from nsit import places as P
 
 MD = "# Shop\n\n- Ask before adding a dependency\n"
 WHY = "the lockfile broke twice"
@@ -44,7 +45,22 @@ class ReasonOnTheLine(unittest.TestCase):
         self.add("--why", "it is faster")
         self.ok("why", "r1", WHY)
         self.assertEqual(self.line(), "- Use pnpm, never npm. Why: the lockfile broke twice.")
+        self.assertIn("it is faster", self.p.read(P.ARCHIVE))
         self.quiet()
+
+    def test_a_break_keeps_the_reason_the_rule_has(self):
+        self.add("--why", WHY)
+        out = self.ok("break", "r1", "--correction", "--what", "used npm", "--why", "I told you before")
+        self.assertEqual(self.line(), "- Use pnpm, never npm. Why: the lockfile broke twice.")
+        self.assertIn("keeps the reason it had: the lockfile broke twice.", out)
+        self.assertIn("nsit why r1 ", out)
+        self.assertEqual(self.p.index()["rules"]["r1"]["why"], "the lockfile broke twice.")
+
+    def test_a_reason_a_person_wrote_on_their_line_goes_to_the_archive(self):
+        self.p.write("CLAUDE.md", "# Shop\n\n- Ask first about packages. Why: Ana was paged twice\n")
+        self.ok("replace", "CLAUDE.md:3", "--tool", "Bash", "--pattern", "npm install")
+        self.ok("why", "r1", WHY)
+        self.assertIn("Ana was paged twice", self.p.read(P.ARCHIVE))
 
     def test_who_asked_stays_last(self):
         self.add("--who", "Dana, finance, relayed by Sam")
