@@ -168,8 +168,14 @@ def _paths_in(tool, tool_input, root):
     return []
 
 
+def _each(pattern):
+    """The plain globs a rule's path stands for. `**/` is any number of folders, so also none: `src/**/*.ts`
+    covers src/a.ts."""
+    return expand_braces(re.sub(r"(?<![^/{},])\*\*/", "{**/,}", _strip_dot(pattern)))
+
+
 def _glob(path, pattern):
-    return any(_matches(path, p) for p in expand_braces(_strip_dot(pattern)))
+    return any(_matches(path, p) for p in _each(pattern))
 
 
 def _matches(path, pattern):
@@ -188,7 +194,7 @@ def _covers(path, pattern, strict):
     looked = path.rstrip("/")
     if strict or not looked:
         return False
-    bases = [re.split(r"[*?\[]", p)[0].rstrip("/") for p in expand_braces(_strip_dot(pattern))]
+    bases = [re.split(r"[*?\[]", p)[0].rstrip("/") for p in _each(pattern)]
     return any(b and (looked == b or looked.startswith(b + "/") or b.startswith(looked + "/")) for b in bases)
 
 
