@@ -241,7 +241,9 @@ class Ctx:
         for path, text in list(self.files.pending.items()):
             if text and path.startswith((STATE_DIR, RULES_DIR)) and not path.endswith((".json", ".py")):
                 self.files.pending[path] = self.redactor.text(text)
-        if not self.args.dry_run:
+        if self.args.dry_run:
+            self.files.check()
+        else:
             self.files.commit()
 
     def candidates(self):
