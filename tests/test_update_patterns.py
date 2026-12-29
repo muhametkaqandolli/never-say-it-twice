@@ -79,6 +79,9 @@ class UpdatePatterns(unittest.TestCase):
     def test_the_command_it_gives_keeps_the_rest_of_the_rule(self):
         self.add("No console in src/gen", "--content", "console", "--pattern", "^src/(gen|old)/")
         self.assertIn("nsit enforce r1 --tool Edit --pattern '...' --content 'console'`", self.move())
+        self.ok("enforce", "r1", "--tool", "Edit", "--pattern", "^src/(made|old)/", "--content", "from 'x")
+        out = self.ok("--dry-run", "update", "r1", "--from", "src/made", "--to", "src/new")
+        self.assertIn("--pattern '...' --content 'from '\\''x'`", out)
         self.ok("replace", "r1", "--rule", "Run make gen after src/made", "--words", "release", "--on", "Edit:^lib/", "--on", "Edit:^src/(made|old)/")
         out = self.ok("update", "r2", "--from", "src/made", "--to", "src/new")
         self.assertIn("nsit move r2 --words 'release' --on 'Edit:^lib/' --on 'Edit:...'`", out)
@@ -102,7 +105,15 @@ class UpdatePatterns(unittest.TestCase):
                 (r"^src/general/", "src/gen", "src/made", r"^src/general/"),
                 (r"^packages/a/src/gen/", "src/gen", "src/made", r"^packages/a/src/gen/"),
                 (r"^src/gens?/", "src/gen", "src/made", r"^src/gens?/"),
-                (r"^src/gen?/", "src/gen", "src/made", r"^src/gen?/")):
+                (r"^src/gen?/", "src/gen", "src/made", r"^src/gen?/"),
+                (r"npm run test:unit", "npm run test", "npm run unit", r"npm run test:unit"),
+                (r"npm run test:unit", "unit", "all", r"npm run test:unit"),
+                (r"^(?:src/gen|lib)/", "src/gen", "src/made", r"^(?:src/made|lib)/"),
+                (r"^src/gen/", "src/gen/", "src/made", r"^src/made/"), (r"^src/gen/", "src/gen", "src/made/", r"^src/made/"),
+                (r"(?<=src/gen|src/old)/x", "src/gen", "src/made", r"(?<=src/gen|src/old)/x"),  # would not compile
+                (r"\bnpm\s+run\s+gen\b", "npm run gen", "./gen.sh", r"\bnpm\s+run\s+gen\b"),  # \b\./ matches nothing
+                (r"^npm run gen\b", "npm run gen", "./gen.sh", r"^\./gen\.sh\b"),
+                (r"\bnpm run gen\b", "npm run gen", "make all/", r"\bmake all\b")):
             with self.subTest(pattern=pattern):
                 got = move_pattern(pattern, old, new)
                 self.assertEqual(got, want)
@@ -113,6 +124,8 @@ class UpdatePatterns(unittest.TestCase):
                 (r"^src/(gen|old)/", "src/gen", "src/made", True), (r"\bgen\b", "src/gen", "src/made", True),
                 (r"src/lib/(admin-api|x)\.ts", "src/lib/admin-api.ts", "src/api/admin.ts", True),
                 (r"^src/general/", "src/gen", "src/made", False), (r"\bgen/", "src/gen", "lib/gen", False),
+                (r"\bnpm\s+run\s+gen\b", "npm run gen", "./gen.sh", True),
+                (r"npm run test:unit", "npm run test", "npm run unit", False),
                 (r"^src/made/", "src/gen", "src/made", False), ("", "src/gen", "src/made", False)):
             with self.subTest(pattern=pattern):
                 self.assertEqual(still_names(pattern, old, new), names)

@@ -970,12 +970,12 @@ def _move_patterns(ctx, rec, old, new):
         # The command says the rule's other patterns again, because enforce and move replace them all.
         if holder is block:
             fix = "nsit enforce %s --tool %s" % (rec["id"], block.get("tool"))
-            fix += "".join(" --%s '%s'" % (k, "..." if k == key else block[k]) for h, k in held if h is block)
+            fix += "".join(" --%s %s" % (k, T._q("..." if k == key else block[k])) for h, k in held if h is block)
             fix += " --block-first" if block.get("block_first") else ""
         else:
             fix = "nsit move %s" % rec["id"]
-            fix += "".join(" --%s '%s'" % (k, ",".join(scope[k])) for k in ("paths", "words") if scope.get(k))
-            fix += "".join(" --on '%s:%s'" % (t["tool"], "..." if t is holder else t["pattern"]) for t in scope["tools"])
+            fix += "".join(" --%s %s" % (k, T._q(",".join(scope[k]))) for k in ("paths", "words") if scope.get(k))
+            fix += "".join(" --on %s" % T._q("%s:%s" % (t["tool"], "..." if t is holder else t["pattern"])) for t in scope["tools"])
         ctx.notes.append("Note: its pattern `%s` may still name the old place. If it does, change it: `%s`" % (holder[key], fix))
     return moved
 
