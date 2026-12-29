@@ -261,6 +261,11 @@ class Ctx:
         ref = (ref or "").strip()
         if R.ID_RE.fullmatch(ref):
             rec = self.index.get(ref)
+            same = [] if rec else self.index.with_short(ref)
+            if len(same) > 1:
+                raise Fail("%s is the end of more than one id: %s. Give the whole id" % (
+                    ref, ", ".join(r["id"] for r in same)), EXIT_NOT_FOUND)
+            rec = rec or (same[0] if same else None)
             if not rec:
                 raise Fail("no rule %s; `list --all` shows them" % ref, EXIT_NOT_FOUND)
             return rec, None
@@ -281,11 +286,11 @@ class Ctx:
             raise Fail("%s has no line %d" % (path, lineno), EXIT_NOT_FOUND)
         i = lineno - 1
         if P.COMMENT_RE.match(lines[i]):
-            rid = P.COMMENT_RE.match(lines[i]).group(1)
-            return self.resolve(rid)
-        rid = P.comment_below(lines, i)
-        if rid and self.index.get(rid):
-            return self.index.get(rid), None
+            rec = self.index.of_comment(lines[i])
+            return (rec, None) if rec else self.resolve(P.COMMENT_RE.match(lines[i]).group(1))
+        rec = self.index.of_comment(lines[i + 1]) if i + 1 < len(lines) else None
+        if rec:
+            return rec, None
         if not lines[i].strip():
             raise Fail("%s:%d is blank" % (path, lineno))
         what = P.not_a_rule(lines, i)
@@ -666,7 +671,7 @@ def cmd_replace(ctx, args):
         rec["supersedes"] = {"id": old["id"], "text": old["text"]}
         if inline_scope and old.get("place") == "inline":
             lines = ctx.files.read(old["file"]).splitlines()
-            ci = P.find_comment(lines, old["id"])
+            ci = P.find_comment(lines, old)
             li = P.rule_line_above(lines, ci) if ci is not None else None
             if ci is not None and li is not None:
                 ctx.changes.append(P.replace_inline(ctx.files, old["file"], li, rec, old_comment_index=ci))
@@ -950,8 +955,7 @@ def cmd_update(ctx, args):
             raise Fail("%s has no line near %d that mentions %r" % (path, lineno, old), EXIT_NOT_FOUND)
         if i != lineno - 1:
             ctx.notes.append("Note: the line had moved to %s:%d; updated it there." % (path, i + 1))
-        rid = P.comment_below(lines, i)
-        rec = ctx.index.get(rid) if rid else None
+        rec = ctx.index.of_comment(lines[i + 1]) if i + 1 < len(lines) else None
         if rec is None:
             before, after = lines[i], lines[i].replace(old, new)
             lines[i] = after
@@ -981,7 +985,7 @@ def cmd_update(ctx, args):
     rec.setdefault("updates", []).append({"when": now_iso(), "from": old, "to": new, "reason": ctx.redactor.text(reason)})
     if rec.get("place") == "inline":
         lines, nl = P._split(ctx.files.read(rec["file"]))
-        ci = P.find_comment(lines, rec["id"])
+        ci = P.find_comment(lines, rec)
         li = P.rule_line_above(lines, ci) if ci is not None else None
         if li is not None:
             was = [lines[li], lines[ci]]

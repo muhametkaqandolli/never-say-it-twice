@@ -24,7 +24,7 @@ Everything the plugin keeps is inside your project.
 ## Agreed rules
 
 - Never run supabase db reset. Why: it wipes the shared dev database.
-<!-- nsit:no-db-reset-k4f | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show no-db-reset-k4f) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
+<!-- nsit:k4f | who: Sam | when: 2026-12-04T20:45Z | source: the person's words (nsit show k4f) | applies: the whole project, in every session | enforced: Bash matching /supabase\s+db\s+reset/: blocked since 2026-12-04T20:45Z (blocks from the first time) -->
 ```
 
 **A folder rule.** `paths` is the only field Claude Code reads; it ignores the rest:

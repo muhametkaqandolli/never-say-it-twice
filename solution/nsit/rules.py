@@ -22,8 +22,26 @@ OLD_INDEX_KEPT = STATE_DIR + "/index-before-rule-files"  # + .json, or -2.json w
 
 ID_RE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")   # r7 (before rule files) or no-db-reset-k4f
 OLD_ID = re.compile(r"r\d+")
+COMMENT_RE = re.compile(r"^\s*<!--\s*nsit:([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-]).*-->\s*$")
 LETTERS = "abcdefghjkmnpqrstuvwxyz23456789"     # no 0/o, 1/l/i: an id is read and typed
 ID_WORDS, ID_CHARS, WORD_CHARS = 5, 32, 14
+SHORT_ID = re.compile(r"-([%s]{3})$" % LETTERS)
+
+
+def short_id(rid):
+    """The random letters of an id (no-db-reset-k4f -> k4f), used in the CLAUDE.md comment: the whole id there says
+    the rule's words a second time, so a search finds the rule twice. An old r7 stays r7."""
+    m = SHORT_ID.search(rid or "")
+    return m.group(1) if m else rid
+
+
+def names(comment, rec):
+    """Whether a rule's comment line belongs to this record: by its whole id (comments from before short ids), or by
+    its short id and time, as two branches can draw the same letters."""
+    m = COMMENT_RE.match(comment)
+    if not m:
+        return False
+    return m.group(1) == rec["id"] or (m.group(1) == short_id(rec["id"]) and "| when: %s " % rec.get("when") in comment)
 
 
 def _letter():
@@ -220,14 +238,23 @@ class Index:
         from .redact import Redactor
         redactor = Redactor(self.root)
         words = id_words(text, redactor)
+        taken = {short_id(r) for r in self.rules}
         for _ in range(200):
             rid = "%s-%s" % (words, "".join(_letter() for _ in range(3)))
-            if rid not in self.rules and not self.files.exists(record_path(rid)) and redactor.text(rid) == rid:
+            if short_id(rid) not in taken and not self.files.exists(record_path(rid)) and redactor.text(rid) == rid:
                 return rid
         raise IndexError_("no free id for %r" % words)
 
     def get(self, rid):
         return self.rules.get(rid)
+
+    def with_short(self, short):
+        """The rules whose id ends in these letters: one, unless two branches drew the same."""
+        return [r for r in self.rules.values() if short_id(r["id"]) == short]
+
+    def of_comment(self, line):
+        """The rule a comment line belongs to, or None."""
+        return next((r for r in self.rules.values() if names(line, r)), None)
 
     def put(self, rec):
         self.rules[rec["id"]] = rec

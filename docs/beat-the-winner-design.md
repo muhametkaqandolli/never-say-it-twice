@@ -375,7 +375,7 @@ Open threads that the work itself settled. Each says the step that settled it.
 ## Open threads
 
 - **Job 1: who asked, where Claude can see it.** The fresh set lost job 1 because who asked sits in the hidden comment. One way: a short visible "(asked by Ines, legal)" on the rule line, at a small cost in context. Improve it with the free checks first (q17), and ask the owner before another live run: the $25 is spent.
-- **Rule ids in CLAUDE.md comments** repeat the rule's words, which a word search finds twice (j5-b). A short id in CLAUDE.md, such as the three random letters alone, would avoid it.
+- **Rule ids in CLAUDE.md comments** repeat the rule's words, which a word search finds twice (j5-b). A short id in CLAUDE.md, such as the three random letters alone, would avoid it. **Done 29 December 2026.**
 - **A fresh blind set for every final.** A set we have read failures from is no longer blind. Write a new one for each final score, and keep the old one only to check that fixes hold.
 
 These were discussed but are not yet decided; each is settled while building.

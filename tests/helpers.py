@@ -98,7 +98,10 @@ class Project:
         if not self._stand_in:
             return text
         ids = "|".join(re.escape(r) for r in sorted(self._stand_in, key=len, reverse=True))
-        return re.sub(r"(?<![\w-])(%s)(?![\w-])" % ids, lambda m: self._stand_in[m.group(1)], text)
+        text = re.sub(r"(?<![\w-])(%s)(?![\w-])" % ids, lambda m: self._stand_in[m.group(1)], text)
+        short = {R.short_id(r): alias for r, alias in self._stand_in.items()}  # the CLAUDE.md comment has these
+        return re.sub(r"(nsit:|nsit show |replaces: )(%s)(?![\w-])" % "|".join(short),
+                      lambda m: m.group(1) + short[m.group(2)], text)
 
     def write(self, rel, text):
         p = self.path(self._in(rel))
