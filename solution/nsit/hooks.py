@@ -247,6 +247,7 @@ def user_prompt_submit(data, root):
     state.save_last_prompt(root, redactor.text(prompt), sid, redactor)
     typed = capture.typed(prompt)  # what the person said; a pasted log or mail states no rule of theirs
     found = capture.classify(prompt)
+    about = prompt if found.get("pasted") else typed
     files = P.Files(root)
     index = R.Index(root, files)
     sess = state.session(root, sid)
@@ -261,7 +262,7 @@ def user_prompt_submit(data, root):
         drafts = draft.save_found(root, found_drafts, person(root), sid, index.revision, redactor)
     related = []
     if found["strength"] or drafts:
-        related = [(ref, text, where) for ref, text, where, _, _ in S.find(typed, _candidates(root, files, index), limit=3)]
+        related = [(ref, text, where) for ref, text, where, _, _ in S.find(about, _candidates(root, files, index), limit=3)]
     if found["strength"] == "strong" or drafts:
         sess["pending"] = {"cue": found["cue"] or drafts[0]["words"][:80], "revision": index.revision,
                            "when": now_iso(),  # never the prompt itself

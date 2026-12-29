@@ -82,11 +82,24 @@ def _first(patterns, text):
 
 
 def classify(prompt):
-    """{"strength": "strong"|"weak"|None, "cue": the words matched, "correction": bool}."""
+    """{"strength": "strong"|"weak"|None, "cue": the words matched, "correction": bool}.
+
+    A paste on its own, or passed on ("Ana messaged me this:"), may be a rule or a log: a cue in it is weak at most,
+    and "pasted" is then True."""
     text = prompt or ""
     if text.lstrip().startswith("/"):  # a slash command, not a statement
         return {"strength": None, "cue": None, "correction": False}
-    text = NOT_A_CUE.sub(" ", THIS_TURN.sub(" ", typed(text)))
+    said = typed(text)
+    found = _read(said)
+    if not found["strength"] and said != text and (not said.strip() or relayed(said)):
+        cue = _read(text)["cue"]
+        if cue:
+            return {"strength": "weak", "cue": cue, "correction": False, "pasted": True}
+    return found
+
+
+def _read(text):
+    text = NOT_A_CUE.sub(" ", THIS_TURN.sub(" ", text))
     correction = _first(_CORRECTION, text)
     said = QUESTION.sub(" ", text)  # "do we always run migrations first?" asks; it doesn't decide
     strong = _first(_STRONG, said)
