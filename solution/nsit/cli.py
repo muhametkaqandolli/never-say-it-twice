@@ -761,7 +761,7 @@ def cmd_break(ctx, args):
     if rec.get("status") != "active":
         raise Fail("%s is %s; nothing to break" % (rec["id"], rec["status"]))
     if why and why.lower() != "not given":
-        rec["why"] = ctx.redactor.text(why)
+        ctx.changes += P.give_reason(ctx.files, rec, ctx.redactor.text(why))
     what = clean_text(args.what) or "not described"
     rec.setdefault("breaks", []).append({
         "when": now_iso(), "what": ctx.redactor.text(what), "kind": "correction" if args.correction else "action"})
@@ -808,7 +808,7 @@ def cmd_why(ctx, args):
     why = clean_text(args.reason)
     if not why:
         raise Fail("give the reason, in the person's words")
-    rec["why"] = ctx.redactor.text(why)
+    ctx.changes += P.give_reason(ctx.files, rec, ctx.redactor.text(why))
     ctx.changes += P.refresh(ctx.files, rec)
     ctx.save()
     _print_changes(ctx, "%s now says why: %s" % (rec["id"], rec["why"]))
@@ -820,7 +820,7 @@ def cmd_enforce(ctx, args):
     why = clean_text(getattr(args, "why", None))
     rec = _adopt_if_line(ctx, rec, line)
     if why and not rec.get("why"):
-        rec["why"] = ctx.redactor.text(why)
+        ctx.changes += P.give_reason(ctx.files, rec, ctx.redactor.text(why))
     if not (args.pattern or args.content):
         raise Fail("--pattern (a command or path) or --content (a line an edit adds) is required")
     enforce = _enforce_from(args)

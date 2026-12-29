@@ -89,7 +89,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | `nsit update <id or FILE:LINE> --from X --to Y` | swap a reference that moved |
 | `nsit move <id or FILE:LINE> --paths ... / --words ... / --on ...` | give a rule a narrower place |
 | `nsit break <id or FILE:LINE> --what '...' [--why '...']` | count a break, with the reason the person gave |
-| `nsit why <id or FILE:LINE> '...'` | give a rule its reason, in the person's words |
+| `nsit why <id or FILE:LINE> '...'` | give a rule its reason, in the person's words. It goes on the rule's line in `CLAUDE.md`, where Claude reads it; a line a person wrote keeps its words, and the reason goes in the comment under it |
 | `nsit enforce <id> --pattern '...' [--content '...']` | give a rule a pattern the hooks check: a command or path, or a line an edit adds |
 | `nsit guard [--install]` | write the commit check and list what it checks; `--install` adds the pre-commit hook |
 | `nsit adopt FILE:LINE` | give a line a person wrote an id |

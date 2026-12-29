@@ -17,7 +17,7 @@ import re
 
 from . import rules as R
 from .util import (RULES_DIR, STATE_DIR, atomic_write, git, now_iso, one_line, person, read_text, remove_file,
-                   slugify, through_link)
+                   sentence, slugify, through_link)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -507,6 +507,33 @@ def refresh(files, rec):
         return []
     files.write(path, _join(lines, nl))
     return [Change(path, "updated", [old], [lines[ci]])]
+
+
+def give_reason(files, rec, why):
+    """Set a rule's reason, also on its own line: Claude Code strips the comment, so Claude reads only the line.
+    A line a person wrote keeps their words (its reason goes in the comment), unless nsit put a reason on it before.
+    A reason written there by hand stays."""
+    old, person = rec.get("why"), rec.get("origin") == "person"
+    rec["why"] = one_line(why) if person else sentence(why)
+    if rec.get("place") != "inline" or not files.exists(rec.get("file") or ""):
+        return []
+    lines, nl = _split(files.read(rec["file"]))
+    ci = find_comment(lines, rec)
+    li = rule_line_above(lines, ci) if ci is not None else None
+    if li is None:
+        return []
+    line, asked = lines[li].rstrip(), R.asked_by(rec)
+    asked = " " + asked if asked and line.endswith(" " + asked) else ""
+    line = line[:len(line) - len(asked)]
+    if old and line.endswith(" Why: " + old):
+        line = line[:-len(" Why: " + old)]
+    elif person or " Why: " in line:
+        return []
+    before, lines[li] = lines[li], line + " Why: " + rec["why"] + asked
+    if before == lines[li]:
+        return []
+    files.write(rec["file"], _join(lines, nl))
+    return [Change(rec["file"], "updated", [before], [lines[li]])]
 
 
 def replace_inline(files, path, line_index, rec, old_comment_index=None):
