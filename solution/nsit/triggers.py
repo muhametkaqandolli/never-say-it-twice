@@ -25,7 +25,7 @@ from .enforce import subject, tool_matches
 from .own import only_nsit
 from .shell import SHELL_TOOLS, matches
 from .state import STATE, _path, _safe, read_json, write_json
-from .util import locked, now_iso
+from .util import expand_braces, locked, now_iso
 
 FIRED = STATE + "/fired.json"
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -169,7 +169,10 @@ def _paths_in(tool, tool_input, root):
 
 
 def _glob(path, pattern):
-    pattern = _strip_dot(pattern)
+    return any(_matches(path, p) for p in expand_braces(_strip_dot(pattern)))
+
+
+def _matches(path, pattern):
     if fnmatch.fnmatch(path, pattern):
         return True
     if pattern.endswith("/**"):
@@ -182,10 +185,11 @@ def _covers(path, pattern, strict):
     (`grep -rn ... src/pages` for a rule on `src/pages/PublicBookingPage.tsx`), is enough to bring the rule up."""
     if _glob(path, pattern):
         return True
-    base = re.split(r"[*?\[]", _strip_dot(pattern))[0].rstrip("/")
     looked = path.rstrip("/")
-    return not strict and bool(base) and bool(looked) and (
-        looked == base or looked.startswith(base + "/") or base.startswith(looked + "/"))
+    if strict or not looked:
+        return False
+    bases = [re.split(r"[*?\[]", p)[0].rstrip("/") for p in expand_braces(_strip_dot(pattern))]
+    return any(b and (looked == b or looked.startswith(b + "/") or b.startswith(looked + "/")) for b in bases)
 
 
 def for_folder(root, files, sid, tool, tool_input):

@@ -40,7 +40,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, shown, person, project_root
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -87,7 +87,7 @@ def _merge_json(args):
 def _list_arg(values):
     out = []
     for v in values or []:
-        for part in str(v).split(","):
+        for part in split_commas(str(v)):
             part = part.strip()
             if part and part not in out:
                 out.append(part)

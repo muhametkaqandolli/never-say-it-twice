@@ -205,6 +205,41 @@ def slugify(text, words=6, limit=48):
     return slug or "rule"
 
 
+def _brace_end(text, start):
+    """Where the brace that opens at start is closed, or -1."""
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if not depth:
+            return i
+    return -1
+
+
+def split_commas(text):
+    """The parts between the commas. A comma inside braces belongs to its glob: `src/*.{ts,tsx}` is one part."""
+    parts, start, i = [], 0, 0
+    while i < len(text):
+        if text[i] == "{":
+            i = max(i, _brace_end(text, i))
+        elif text[i] == ",":
+            parts.append(text[start:i])
+            start = i + 1
+        i += 1
+    return parts + [text[start:]]
+
+
+def expand_braces(glob):
+    """The globs a glob with braces stands for: `*.{ts,tsx}` -> `*.ts` and `*.tsx`."""
+    start = glob.find("{")
+    while start >= 0:
+        end = _brace_end(glob, start)
+        choices = split_commas(glob[start + 1:end]) if end > 0 else []
+        if len(choices) > 1:
+            return [g for c in choices for g in expand_braces(glob[:start] + c + glob[end + 1:])]
+        start = glob.find("{", start + 1)
+    return [glob]
+
+
 def one_line(text):
     """Collapse whitespace so a value fits on one line."""
     return re.sub(r"\s+", " ", str(text or "")).strip()
