@@ -18,6 +18,13 @@ class Reading(unittest.TestCase):
                 self.assertIn("npm install --force", shell.simple_commands(line))
                 self.assertEqual(shell.matches("^npm install --force", line), "npm install --force")
 
+    def test_quoted_brackets_do_not_hide_what_stands_between_them(self):
+        for line in ("echo '$((';npm install --force;echo '))'", 'echo "$((" ; npm install --force ; echo "))"',
+                     "echo \\$\\(\\(;npm install --force;echo \\)\\)", "echo $((;npm install --force;echo ))"):
+            with self.subTest(line=line):
+                self.assertEqual(shell.matches("^npm install --force", line), "npm install --force")
+        self.assertIn(("gen/a", False), shell.written("echo '$((';touch gen/a;echo '))'"))
+
     def test_text_stays_text(self):
         for line in ("echo ');' npm install --force", 'echo ");" npm install --force', "echo $((1+2)) npm install --force",
                      "echo \\);npm-check", "grep -r '();npm install --force' src", "git commit -m 'x (y);npm install --force'"):

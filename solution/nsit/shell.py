@@ -24,9 +24,9 @@ PRINTS = {"echo", "printf"}  # every argument is text to print
 SEARCHES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # the first argument is a pattern to look for
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?\n\s*\2[ \t]*(?=\n|$)", re.S)
 SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
-ARITHMETIC = re.compile(r"\$\(\((?:[^()$]|\$(?!\()|\((?:[^()$]|\$(?!\())*\))*\)\)")  # $((1+2)): a number, no command
-# Quoted or escaped text, or a run of operators outside it.
-QUOTED_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|([();<>|&]+)""", re.S)
+# Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
+QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
+                               r"""(\$\(\((?:[^()$'"\\;]|\$(?!\()|\((?:[^()$'"\\;]|\$(?!\())*\))*\)\))|([();<>|&]+)""", re.S)
 OPERATOR = re.compile(r"&&|\|\||;;|\|&|&>>|&>|<<<|<<|<>|>>|>\||[<>]&|[();<>|&]")
 REDIRECT = re.compile(r"^[<>&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
@@ -37,8 +37,8 @@ SHELL_TOOLS = ("Bash", "PowerShell")  # a rule for one shell's commands holds in
 def split(text):
     """The words and operators of a command line. shlex gives a run such as `);` as one word, which hides the command
     after it, so the operators in a run are set apart first. Raises ValueError for an unclosed quote."""
-    text = QUOTED_OR_RUN.sub(lambda m: " ".join(OPERATOR.findall(m.group(1))) if m.group(1) else m.group(0),
-                             ARITHMETIC.sub("0", text))
+    text = QUOTED_SUM_OR_RUN.sub(
+        lambda m: "0" if m.group(1) else " ".join(OPERATOR.findall(m.group(2))) if m.group(2) else m.group(0), text)
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split = True
     lex.commenters = ""
