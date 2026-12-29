@@ -288,13 +288,11 @@ def user_prompt_submit(data, root):
         note = capture.nudge(redactor.text(found["cue"]), found["correction"], related)
         who = capture.relayed(prompt)
         if who:
-            note += ("\nIt passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
-                     "and who relayed it." % (who, who))
+            note += "\n" + capture.RELAYED_NOTE % (who, who, who)
         notes.append(note)
     if drafts and capture.relayed(prompt):
         who = capture.relayed(prompt)
-        notes.append("It passes on someone else's rule (%s): keep it with `--who '%s'`, so the rule says whose it is "
-                     "and who relayed it." % (who, who))
+        notes.append(capture.RELAYED_NOTE % (who, who, who))
     if (drafts or found["strength"] == "strong") and not found["correction"]:
         changed = draft.changes(prompt)
         lines = list(_candidates(root, files, index)) if changed else []

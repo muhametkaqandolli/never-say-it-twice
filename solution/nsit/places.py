@@ -182,7 +182,8 @@ def rule_line(rec):
     line = "- " + rec["text"]
     if rec.get("why"):
         line += " Why: " + rec["why"]
-    return line
+    asked = R.asked_by(rec)
+    return line + " " + asked if asked else line
 
 
 def _jd(value):
@@ -205,6 +206,8 @@ def render_file(rec, kind):
     lines += ["---", "", rec["text"]]
     if rec.get("why"):
         lines += ["", "Why: " + rec["why"]]
+    if R.asked_by(rec):
+        lines += ["", R.asked_by(rec)]
     return "\n".join(lines) + "\n"
 
 

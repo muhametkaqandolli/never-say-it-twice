@@ -23,6 +23,7 @@ import re
 import time
 
 from . import places as P
+from . import rules as R
 from .state import STATE, read_json, write_json
 from .util import git, one_line, through_link
 
@@ -464,14 +465,23 @@ def _drift(files, rec):
     li = P.rule_line_above(lines, ci) if ci is not None else None
     if li is None:
         return []
-    now = P.strip_mark(lines[li])
-    written = P.strip_mark(P.rule_line(rec))
+    # Who asked comes from the record, and a line kept before the plugin showed it has none: neither is an edit.
+    # Another name there is.
+    asked = R.asked_by(rec)
+    now, written, who = P.strip_mark(lines[li]), P.strip_mark(P.rule_line(rec)), ""
+    if asked:
+        written = written[:-len(asked)].rstrip()
+        rule, found, name = now.rpartition(" Asked by ")
+        if found:
+            now = rule.rstrip()
+            who = "" if "Asked by " + name == asked else name.strip().rstrip(".")
     kept = rec["text"] if rec.get("origin") == "person" else written
     # A person's line kept with --why gets " Why: ..." from the plugin itself: that is no edit by hand.
-    if one_line(now) in (one_line(kept), one_line(written)):
+    if not who and one_line(now) in (one_line(kept), one_line(written)):
         return []
     rule, _, why = now.partition(" Why: ")
     fix = "nsit replace %s --rule %s%s" % (rec["id"], _q(rule.strip()), (" --why " + _q(why.strip())) if why.strip() else "")
+    fix += " --who " + _q(who) if who else ""
     return [{"ref": rec["id"], "what": "the line", "key": "edited",
              "evidence": '%s:%d was edited by hand, but its record %s still says "%s"' % (rec["file"], li + 1, rec["id"], kept),
              "fix": fix + " (keeps the line as it is now, with fresh bookkeeping), or put the line back"}]

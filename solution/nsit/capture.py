@@ -97,6 +97,10 @@ NOT_A_NAME = {"I", "We", "You", "They", "He", "She", "It", "The", "This", "That"
               "Nobody", "Our", "My", "Your", "Team", "Design", "Product"}
 
 
+RELAYED_NOTE = ("It passes on someone else's rule (%s): keep it with `--who '%s'`, or `--who '%s, <their team>'` when the "
+                "prompt names their team, so the rule says whose it is and who relayed it.")
+
+
 def relayed(prompt):
     """The first name a prompt passes a rule on from, or None."""
     for m in RELAY.finditer(prompt or ""):
