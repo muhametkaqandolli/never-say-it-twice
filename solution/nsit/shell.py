@@ -24,10 +24,25 @@ PRINTS = {"echo", "printf"}  # every argument is text to print
 SEARCHES = {"grep", "egrep", "fgrep", "rg", "ag", "ack"}  # the first argument is a pattern to look for
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1[^\n]*\n.*?\n\s*\2[ \t]*(?=\n|$)", re.S)
 SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+# Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
+QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
+                               r"""(\$\(\((?:[^()$'"\\;]|\$(?!\()|\((?:[^()$'"\\;]|\$(?!\())*\))*\)\))|([();<>|&]+)""", re.S)
+OPERATOR = re.compile(r"&&|\|\||;;|\|&|&>>|&>|<<<|<<|<>|>>|>\||[<>]&|[();<>|&]")
 REDIRECT = re.compile(r"^[<>&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MAX_DEPTH = 4
 SHELL_TOOLS = ("Bash", "PowerShell")  # a rule for one shell's commands holds in the other too
+
+
+def split(text):
+    """The words and operators of a command line. shlex gives a run such as `);` as one word, which hides the command
+    after it, so the operators in a run are set apart first. Raises ValueError for an unclosed quote."""
+    text = QUOTED_SUM_OR_RUN.sub(
+        lambda m: "0" if m.group(1) else " ".join(OPERATOR.findall(m.group(2))) if m.group(2) else m.group(0), text)
+    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    return list(lex)
 
 
 def commands_of(command, tool="Bash", both=False):
@@ -79,10 +94,7 @@ def simple_commands(command, _depth=0, both=False):
         inner += found
     text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
     try:
-        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        tokens = list(lex)
+        tokens = split(text)
     except ValueError:  # an unclosed quote: the shell itself wouldn't run it as written
         return None
     out, words = [], []
@@ -228,10 +240,7 @@ def written(command, base="", _depth=0):
         found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1)
     text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
     try:
-        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
-        lex.whitespace_split = True
-        lex.commenters = ""
-        tokens = list(lex)
+        tokens = split(text)
     except ValueError:  # it can't be read: when it writes at all, any path it names may be the one
         return found + [(p, False) for p in PATHLIKE.findall(text)] if WRITER.search(text) else found
     words, named = [], []  # named: what the commands before a pipe named, for `grep -l x src | xargs sed -i`
