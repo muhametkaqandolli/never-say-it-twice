@@ -3,6 +3,7 @@
   add       keep a new rule (lists similar rules first, so an old one is replaced instead)
   replace   put a new rule in place of an old one: a rule id (use-pnpm-k4f) or a line a person wrote (CLAUDE.md:12)
   retire    end a rule; it moves to the archive with the date and reason
+  restore   bring a retired rule back as it was, unless its end is still met
   similar   list rules that say the same thing or speak about the same subject
   break     count a break of a rule (an action against it, or a correction from the person)
   enforce   give a rule a pattern the hooks can check, so breaking it is caught
@@ -739,6 +740,38 @@ def cmd_retire(ctx, args):
     return EXIT_OK
 
 
+def cmd_restore(ctx, args):
+    rec, _ = ctx.resolve(args.ref, allow_line=False)
+    if rec.get("status") == "superseded":
+        raise Fail("%s was replaced by %s; change that one with `nsit replace`" % (rec["id"], rec.get("superseded_by")))
+    if rec.get("status") != "retired":
+        raise Fail("%s is still %s; nothing to restore" % (rec["id"], rec["status"]))
+    E.again(ctx.root, rec)
+    related = S.find(rec["text"], _similar_candidates(ctx))  # kept again by hand since, perhaps
+    ended = rec.get("ended") or {}
+    path = rec.get("file") or ""
+    inline = rec.get("place") == "inline" and ctx.files.exists(path)
+    rec["status"], rec["ended"] = "active", None
+    rec.setdefault("updates", []).append({"when": now_iso(), "from": "retired", "to": "active",
+                                          "reason": clean_text(args.reason) or "It still applies."})
+    ctx.clean_record(rec)
+    if inline and P.find_comment(ctx.files.read(path).splitlines(), rec) is not None:  # a merge or revert brought it back
+        ctx.changes += P.refresh(ctx.files, rec)
+    else:
+        ctx.changes += P.place(ctx.files, rec, target=path if inline else None)
+    ctx.changes.append(P.archive_update(
+        ctx.files, rec["id"], "retired %s: %s" % (ended.get("when"), ended.get("reason")),
+        "%s in %s (%s)" % (rec["text"], rec["file"], R.scope_label(rec)), "Restored. " + rec["updates"][-1]["reason"]))
+    ctx.index.put(rec)
+    ctx.save()
+    _print_changes(ctx, "Restored %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
+    if related:
+        print("Note: these rules look related. If one says the same, retire it, so the rule is kept once:")
+        _print_similar(related)
+    _say_if_frozen(rec)
+    return EXIT_OK
+
+
 def cmd_similar(ctx, args):
     text = clean_text(args.text)
     if not text:
@@ -1367,6 +1400,11 @@ def build_parser():
     p.add_argument("--reason", help="what ended it")
     p.add_argument("--json")
     p.set_defaults(func=cmd_retire)
+
+    p = sub.add_parser("restore", help="bring a retired rule back as it was, unless its end is still met")
+    p.add_argument("ref", help="rule id, from `nsit list --all`")
+    p.add_argument("--reason", help="why it comes back (default: it still applies)")
+    p.set_defaults(func=cmd_restore)
 
     p = sub.add_parser("similar", help="list related rules")
     p.add_argument("text")

@@ -506,7 +506,11 @@ def kept_message(root):
     if not said:
         return None
     lines = "; ".join(one.rstrip(".") for one in said)
-    return {"systemMessage": "never-say-it-twice: %s. `nsit retire <id> --reason '...'` takes a rule back." % lines}
+    undo = "`nsit retire <id> --reason '...'` takes a rule back"
+    ended = re.match(r"Retired (\S+?)\.?$", said[-1])
+    if ended and R.ID_RE.fullmatch(ended.group(1)):
+        undo = "`nsit restore %s` brings it back" % ended.group(1)
+    return {"systemMessage": "never-say-it-twice: %s. %s." % (lines, undo)}
 
 
 @handler("PostToolUseFailure")

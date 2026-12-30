@@ -255,6 +255,23 @@ def start(root, until):
     return until
 
 
+def again(root, rec):
+    """Called when a retired rule is brought back: refuse one whose end is still met, as the hooks would retire it at
+    once, and look for its end from here on. What ended it before is done with."""
+    until = rec.get("until") or {}
+    kind = until.get("kind")
+    evidence = ended(root, rec)
+    if evidence and not only_here(root, rec):
+        raise AlreadyMet("the end of %s is still met (%s), so the rule would end again at once. If it applies all the "
+                         "same, keep it anew without that end: `nsit add --rule '...'`." % (rec["id"], evidence))
+    if evidence or kind not in ("branch-merged", "path-gone", "text"):
+        return
+    main = main_branch(root) if kind == "branch-merged" else None
+    base = _branch_tip(root, main) if main else _commit(root, "HEAD")
+    if base:
+        until["base"] = base[:12]
+
+
 # ---------- retiring ----------
 
 def retire(files, index, rec, reason, redactor):

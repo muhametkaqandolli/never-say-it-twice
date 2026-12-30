@@ -353,7 +353,8 @@ def _unused(root, index):
         if not (scope.get("paths") or scope.get("words") or scope.get("tools")):
             continue
         last = (counts.get(rec["id"]) or {}).get("last") or ""
-        since = max(rec.get("when") or "", last)
+        restored = max([u.get("when") or "" for u in rec.get("updates") or [] if u.get("from") == "retired"] or [""])
+        since = max(rec.get("when") or "", last, restored)
         n = sum(1 for when in sessions if when >= since)
         if n < UNUSED_AFTER:
             continue

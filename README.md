@@ -80,6 +80,7 @@ Claude runs `nsit`, and you can too, from the project folder:
 |---|---|
 | `nsit list`, `nsit show <id>` | the rules, or one rule in full |
 | `nsit retire <id> --reason '...'` | end a rule; it moves to the archive |
+| `nsit restore <id>` | bring a retired rule back as it was |
 | `nsit check` | what session start checks: ended rules, stale lines, contradictions, duplicates |
 | `nsit report --out docs/rules.md` | every rule as one page, for the team |
 | `nsit guard --install` | a pre-commit check that holds the rules without Claude, in CI too |
