@@ -1,0 +1,7 @@
+**Their words:** "Task #274 of the never-say-it-twice board, from the queue I started on this robot in the Robots pane: Folder block misses downloads, unpacking and patch". Read the task and its note on the board first and move it to doing, then follow the project's own CLAUDE.md. Start from the project's up-to-date main branch, on a branch of its own. Whatever needs my yes still needs it: the queue approves nothing. A pull request that is ready and only waits for my approval counts as finished. When you are finished, or can't go on without me, call the tool mcp__robots__queue_task once with the outcome. The queue starts the next task only after "finished", so never say it for work that failed or isn't checked.
+
+**What I did:** A block on a folder now also stops downloads, unpacking, patch, `prettier -w`, `pushd`, `git -C` and PowerShell pipes such as `Get-ChildItem | Remove-Item` that write there. I wrote 138 test commands first: of the 72 that must be stopped, the old code let 71 run. The other 66 read or pack the folder and still pass. I ran the whole suite on Windows (667 tests, no failures, 1 skipped) and `./check` (no FAIL, 3 WARN). I did not try it in a live Claude session.
+
+**Files changed:** solution/nsit/unpack.py (new), solution/nsit/shell.py, solution/nsit/pwsh.py, docs/limits.md, docs/jobs.md, tests/test_folder_block.py (new)
+
+**Where it stands:** not finished: the pull request still needs its review and GitHub's checks.

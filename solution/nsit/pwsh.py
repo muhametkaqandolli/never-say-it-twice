@@ -31,6 +31,7 @@ import re
 import shlex
 
 from . import shell as S
+from . import unpack
 
 MAX_DEPTH = S.MAX_DEPTH
 
@@ -636,6 +637,10 @@ def from_bash(program, args, depth, both=False):
 
 # ---------- what a command writes ----------
 
+LISTS = {"ls", "get-item", "gi"}  # they hand the files they name to the command after the pipe
+PASSES_ON = {"where-object", "where", "?", "sort-object", "sort", "select-object", "select"}
+OUT_FILE = re.compile(r"^-outf(?:i(?:le?)?)?(?::(.+))?$", re.I)
+ARCHIVE_SWITCHES = {"force", "passthru", "update", "verbose", "whatif", "confirm", "debug"}
 WRITERS_IN_TEXT = re.compile(r">|\b(?:remove-item|ri|rm|del|erase|rd|rmdir|move-item|mi|mv|move|copy-item|cpi|cp|"
                              r"copy|set-content|sc|add-content|ac|out-file|clear-content|new-item|ni|md|mkdir|"
                              r"rename-item|ren|rni|tee|writealltext|writealllines|delete)\b", re.I)
@@ -674,24 +679,67 @@ def _path(base, word):
     return S._join(base, p)
 
 
+def _listed(words, given, base):
+    """What a command hands on through a pipe, as [(path, whole)]: the files it lists, or those it was given."""
+    key = _key(words[0])
+    if key in PASSES_ON:
+        return [(p, whole and key.startswith(("sort", "select"))) for p, whole in given]
+    if UNIX.get(key, key) not in LISTS:
+        return []
+    args = [a for a in words[1:] if a.lower() not in ("-file", "-directory")]
+    positional, named, switches, _ = _bound(args)
+    paths = [w for p in PATH_PARAMS for w in named.get(p, [])] + positional
+    some = len(args) < len(words) - 1 or {"filter", "include", "exclude"} & set(named) or "*" in "".join(positional)
+    return [(p, "recurse" in switches or not some) for p in (_path(base, w) for w in paths or ["."]) if p]
+
+
 def _written(reader, base):
-    found = []
+    found, stack, listed = [], [], []
     for words, expr, targets, piped, fed in reader.statements():
         found += [(p, False) for p in (_path(base, t) for t in targets) if p]
         if _fed_to_iex(words, piped, fed):
             found += _written(reader.inner(fed), base)
             continue
         words = _without_sudo(words) if not expr else []
+        if piped and fed is not None:  # 'src/a.js' | Remove-Item
+            listed = [(p, True) for p in (_path(base, w) for w in _items(fed)) if p]
+        elif not piped:
+            listed = []
         if words:
-            here, base = _changed(words, base, reader)
+            key = _key(words[0])
+            if key in ("pushd", "push-location"):
+                stack.append(base)
+            here, after = _changed(words, base, reader, listed)
+            listed = _listed(words, listed, base)
+            base = stack.pop() if key in ("popd", "pop-location") and stack else after
             found += here
+        else:
+            listed = []
     for text in reader.blocks:
         found += _written(reader.inner(text, reader.depth), base)
     return found
 
 
-def _changed(words, base, reader):
-    """([(path, whole)] this one command changes, the folder it leaves the shell in)."""
+def _archive(args):
+    """Where Expand-Archive or Compress-Archive writes: its -DestinationPath, or the word after the path."""
+    plain, source, i = [], False, 0
+    while i < len(args):
+        name, inline = _param(args[i], (), ())
+        i += 1
+        if name is None:
+            plain.append(args[i - 1])
+        elif name not in ARCHIVE_SWITCHES:
+            value = inline if inline is not None else (args[i:] or [""])[0]
+            i += inline is None
+            if name.startswith("des"):
+                return value
+            source = source or name.startswith(("p", "l"))
+    return (plain[0 if source else 1:] or [""])[0]
+
+
+def _changed(words, base, reader, listed=()):
+    """([(path, whole)] this one command changes, the folder it leaves the shell in). `listed` is what the command
+    before a pipe hands it."""
     out = []
 
     def add(ws, whole):
@@ -715,6 +763,16 @@ def _changed(words, base, reader):
     if line is not None:
         kind, text = line
         return (_written(reader.inner(text), base) if kind == "pwsh" else S.written(text, base, reader.depth + 1)), base
+    if unix in ("curl", "wget"):  # Windows PowerShell's names for Invoke-WebRequest, and programs of their own
+        at = next((i for i, a in enumerate(args) if OUT_FILE.match(a)), None)
+        if at is not None:
+            add([OUT_FILE.match(args[at]).group(1) or (args[at + 1:] or [""])[0]], False)
+        elif unix == key:
+            add(unpack.targets(key, args) or [], False)
+        return out, base
+    if key in ("expand-archive", "compress-archive"):
+        add([_archive(args) or ("." if key == "expand-archive" else "")], False)
+        return out, base
     if key not in CMDLET:
         changed, whole = S._changes(_shown(words[0]), args)
         if changed is not None:
@@ -726,6 +784,8 @@ def _changed(words, base, reader):
         target = (paths + positional or [""])[0]
         moved = _path(base, target) if target and target != "-" else None
         return out, moved or base
+    if unix in ("rm", "mv") and not paths + positional:
+        out.extend(listed)
     if unix == "rm":
         add(paths + positional, True)
     elif unix == "mv":
