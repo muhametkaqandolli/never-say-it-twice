@@ -941,7 +941,7 @@ def _line_with(lines, i, old, reach=5):
     """The line holding old: line i, or the nearest within reach when earlier fixes shifted the numbers."""
     for d in [0] + [x for k in range(1, reach + 1) for x in (-k, k)]:
         j = i + d
-        if 0 <= j < len(lines) and old in lines[j]:
+        if 0 <= j < len(lines) and EN.names(lines[j], old):
             return j
     return None
 
@@ -997,12 +997,12 @@ def cmd_update(ctx, args):
         lines, nl = P._split(text)
         i = _line_with(lines, lineno - 1, old) if ctx.files.exists(path) else None
         if i is None:
-            raise Fail("%s has no line near %d that mentions %r" % (path, lineno, old), EXIT_NOT_FOUND)
+            raise Fail("%s has no line near %d that mentions %r as a whole path or command" % (path, lineno, old), EXIT_NOT_FOUND)
         if i != lineno - 1:
             ctx.notes.append("Note: the line had moved to %s:%d; updated it there." % (path, i + 1))
         rec = ctx.index.of_comment(lines[i + 1]) if i + 1 < len(lines) else None
         if rec is None:
-            before, after = lines[i], lines[i].replace(old, new)
+            before, after = lines[i], EN.move_text(lines[i], old, new)
             lines[i] = after
             ctx.files.write(path, P._join(lines, nl))
             ctx.changes.append(P.Change(path, "updated", [before], [after]))
@@ -1016,16 +1016,16 @@ def cmd_update(ctx, args):
         raise Fail("%s is %s; nothing to update" % (rec["id"], rec["status"]))
     before_text = rec["text"]
     fields = [rec.get("text") or "", rec.get("why") or ""] + list(rec["scope"].get("paths") or []) + list(rec.get("anchors") or [])
-    if not _move_patterns(ctx, rec, old, new) and not any(old in f for f in fields):
-        raise Fail("%s does not mention %r" % (rec["id"], old), EXIT_NOT_FOUND)
-    rec["text"] = rec["text"].replace(old, new)
-    rec["why"] = (rec.get("why") or "").replace(old, new)
-    rec["scope"]["paths"] = [p.replace(old, new) for p in rec["scope"].get("paths") or []]
-    rec["anchors"] = [a.replace(old, new) for a in rec.get("anchors") or []]
+    if not _move_patterns(ctx, rec, old, new) and not any(EN.names(f, old) for f in fields):
+        raise Fail("%s does not mention %r as a whole path or command" % (rec["id"], old), EXIT_NOT_FOUND)
+    rec["text"] = EN.move_text(rec["text"], old, new)
+    rec["why"] = EN.move_text(rec.get("why"), old, new)
+    rec["scope"]["paths"] = [EN.move_text(p, old, new) for p in rec["scope"].get("paths") or []]
+    rec["anchors"] = [EN.move_text(a, old, new) for a in rec.get("anchors") or []]
     until = rec.get("until") or {}
-    if until.get("kind") in ("path-exists", "path-gone") and old in until.get("value", ""):
-        until["value"] = until["value"].replace(old, new)
-        until["text"] = until["text"].replace(old, new)
+    if until.get("kind") in ("path-exists", "path-gone") and EN.names(until.get("value"), old):
+        until["value"] = EN.move_text(until["value"], old, new)
+        until["text"] = EN.move_text(until["text"], old, new)
     FZ.apply(rec, ctx.root)  # its block follows the files
     rec.setdefault("updates", []).append({"when": now_iso(), "from": old, "to": new, "reason": ctx.redactor.text(reason)})
     if rec.get("place") == "inline":
@@ -1036,7 +1036,7 @@ def cmd_update(ctx, args):
             was = [lines[li], lines[ci]]
             asked = R.asked_by(rec)  # a person's or a team's name, not something the code changed
             asked = asked if asked and lines[li].endswith(asked) else ""
-            lines[li] = lines[li][:len(lines[li]) - len(asked)].replace(old, new) + asked
+            lines[li] = EN.move_text(lines[li][:len(lines[li]) - len(asked)], old, new) + asked
             lines[ci] = P.comment_line(rec)
             ctx.files.write(rec["file"], P._join(lines, nl))
             ctx.changes.append(P.Change(rec["file"], "updated", was, [lines[li], lines[ci]]))
@@ -1044,7 +1044,7 @@ def cmd_update(ctx, args):
         was = ctx.files.read(rec["file"]).splitlines()
         now = P.render_file(rec, rec["place"])
         ctx.files.write(rec["file"], now)
-        ctx.changes.append(P.Change(rec["file"], "updated", [l for l in was if old in l], [l for l in now.splitlines() if new in l]))
+        ctx.changes.append(P.Change(rec["file"], "updated", [l for l in was if EN.names(l, old)], [l for l in now.splitlines() if new in l]))
     ctx.changes.append(P.archive_update(ctx.files, rec["id"], before_text, rec["text"], reason))
     ctx.index.put(rec)
     ctx.save()

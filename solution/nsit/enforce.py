@@ -41,6 +41,28 @@ def suggest_pattern(text):
     return r"\b" + r"\s+".join(words) + r"\b" + "".join(r".*" + f for f in flags)
 
 
+def _whole(old):
+    """Finds a path or command in a text where it stands whole: not `src/gen` in `src/general`, `src/gen.md` or
+    `lib/src/gen`, and not `npm run test` in `npm run test:unit`. `./src/gen`, `/src/gen`, `**/src/gen` and `@src/gen`
+    are the same place."""
+    before = after = ""
+    if old[0].isalnum() or old[0] in "_./~@-":
+        before = (r"(?:(?<![\w./\\-])%s|(?<=(?<![\w./\\-])\./)|(?<=(?<![\w.~$})\]>*/\\-])/)|(?<=(?<![\w.~$})\]>*/\\-])\*\*/))"
+                  % ("" if "/" in old else r"(?<!\w:)"))
+    if _wordy(old[-1]):
+        after = r"(?!\w|-+\w|\.[\w{]%s)" % ("" if "/" in old else r"|:[^\W\d]")
+    return re.compile(before + re.escape(old) + after)
+
+
+def names(text, old):
+    return bool(old and _whole(old).search(text or ""))
+
+
+def move_text(text, old, new):
+    """The text with a path or command that moved swapped, only where it stands whole."""
+    return _whole(old).sub(lambda m: new, text or "")
+
+
 def move_pattern(pattern, old, new):
     """The pattern with a path or command that moved swapped, where it stands in it plainly (`^src/gen/`,
     `admin-api\\.ts`, `npm\\s+run\\s+x`). `src/general/`, `src/gen\\.md` and `lib/src/gen/` are other places, and stay.
