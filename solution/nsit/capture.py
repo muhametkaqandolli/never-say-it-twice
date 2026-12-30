@@ -4,6 +4,7 @@ A cheap word check, no model. Strong cues ("from now on", "never", "we use", "I 
 Stop guard; weak cues ("don't", "should", "because") only add a short note to the prompt.
 """
 
+import bisect
 import re
 
 from .util import shown
@@ -37,9 +38,10 @@ THIS_TURN = re.compile(
     r"\s+(?:it|them|that|this|anything|any code|yet)(?:\s+yet)?\b", re.I)
 
 # Words that look like a cue and aren't: "never mind", and the plugin's own name ("tidy with never-say-it-twice").
+NOT_A_CUE = re.compile(r"\bnever\s?mind\b|\bnever-say-it-twice\b", re.I)
 # A fault told with one ("the importer always crashes on the third file, never on the first two") states no rule.
-NOT_A_CUE = re.compile(r"\bnever\s?mind\b|\bnever-say-it-twice\b|"
-                       r"[^.!?\n]*\b(?:always|never)\s+(?:crash(?:es)?|fails|hangs?|breaks|times out|flakes)\b[^.!?\n]*", re.I)
+FAULT = re.compile(r"\b(?:always|never)\s+(?:crash(?:es)?|fails|hangs?|breaks|times out|flakes)\b", re.I)
+ENDS = re.compile(r"[.!?\n]")
 
 # A request to tidy the instructions: the note points at `nsit check`, which lists what to fix with which command.
 TIDY = re.compile(r"\b(?:tidy|clean)(?:\s|-)?(?:up)?\b[^.?!\n]{0,40}\b(?:CLAUDE\.md|instructions|rules)\b|"
@@ -98,8 +100,22 @@ def classify(prompt):
     return found
 
 
+def _without_faults(text):
+    """The text without the sentences that tell of a fault. One pattern for the whole sentence would start again at
+    every letter of a long line (minified JSON, base64) and take seconds."""
+    if not FAULT.search(text):
+        return text
+    ends = [m.start() for m in ENDS.finditer(text)] + [len(text)]
+    out, pos = [], 0
+    for m in FAULT.finditer(text):
+        i = bisect.bisect_left(ends, m.start())
+        out.append(text[pos:ends[i - 1] + 1 if i else 0])
+        pos = max(pos, ends[bisect.bisect_left(ends, m.end())])
+    return " ".join(out + [text[pos:]])
+
+
 def _read(text):
-    text = NOT_A_CUE.sub(" ", THIS_TURN.sub(" ", text))
+    text = NOT_A_CUE.sub(" ", _without_faults(THIS_TURN.sub(" ", text)))
     correction = _first(_CORRECTION, text)
     said = QUESTION.sub(" ", text)  # "do we always run migrations first?" asks; it doesn't decide
     strong = _first(_STRONG, said)
