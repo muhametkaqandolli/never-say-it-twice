@@ -1,0 +1,7 @@
+**Their words:** "Task #273 of the never-say-it-twice board, from the queue I started on this robot in the Robots pane: Read the rules in AGENTS.md when CLAUDE.md imports it" with the queue's usual text: read the task and its note first, move it to doing, follow the project's own CLAUDE.md, start from up-to-date main on a branch of its own, whatever needs their yes still needs it, and call the queue tool once with the outcome.
+
+**What I did:** `add`, `check` and the hooks now read the markdown files in the project that a CLAUDE.md imports with `@`, up to four imports deep. I opened pull request 35 and reviewed it with /code-review. The review found two important problems, posted on the pull request and fixed with tests that failed first: an import of a network path was looked up on Windows, and a rule with a content pattern in an imported file blocked its own line. The whole suite passes on Windows (644 tests, 1 skipped) and `./check` shows no FAIL. Not tried in a live Claude session. While trying it out I saw that `nsit add` creates a CLAUDE.md in a project with only an AGENTS.md, after which, by the docs, Claude Code no longer reads AGENTS.md by itself. I put that on the board as task #291.
+
+**Files changed:** solution/nsit/places.py, tidy.py, util.py, stale.py, enforce.py, guard_script.py, .claude/never-say-it-twice/guard.py, tests/test_imported_files.py, docs/jobs.md, docs/limits.md
+
+**Where it stands:** waiting for GitHub's checks on pull request 35. It is not merged. This entry is not committed yet.

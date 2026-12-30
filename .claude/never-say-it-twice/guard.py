@@ -11,10 +11,12 @@ is the same file whatever the rules are: change the rules, not this file. It nee
 It checks two kinds of pattern: a path pattern on an Edit or Write rule (no change may touch a
 matching file) and a content pattern (no added line may match). A content pattern isn't looked for in
 the files that say the rules: CLAUDE.md, AGENTS.md, .claude/rules/, the plugin's own and the one the
-rule is kept in. A pattern for
-commands has nothing to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
+rule is kept in. A pattern for commands has nothing to match in a commit, so those rules are listed as
+not checked, and so is a rule whose end date has passed. Any other end counts once the plugin has
+retired the rule. Exit 1 when a rule is broken.
 """
 
+import datetime
 import json
 import os
 import re
@@ -64,6 +66,14 @@ def _order(rec):
     return (rec.get("when") or "", int(rid[1:]) if re.fullmatch(r"r\d+", rid) else 0, rid)
 
 
+def _end_date(rec):
+    """The day a rule ended on, when that has passed (in UTC, as in the hooks), or None."""
+    until = rec.get("until") or {}
+    day = str(until.get("value")) if until.get("kind") == "date" else ""
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d")
+    return day if re.fullmatch(r"\d{4}-\d\d-\d\d", day) and now > day else None
+
+
 def split(rules):
     """(checked, skipped) entries for the active rules that have a pattern, oldest first."""
     checked, skipped = [], []
@@ -80,6 +90,9 @@ def split(rules):
             reason = "a command pattern" if tool in ("Bash", "PowerShell") else \
                 "a pattern for any tool call" if tool == "*" else "a pattern for %s calls" % tool
             skipped.append(dict(base, reason=reason))
+            continue
+        if _end_date(rec):
+            skipped.append(dict(base, reason="its end date, %s, has passed" % _end_date(rec)))
             continue
         if not all(_valid(p) for p in (path, content) if p):
             skipped.append(dict(base, reason="a pattern Python can't read"))
@@ -237,7 +250,7 @@ def listing(checked, skipped):
             if r.get("content") else "changes to files matching /%s/" % r["path"]
         lines.append('  %s  %s: "%s"' % (r["id"], what, r["text"]))
     if skipped:
-        lines.append("Not checked (a commit can't show these):")
+        lines.append("Not checked:")
         lines += ['  %s  %s: "%s"' % (r["id"], r["reason"], r["text"]) for r in skipped]
     return "\n".join(lines)
 
