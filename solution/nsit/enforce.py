@@ -45,10 +45,10 @@ def _whole(old):
     """Finds a path or command in a text where it stands whole: not `src/gen` in `src/general`, `src/gen.md` or
     `lib/src/gen`, and not `npm run test` in `npm run test:unit`. `./src/gen`, `/src/gen`, `**/src/gen` and `@src/gen`
     are the same place."""
-    alone = r"(?<![^\s`'\"(\[,:=])"
     before = after = ""
     if old[0].isalnum() or old[0] in "_./~@-":
-        before = r"(?:(?<![\w./\\-])%s|(?<=%s\./)|(?<=%s/)|(?<=%s\*\*/))" % ("" if "/" in old else r"(?<!\w:)", alone, alone, alone)
+        before = (r"(?:(?<![\w./\\-])%s|(?<=(?<![\w./\\-])\./)|(?<=(?<![\w.~$})\]>*/\\-])/)|(?<=(?<![\w.~$})\]>*/\\-])\*\*/))"
+                  % ("" if "/" in old else r"(?<!\w:)"))
     if _wordy(old[-1]):
         after = r"(?!\w|-+\w|\.[\w{]%s)" % ("" if "/" in old else r"|:[^\W\d]")
     return re.compile(before + re.escape(old) + after)

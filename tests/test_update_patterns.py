@@ -132,6 +132,9 @@ class UpdatePatterns(unittest.TestCase):
         for text, old, new, want in (
                 ("src/gen, src/gen/a.ts, `src/gen`, **src/gen**, src/gen.", "src/gen", "lib", "lib, lib/a.ts, `lib`, **lib**, lib."),
                 ("./src/gen, @src/gen/a.md, /src/gen, **/src/gen/**", "src/gen", "lib", "./lib, @lib/a.md, /lib, **/lib/**"),
+                ("**./src/gen** <./src/gen> {./src/gen,b} !/src/gen !**/src/gen |/src/gen| \u201c./src/gen\u201d", "src/gen", "lib",
+                 "**./lib** <./lib> {./lib,b} !/lib !**/lib |/lib| \u201c./lib\u201d"),
+                ("$X/src/gen ${X}/src/gen <root>/src/gen src/*/src/gen ./../src/gen", "src/gen", "lib", None),
                 ("src/general src/gen.md src/gen-old src/gen_old", "src/gen", "lib", None),
                 ("lib/src/gen ../src/gen my-src/gen ~/src/gen a/**/src/gen", "src/gen", "lib", None),
                 ("src/a.ts:12 src/a.ts#top src/a.tsx src/a.ts.bak", "src/a.ts", "b.ts", "b.ts:12 b.ts#top src/a.tsx src/a.ts.bak"),
