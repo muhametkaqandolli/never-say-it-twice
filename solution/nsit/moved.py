@@ -11,7 +11,8 @@ What the scan found is kept in the session's state, so a call costs one small fi
 import os
 import re
 
-from .shell import OPERATORS, SHELL_TOOLS, SHELLS, SUBSHELL, _redirect_targets, _script, _unwrapped, lines, split
+from .shell import (OPERATORS, SHELL_TOOLS, SHELLS, _redirect_targets, _script, _unwrapped, lines, split,
+                    substitutions, unescaped)
 from .util import one_line
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
@@ -35,14 +36,13 @@ def found(items):
 def _commands(text, tool, depth=0, bodies=None):
     """The words of each simple command, a program's folder kept: `./scripts/seed.sh` stays as written."""
     bodies = {} if bodies is None else bodies
-    text = lines(text, bodies) if tool != "PowerShell" else text or ""
+    text = lines(text, bodies) if tool != "PowerShell" else (text or "").replace("\\", "/")
+    text, nested = substitutions(text)
     inner = []
     if depth < 3:
-        for m in SUBSHELL.finditer(text):
-            inner += _commands(m.group(1) or m.group(2) or "", tool, depth + 1, bodies)
-    text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
-    if tool == "PowerShell":
-        text = text.replace("\\", "/")
+        for one in nested:
+            inner += _commands(one, tool, depth + 1, bodies)
+    text = text.replace("\n", " ; ")
     try:
         tokens = split(text)
     except ValueError:
@@ -55,7 +55,7 @@ def _commands(text, tool, depth=0, bodies=None):
         words = _unwrapped(words)
         script = _script(words[1:]) if words and os.path.basename(words[0]) in SHELLS else None
         if script is not None and depth < 3:
-            out += _commands(bodies.get(script, script), tool, depth + 1)
+            out += _commands(unescaped(bodies.get(script, script)), tool, depth + 1)
         elif words:
             out.append(words)
         words = []

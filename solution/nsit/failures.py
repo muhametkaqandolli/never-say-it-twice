@@ -164,9 +164,9 @@ def quiet_look(command, error, tool="Bash"):
     """True when a chain ended on a look (ls, cat, grep, echo, test) and printed no error at all: its exit code is
     that look's, so a file or a match wasn't there (`...; git tag; ls .github/workflows 2>/dev/null`, or
     `git rev-parse --verify -q main && echo yes`). Haiku was held for a lesson from both, and there is none."""
-    from .shell import SUBSHELL, commands_of
+    from .shell import commands_of, substitutions
     # The exit code is the last list item's: what follows the last `;` or new line (quoted text blanked first).
-    items = [i for i in re.split(r";|\n", unquoted(SUBSHELL.sub(" x ", command or ""))) if i.strip()]
+    items = [i for i in re.split(r";|\n", unquoted(substitutions(command or "")[0])) if i.strip()]
     items = [i for i in items if i.split()[0] not in CLOSERS]
     steps = commands_of(items[-1], tool) if items else None
     if not steps:
