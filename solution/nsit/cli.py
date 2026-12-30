@@ -751,6 +751,9 @@ def cmd_restore(ctx, args):
     ended = rec.get("ended") or {}
     path = rec.get("file") or ""
     inline = rec.get("place") == "inline" and ctx.files.exists(path)
+    if inline and os.path.basename(path) == "AGENTS.md" and path not in P.loaded_for(ctx.root):
+        ctx.changes += P.unplace(ctx.files, rec)  # a CLAUDE.md came since, so Claude Code reads that instead
+        inline = False
     rec["status"], rec["ended"] = "active", None
     rec.setdefault("updates", []).append({"when": now_iso(), "from": "retired", "to": "active",
                                           "reason": clean_text(args.reason) or "It still applies."})

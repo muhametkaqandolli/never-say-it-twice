@@ -152,6 +152,23 @@ class Restore(unittest.TestCase):
         self.assertEqual(self.rule()["file"], "CLAUDE.md")
         self.assertIn("- Never run npm install", self.p.read("CLAUDE.md"))
 
+    def test_an_agents_md_claude_code_no_longer_reads(self):
+        for imported, left in ((False, False), (False, True), (True, False)):
+            with self.subTest(imported=imported, left=left):
+                p = self.p = Project(files={"AGENTS.md": "# Demo\n\n- Keep the README short.\n"})
+                self.addCleanup(p.cleanup)
+                self.add("--file", "AGENTS.md")
+                live = p.read("AGENTS.md")
+                self.ok("retire", "r1", "--reason", "a mistake")
+                if left:
+                    p.write("AGENTS.md", live)
+                p.write("CLAUDE.md", "@AGENTS.md\n" if imported else CLAUDE_MD)
+                self.ok("restore", "r1")
+                there, other = ("AGENTS.md", "CLAUDE.md") if imported else ("CLAUDE.md", "AGENTS.md")
+                self.assertEqual(self.rule()["file"], there)
+                self.assertIn("- Never run npm install", p.read(there))
+                self.assertNotIn("Never run npm install", p.read(other))
+
     def test_it_names_a_rule_kept_again_in_the_meantime(self):
         self.add()
         self.ok("retire", "r1", "--reason", "a mistake")
