@@ -5,6 +5,8 @@ import unittest
 
 from tests.helpers import Project
 from nsit import capture, draft
+from nsit import places as P
+from nsit import rules as R
 
 LOG = ("[12:01] retry policy: always reconnect, never drop the socket\n[12:02] we use pool A instead of pool B\n"
        "[12:03] Server asked for a token because the old one ended. I told you again: don't push to main.")
@@ -81,6 +83,68 @@ class Hooks(unittest.TestCase):
         self.assertIn("From now on never log tokens", note)
         for pasted in ("Server", "pool A"):  # a name that passed the rule on, a related line
             self.assertNotIn(pasted, note)
+
+
+class SavedPrompt(unittest.TestCase):
+    """The prompt is saved short, as the source of the next rule: a long paste is shortened, not the typed words."""
+    LONG = "\n".join("[12:%02d] the pool is empty, always reconnect" % (n % 60) for n in range(400))
+    SAID = "From now on never log tokens."
+
+    def setUp(self):
+        self.p = Project(claude_md="# App\n")
+        self.addCleanup(self.p.cleanup)
+
+    def saved(self, prompt):
+        self.p.hook("UserPromptSubmit", prompt=prompt)
+        text = R.load_last_prompt(self.p.root)
+        self.assertLessEqual(len(text), 1000)
+        return text
+
+    def test_the_typed_words_stay_wherever_the_paste_is(self):
+        for prompt in (paste(self.LONG) + "\n" + self.SAID, self.SAID + "\n" + paste(self.LONG),
+                       "Look at this:\n%s\n%s\n%s" % (paste(self.LONG), self.SAID, paste(self.LONG, tag="0b12"))):
+            with self.subTest(prompt=prompt[:40]):
+                text = self.saved(prompt)
+                self.assertEqual(capture.typed(text), capture.typed(prompt))
+                self.assertIn("[12:00] the pool is empty", text)  # the start of the paste says what it was
+                self.assertIn("[...]", text)
+                self.assertEqual(capture.classify(text), capture.classify(prompt))
+
+    def test_a_short_paste_next_to_a_long_one_stays_whole(self):
+        text = self.saved("%s\n%s\n%s" % (paste("exit code 1", tag="0b12"), paste(self.LONG), self.SAID))
+        self.assertIn(paste("exit code 1", tag="0b12"), text)
+        self.assertIn(self.SAID, text)
+
+    def test_a_short_prompt_is_saved_as_it_is(self):
+        for prompt in (paste() + "\n" + self.SAID, self.SAID, "x" * 1000):
+            self.assertEqual(self.saved(prompt), prompt)
+
+    def test_a_long_typed_prompt_keeps_its_start_and_end(self):
+        for prompt in ("Fix the login page. " + "It has a slow query. " * 100 + self.SAID,
+                       "Fix the login page. " + paste(self.LONG) + "It has a slow query. " * 100 + self.SAID,
+                       "Fix the login page. " + "".join(paste("exit code %d" % n) for n in range(40)) + self.SAID):
+            text = self.saved(prompt)
+            self.assertTrue(text.startswith("Fix the login page. "), text)
+            self.assertTrue(text.endswith(self.SAID), text)
+
+    def test_the_rule_shows_the_typed_words_as_its_source(self):
+        self.p.hook("UserPromptSubmit", prompt=paste(self.LONG) + "\n" + self.SAID)
+        code, out, err = self.p.run("add", "--rule", "Never log tokens", "--why", "they end up in the backups", "--paths", "src/**")
+        self.assertEqual(code, 0, out + err)
+        rec, = R.Index(self.p.root, P.Files(self.p.root)).active()
+        self.assertIn(self.SAID, rec["source"]["text"])
+        source = next(l for l in self.p.read(rec["file"]).splitlines() if l.startswith("source: "))
+        self.assertIn(self.SAID, source)
+        self.assertLess(len(source), 300)
+
+    def test_a_replace_after_such_a_prompt_takes_the_new_source(self):
+        self.p.run("add", "--rule", "Mask tokens in the logs", "--why", "x", "--who", "Ana", "--source", "mask them")
+        self.p.hook("UserPromptSubmit", prompt=paste("\n".join("line %d" % n for n in range(400))) + "\n" + self.SAID)
+        code, out, err = self.p.run("replace", "r1", "--rule", "Never log tokens", "--why", "they end up in the backups")
+        self.assertEqual(code, 0, out + err)
+        rec, = R.Index(self.p.root, P.Files(self.p.root)).active()
+        self.assertEqual(rec["who"], "Test Person")
+        self.assertIn(self.SAID, rec["source"]["text"])
 
 
 if __name__ == "__main__":

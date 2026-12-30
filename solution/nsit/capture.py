@@ -66,13 +66,37 @@ _WEAK = [re.compile(p, re.I) for p in WEAK]
 
 
 # Claude Code puts pasted text between tags with one id. The saved prompt is cut off, so the closing tag can be missing.
-PASTED = re.compile(r"<pasted_content\s+(id=[^>\s]+)\s*>.*?(?:</pasted_content\s+\1\s*>|\Z)|"
-                    r"<pasted_content>.*?</pasted_content>", re.S)
+PASTED = re.compile(r"(<pasted_content\s+(id=[^>\s]+)\s*>)(.*?)(</pasted_content\s+\2\s*>|\Z)|"
+                    r"(<pasted_content>)(.*?)(</pasted_content>)", re.S)
+CUT = " [...]"
 
 
 def typed(prompt):
     """The prompt without the text pasted into it: a log or a mail that says "always" is not the person's rule."""
     return PASTED.sub(" ", prompt or "")
+
+
+def shorten_pastes(prompt, most):
+    """The prompt with its long pastes cut to their start, so that what the person typed fits in `most` characters.
+    When the typed words alone don't, no paste is left and the text is still too long."""
+    text = prompt or ""
+    if len(text) <= most:
+        return text
+    sizes = sorted(len(m.group(3) or m.group(6) or "") for m in PASTED.finditer(text))
+    room = most - (len(text) - sum(sizes)) - len(CUT) * len(sizes)
+    if room < 0:
+        return PASTED.sub(CUT + " ", text)
+    share = 0
+    for i, size in enumerate(sizes):  # a short paste stays whole and leaves its room to the longer ones
+        share = room // (len(sizes) - i)
+        if size > share:
+            break
+        room -= size
+
+    def cut(m):
+        start, body, end = m.group(1) or m.group(5), m.group(3) or m.group(6) or "", m.group(4) or m.group(7) or ""
+        return start + (body if len(body) <= share else body[:share] + CUT) + end
+    return PASTED.sub(cut, text)
 
 
 def _first(patterns, text):

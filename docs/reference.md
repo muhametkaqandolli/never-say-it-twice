@@ -55,7 +55,7 @@ A store rule looks the same, with `triggers:` (`words: ["release"]` or `tools: [
 - `seen.json`: one line per session, newest 500;
 - `stale.json`, `tidy.json` and `judged.json`: which findings were already reported, so none comes up in every session;
 - `sessions/<id>.json`: per session, the rules already shown, open failures, and whether Stop already held;
-- `last-prompt.json`: the latest prompt (its first 1,000 characters), used as the source of the next rule. It never outlives its session: it's deleted when the session ends, or when the next one starts;
+- `last-prompt.json`: the latest prompt (up to 1,000 characters: long pastes are cut to their start, and if what you typed is still longer, its middle is left out), used as the source of the next rule. It never outlives its session: it's deleted when the session ends, or when the next one starts;
 - `announce.json`: what the last `nsit` call changed, until the hook has shown it to you;
 - `lock`: a lock file, so two hooks never write at once.
 

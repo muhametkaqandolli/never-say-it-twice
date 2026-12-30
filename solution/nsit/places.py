@@ -17,6 +17,7 @@ import os
 import re
 
 from . import rules as R
+from .capture import shorten_pastes
 from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, changed, git, is_utf8, now_iso, one_line, once_a_run, person,
                    read_text, remove_file, sentence, slugify, through_link, walk)
 
@@ -133,7 +134,7 @@ def source_text(src):
     if not src:
         return "not recorded"
     kind = src.get("kind") or "prompt"
-    text = one_line(src.get("text"))
+    text = shorten_pastes(one_line(src.get("text")), 240)
     if len(text) > 240:
         text = text[:237] + "..."
     if kind in ("prompt", "correction"):
