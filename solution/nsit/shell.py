@@ -333,7 +333,8 @@ GIT_WRITES = {"mv", "rm", "checkout", "restore", "clean"}
 IN_PLACE = {"sed": r"-[A-Za-z]*i|--in-place", "gsed": r"-[A-Za-z]*i|--in-place", "perl": r"-[A-Za-z0-9]*i"}
 WRITE_FLAGS = {"--write", "--fix", "--in-place", "--overwrite"}  # prettier --write, eslint --fix
 W_WRITES = {"prettier", "gofmt", "goimports", "shfmt"}   # -w is --write here; for grep it is something else
-PACKAGE_RUNNERS = {"npm", "pnpm", "yarn", "bun"}         # `yarn prettier -w`
+PACKAGE_RUNNERS = {"pnpm", "yarn", "bun"}  # `yarn prettier -w`; for npm itself -w names a workspace
+FILE_WORD = re.compile(r"^\.|/$|\.(?!x$)[A-Za-z]\w*$")  # a file or a folder rather than a branch or a tag (v1.2, 2.x)
 NO_FILE = re.compile(r"^(?:-|&?\d+|/dev/.*)$")
 PATHLIKE = re.compile(r"[\w.@~+-]*/[\w.@~+*/-]*")
 WRITER = re.compile(r">|\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-\w*i|perl\s+-\w*i)\b")
@@ -387,8 +388,8 @@ def written(command, base="", _depth=0, _bodies=None):
         elif program:
             paths, whole = _changes(program, args)
             if paths is not None:
-                found += [(_join(base, p), whole) for p in
-                          paths + (named if piped and not unpack.writes_elsewhere(program) else [])]
+                handed = piped and not unpack.writes_elsewhere(program) and not (program == "git" and "apply" in args)
+                found += [(_join(base, p), whole) for p in paths + (named if handed else [])]
         named = named + [a for a in args if not a.startswith("-")] if tok in ("|", "|&") else []
         words = []
     return found
@@ -450,8 +451,11 @@ def _changes(program, args):
         return None, False
     if WRITE_FLAGS & set(args):
         return plain, False
-    if "-w" in args and (program in W_WRITES or program in PACKAGE_RUNNERS and W_WRITES & set(plain)):
-        return plain, False
+    if program in PACKAGE_RUNNERS:
+        at = next((i for i, a in enumerate(args) if a in W_WRITES), len(args))
+        program, args = (args[at:] or [""])[0], args[at + 1:]
+    if program in W_WRITES and "-w" in args:
+        return [a for a in args if not a.startswith("-")], False
     return unpack.targets(program, args), False
 
 
@@ -474,15 +478,15 @@ def _git_changes(args):
     elif sub not in GIT_WRITES:
         return None, False
     elif sub == "clean":
-        if any(re.match(r"--dry-run$|-[A-Za-z]*n", a) for a in rest):
+        if any(re.match(r"--dry-run$|-[dfqxXi]*n", a) for a in rest):
             return None, False
         if not plain:
             plain, whole = ["."], False
     elif sub == "checkout":
         if {"-b", "-B", "--orphan"} & set(rest):
             return None, False
-        if folder != "." and "--" not in rest and plain and "." not in plain[0]:
-            plain = plain[1:]  # `git -C app checkout main`: a branch
+        if folder != "." and "--" not in rest and plain and not FILE_WORD.search(plain[0]):
+            plain = plain[1:]  # `git -C app checkout main`: a branch, or a tag (v1.2)
     return unpack.inside(folder, plain), whole
 
 

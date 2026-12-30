@@ -47,10 +47,15 @@ git -C src/billing checkout .
 git -C src/billing restore a.js
 git -C src/billing clean -fd
 git -C src -C billing rm a.js
+git clean -fd -enode_modules src/billing
+git -C src/billing checkout ./Makefile
 git -c core.autocrlf=false rm src/billing/a.js
 prettier -w src/billing
 npx prettier -w src/billing/a.js
 yarn prettier -w src/billing
+pnpm exec prettier -w src/billing
+zip -r src/billing/docs.zip docs
+zip -FF docs/a.zip --out src/billing/b.zip
 gofmt -w src/billing
 pushd src/billing && rm a.js
 pushd src/billing; rm a.js; popd
@@ -79,6 +84,9 @@ tar xf a.tar --exclude src/billing
 find src/billing -name '*.js' -exec tar -rf /tmp/b.tar {} +
 ls src/billing | xargs tar czf billing.tgz
 zip -r billing.zip src/billing
+zip -sf src/billing/a.zip
+zip -T src/billing/a.zip
+zip -FF src/billing/a.zip --out docs/b.zip
 unzip -l a.zip -d src/billing
 unzip src/billing/a.zip -d docs
 unzip -p src/billing/a.zip x.txt
@@ -94,6 +102,11 @@ git apply --stat src/billing/a.patch
 git -C src/billing log
 git -C src/billing diff a.js
 git -C src/billing checkout main
+git -C src/billing checkout v1.2.0
+git -C src/billing checkout release/2.x
+ls src/billing/*.patch | xargs git apply
+npm run prettier -w src/billing
+pnpm -w run prettier src/billing
 git -C src/billing clean -nd
 git -C src/billing status
 git -C docs rm a.md
@@ -130,6 +143,7 @@ wget https://example.com/r -OutFile src/billing/rates.json
 Expand-Archive a.zip -DestinationPath src/billing
 Expand-Archive -Path a.zip -Dest src/billing -Force
 Expand-Archive a.zip src/billing
+Compress-Archive docs/a.md, docs/b.md src/billing/docs.zip
 Compress-Archive docs -DestinationPath src/billing/docs.zip
 tar -xf a.tar -C src/billing
 git -C src/billing rm a.js
@@ -153,6 +167,8 @@ Invoke-WebRequest https://example.com -InFile src/billing/a.json
 Expand-Archive src/billing/a.zip -DestinationPath docs
 Compress-Archive src/billing -DestinationPath billing.zip
 Compress-Archive -Path src/billing billing.zip
+Compress-Archive -Path src/billing/a.js, src/billing/b.js b.zip
+Compress-Archive src/billing/a.js , src/billing/b.js b.zip
 tar -czf billing.tgz src/billing
 """.strip().splitlines()
 

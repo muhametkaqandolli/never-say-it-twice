@@ -15,7 +15,7 @@ VALUES = {
     "tar": ("fCTXbgHIKLNVF", "file directory exclude exclude-from files-from transform strip-components "
             "use-compress-program owner group mode format"),
     "unzip": ("dP", ""),
-    "zip": ("btPnxi", ""),
+    "zip": ("btPnxi", "out"),
     "gzip": ("ST", "suffix threads"),
     "patch": ("BDdFgioprVxYz", "directory input output strip reject-file prefix suffix fuzz"),
 }
@@ -140,7 +140,12 @@ def _unzip(args):
 
 
 def _zip(args):
-    return _options("zip", args)[0][:1]
+    plain, given = _options("zip", args)
+    if "out" in given:  # a repaired copy: `zip -FF a.zip --out b.zip`
+        return given["out"]
+    if {"sf", "show-files"} & {a.lstrip("-") for a in args} or "T" in given and len(plain) < 2:
+        return []
+    return plain[:1]
 
 
 def _7z(args):

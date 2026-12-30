@@ -722,6 +722,7 @@ def _written(reader, base):
 
 def _archive(args):
     """Where Expand-Archive or Compress-Archive writes: its -DestinationPath, or the word after the path."""
+    args = re.sub(r"\0?,\0?", ",", "\0".join(args)).split("\0")  # `a, b` is one list
     plain, source, i = [], False, 0
     while i < len(args):
         name, inline = _param(args[i], (), ())
