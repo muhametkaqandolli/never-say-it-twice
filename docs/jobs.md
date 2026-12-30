@@ -19,6 +19,7 @@ What the plugin does for each of the contest's six jobs, and the extensions beyo
 - **A checkable end retires the rule by itself:** `--until branch-merged:feature/x`, `tag:v2.0`, `path-exists:P`, `path-gone:P` or `date:YYYY-MM-DD`.
   - The hooks check every end at session start, and again after a merge, pull, tag, move or write.
   - A rule whose end came moves to the archive with the evidence: the merge commit, the tag, or the commit that deleted the path. You get a message when that happens, since the plugin changed your files.
+  - A path that only comes or goes with a branch you check out ends no rule: the main branch must have it (or have lost it) too. Until then the rule never blocks or comes up on that branch, and `nsit check` says why it stays.
   - Until a hook retires it, an ended rule never blocks a call or comes up.
 - **An end in words** (`--until-text`, or a line someone wrote with "for now", "temporarily" or "until" some event) comes up at session start next to the commits made since. Claude judges whether it ended and retires it with `nsit retire`.
 - **The staleness scan** runs at session start, after a command that can move files (a move, a delete, a merge, a pull), and in `nsit check`. It reads every instruction file: `CLAUDE.md` at any depth, your own `.claude/rules/`, and every kept rule. A nested `CLAUDE.md` names paths from its own folder, and is read that way. It reports three things:

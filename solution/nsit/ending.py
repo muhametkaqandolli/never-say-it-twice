@@ -11,14 +11,17 @@ A rule kept with an end (`--until`) carries it as a machine check where it can:
 
 The hooks check these at session start and after any command or write that could meet one, and retire
 an ended rule themselves: it leaves its live file and goes to the archive with the date and the
-evidence. A check never guesses. A condition it cannot confirm leaves the rule alone, and a rule kept
-on a branch with nothing new on it yet does not count as merged.
+evidence. A path that only comes or goes with a checkout ends nothing: git would carry the retired rule
+back to the main branch, so the main branch must agree. A check never guesses. A condition it cannot
+confirm leaves the rule alone, and a rule kept on a branch with nothing new on it yet does not count as
+merged.
 
 An end in words (`--until-text`) is not a machine check, and neither is a line a person wrote with
 "until" or "for now" in it. At session start Claude sees those next to the commits made since they were
 kept, once for each new commit, and retires one with `nsit retire` when the log shows it ended.
 """
 
+import fnmatch
 import glob
 import hashlib
 import os
@@ -129,10 +132,14 @@ def _path_exists(root, until):
     return "`%s` exists" % until["value"] if _matches(root, until["value"]) else None
 
 
+def _deletion(root, path):
+    return git(["log", "-1", "--full-history", "--no-renames", "--diff-filter=D", "--format=%h%x09%s", "--", path.rstrip("/")], root)
+
+
 def _path_gone(root, until):
     if _matches(root, until["value"]):
         return None
-    gone = git(["log", "-1", "--no-renames", "--diff-filter=D", "--format=%h%x09%s", "--", until["value"].rstrip("/")], root)
+    gone = _deletion(root, until["value"])
     if gone:
         h, _, subject = gone.partition("\t")
         return '`%s` is gone (deleted in %s, "%s")' % (until["value"], h, one_line(subject)[:100])
@@ -151,8 +158,57 @@ def checkable(rec):
     return (rec.get("until") or {}).get("kind") in CHECKS
 
 
+# ---------- a path on one branch only ----------
+
+def _newest_main(root, main):
+    """The main branch here, or on the remote when that is ahead: merged there and not pulled yet."""
+    here, there = _commit(root, "refs/heads/" + main), _commit(root, "refs/remotes/origin/" + main)
+    return there if there and (not here or _is_ancestor(root, here, there)) else here
+
+
+def _fits(names, parts):
+    """Do a path's names fit a glob's parts, as glob.glob reads them?"""
+    if not parts:
+        return not names
+    if parts[0] == "**":
+        return any(_fits(names[i:], parts[1:]) for i in range(len(names) + 1))
+    return bool(names) and fnmatch.fnmatch(names[0], parts[0]) and _fits(names[1:], parts[1:])
+
+
+def _in_commit(root, sha, pattern):
+    """Is the path in this commit? None when git doesn't say."""
+    pattern = pattern.strip("/")
+    wild = any(c in pattern for c in "*?[")
+    names = git(["ls-tree", "--name-only"] + (["-r", "-t", sha] if wild else [sha, "--", pattern]), root) if sha else None
+    if names is None or not wild:
+        return None if names is None else bool(names)
+    return any(_fits(name.split("/"), pattern.split("/")) for name in names.splitlines())
+
+
+def only_here(root, rec):
+    """Why a path that exists or is gone in this checkout is no end yet, or None when it is one."""
+    until = rec.get("until") or {}
+    kind, value = until.get("kind"), until.get("value")
+    main = main_branch(root) if kind in ("path-exists", "path-gone") else None
+    if not main:
+        return None
+    on_main = git(["symbolic-ref", "--short", "-q", "HEAD"], root) == main
+    if kind == "path-exists":
+        if on_main or _in_commit(root, _newest_main(root, main), value) or git(["check-ignore", "-q", value], root) is not None:
+            return None
+        return "`%s` exists here, but not on `%s` yet" % (value, main)
+    if not on_main and _in_commit(root, _newest_main(root, main), value) is not False:
+        return "`%s` is gone here, but still on `%s`" % (value, main)
+    if _in_commit(root, "HEAD", value) or _deletion(root, value):
+        return None
+    # Never here: it is on another branch, unless git never saw it at all. No answer from git counts as the first.
+    if git(["log", "--all", "-1", "--format=%h", "--", value.rstrip("/")], root) == "":
+        return None
+    return "`%s` was never on this branch, only on another one" % value
+
+
 def ended(root, rec):
-    """The evidence that a rule's checkable end has come, or None."""
+    """The evidence that a rule's checkable end has come in this checkout, or None."""
     until = rec.get("until") or {}
     fn = CHECKS.get(until.get("kind"))
     if not fn:
@@ -206,7 +262,7 @@ def retire_ended(root, redactor, files, index):
         if not checkable(rec) or (rec.get("file") and not files.writable(rec["file"])):
             continue
         evidence = ended(root, rec)
-        if evidence:
+        if evidence and not only_here(root, rec):
             retire(files, index, rec, "Its end came: %s." % evidence, redactor)
             done.append((rec, evidence))
     return done
