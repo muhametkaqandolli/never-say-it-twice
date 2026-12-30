@@ -1061,7 +1061,7 @@ def cmd_check(ctx, args):
             print('  %s  "%s": %s' % (rec["id"], one_line(rec["text"])[:90], evidence))
     waiting = [r for r in ctx.index.active() if E.checkable(r) and E.ended(ctx.root, r)]
     for rec in waiting:
-        why = E.only_here(ctx.root, rec)
+        why = E.waits(ctx.root, rec)
         if why:
             print('%s stays: %s: "%s"' % (rec["id"], why, one_line(rec["text"])[:90]))
             continue

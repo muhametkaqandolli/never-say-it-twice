@@ -132,14 +132,17 @@ def _path_exists(root, until):
     return "`%s` exists" % until["value"] if _matches(root, until["value"]) else None
 
 
-def _deletion(root, path):
-    return git(["log", "-1", "--full-history", "--no-renames", "--diff-filter=D", "--format=%h%x09%s", "--", path.rstrip("/")], root)
+def _deletion(root, until):
+    """The commit that deleted the path since the rule was kept. Rules from before that commit was noted look at all."""
+    look, path = ["log", "-1", "--full-history", "--no-renames", "--diff-filter=D", "--format=%h%x09%s"], until["value"].rstrip("/")
+    found = git(look + [until["base"] + "..HEAD", "--", path], root) if until.get("base") else None
+    return git(look + ["--", path], root) if found is None else found  # None: git doesn't know that commit here
 
 
 def _path_gone(root, until):
     if _matches(root, until["value"]):
         return None
-    gone = _deletion(root, until["value"])
+    gone = _deletion(root, until)
     if gone:
         h, _, subject = gone.partition("\t")
         return '`%s` is gone (deleted in %s, "%s")' % (until["value"], h, one_line(subject)[:100])
@@ -199,10 +202,13 @@ def only_here(root, rec):
         return "`%s` exists here, but not on `%s` yet" % (value, main)
     if not on_main and _in_commit(root, _newest_main(root, main), value) is not False:
         return "`%s` is gone here, but still on `%s`" % (value, main)
-    if _in_commit(root, "HEAD", value) or _deletion(root, value):
+    if _in_commit(root, "HEAD", value) or _deletion(root, until):
         return None
     # Never here: it is on another branch, unless git never saw it at all. No answer from git counts as the first.
-    if git(["log", "--all", "-1", "--format=%h", "--", value.rstrip("/")], root) == "":
+    elsewhere = _in_commit(root, until.get("base"), value)
+    if elsewhere is None:
+        elsewhere = git(["log", "--all", "-1", "--format=%h", "--", value.rstrip("/")], root) != ""
+    if not elsewhere:
         return None
     return "`%s` was never on this branch, only on another one" % value
 
@@ -217,6 +223,11 @@ def ended(root, rec):
         return fn(root, until)
     except Exception:  # a check never breaks a hook; an unknown state leaves the rule alone
         return None
+
+
+def waits(root, rec):
+    """Why a rule whose end has come in this checkout stays all the same, or None."""
+    return only_here(root, rec) if checkable(rec) and ended(root, rec) else None
 
 
 def start(root, until):
@@ -239,6 +250,8 @@ def start(root, until):
     if met:
         raise AlreadyMet("the end you gave has already come (%s), so the rule would end at once. "
                          "Check the condition, or keep the rule without --until." % met)
+    if kind == "path-gone" and _short(root, "HEAD"):
+        until["base"] = _short(root, "HEAD")
     return until
 
 

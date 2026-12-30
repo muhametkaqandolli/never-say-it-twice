@@ -22,6 +22,7 @@ import os
 import re
 import time
 
+from . import ending
 from . import places as P
 from . import rules as R
 from .state import STATE, read_json, write_json
@@ -394,6 +395,8 @@ def _work(root, files, index):
                 continue  # a kept rule: checked through its record below
             out.append(("%s:%d" % (f, i + 1), line, folder, (), (f, i + 1)))
     for rec in index.active():
+        if ending.waits(root, rec):  # its path is missing on this branch only: `nsit retire` would end it on all
+            continue
         text = " ".join(x for x in (rec.get("text"), rec.get("why")) if x)
         extra = list(rec["scope"].get("paths") or []) + [a for a in rec.get("anchors") or [] if _is_path(_clean(a))]
         text += " " + " ".join("`%s`" % a for a in rec.get("anchors") or [] if " " in a)

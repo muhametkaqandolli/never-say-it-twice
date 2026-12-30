@@ -78,6 +78,44 @@ class BranchSwitch(unittest.TestCase):
         self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": "git rm -r src/shim"})
         self.assertEqual(self.status(), "retired")  # neither branch has it now
 
+    def test_a_waiting_rule_is_not_called_stale(self):
+        git(self.p.root, "checkout", "-q", "-b", "feature/drop")
+        git(self.p.root, "rm", "-q", "-r", "legacy")
+        self.commit("Drop legacy")
+        git(self.p.root, "checkout", "-q", "main")
+        self.keep("path-gone:legacy/", "Mirror every change in `legacy/old.ts` into src/")
+        self.assertIsNone(self.switch("feature/drop"))  # a hint to retire it would undo the wait
+        self.assertIsNone(self.p.hook("SessionStart", source="startup", session_id="s2"))
+        self.assertIn("No stale instructions found", self.p.run("check")[1])
+
+    def test_a_waiting_rule_reads_only_the_history_since_it_was_kept(self):
+        self.branch("feature/shim", "src/shim/a.ts")
+        git(self.p.root, "checkout", "-q", "feature/shim")
+        self.keep("path-gone:src/shim")
+        git(self.p.root, "checkout", "-q", "main")
+        real, logs = ending.git, []
+        with mock.patch.object(ending, "git", lambda args, root: logs.append(args) or real(args, root)):
+            self.assertEqual(ending.retire_ended_now(self.p.root, Redactor(self.p.root)), [])
+        logs = [a for a in logs if a[0] == "log"]
+        self.assertTrue(logs)
+        self.assertTrue(all(any(x.endswith("..HEAD") for x in a) for a in logs), logs)
+
+    def test_a_deletion_from_before_the_rule_does_not_count(self):
+        git(self.p.root, "rm", "-q", "-r", "legacy")
+        self.commit("Drop legacy")
+        self.branch("feature/restore", "legacy/old.ts")
+        git(self.p.root, "checkout", "-q", "feature/restore")
+        self.keep("path-gone:legacy/")
+        self.switch("main")
+        self.assertEqual(self.status(), "active")
+
+    def test_a_rule_kept_before_this_check_has_no_commit_to_start_from(self):
+        self.branch("feature/shim", "src/shim/a.ts")
+        rec = {"until": {"kind": "path-gone", "value": "src/shim"}}
+        self.assertIn("only on another one", ending.waits(self.p.root, rec))
+        rec["until"]["value"] = "never/there"
+        self.assertIsNone(ending.waits(self.p.root, rec))
+
     def test_no_answer_from_git_ends_no_rule(self):
         self.commit("Add the adapter", "src/adapter.ts")
         self.keep("path-gone:src/adapter.ts")
