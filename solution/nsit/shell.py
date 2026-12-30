@@ -40,7 +40,8 @@ HEREDOC = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1([^\n]*)\n((?:.*
 # A backslash that ends a line joins the next one to it, but not in a comment and not when it is escaped itself.
 JOINED = re.compile(r"(\\[^\r\n])|\\\r?\n")
 QUOTED_OR_COMMENT = re.compile(r"""\\.|('[^']*'|"(?:\\.|[^"\\])*")|(?:^|(?<=[\s;&|()]))#[^\n]*""", re.S)
-SUBSHELL = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
+# A command in $( ) or backticks, or what tells whether the shell runs it: an escape, a quote, single-quoted text.
+SUBSHELL = re.compile(r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"|\$\(([^()]*)\)|`([^`]*)`""", re.S)
 # Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
 QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
                                r"""(\$\(\((?:[^()$'"\\;]|\$(?!\()|\((?:[^()$'"\\;]|\$(?!\())*\))*\)\))|([();<>|&]+)""", re.S)
@@ -48,7 +49,32 @@ OPERATOR = re.compile(r"&&|\|\||;;|\|&|&>>|&>|<<<|<<|<>|>>|>\||[<>]&|[();<>|&]")
 REDIRECT = re.compile(r"^[<>&]+$")
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 MAX_DEPTH = 4
+# gh's options that hold a text: the long ones anywhere, the short ones only where they mean it (-b is a branch in
+# `gh pr checkout -b`), also behind a switch (`-dt`) or with the text attached.
+GH_TEXT = {"--title", "--body", "--subject", "--notes"}
+GH_GROUPS = {"pr", "issue", "release"}
+GH_WRITES = {"create", "new", "edit", "comment", "review", "merge", "revert"}
+GH_SHORT = re.compile(r"(-[dfesw]*[tbn])(.*)", re.S)
 SHELL_TOOLS = ("Bash", "PowerShell")  # a rule for one shell's commands holds in the other too
+
+
+def substitutions(text):
+    """(the text with an `x` for each command in $( ) or backticks, those commands). In single quotes, or behind a
+    backslash, they are only text; in double quotes the shell runs them."""
+    out, inner, at, pos, double = [], [], 0, 0, False
+    while True:
+        m = SUBSHELL.search(text, pos)
+        if m is None:
+            return "".join(out) + text[at:], inner
+        pos = m.end()
+        if m.group(0) == '"':
+            double = not double
+        elif m.group(0)[0] == "'" or m.group(0)[:2] == "$'":
+            pos = m.start() + 1 if double else pos  # an apostrophe in double quotes opens nothing
+        elif m.group(0)[0] != "\\":
+            inner.append(m.group(1) if m.group(1) is not None else m.group(2))
+            out += [text[at:m.start()], " x "]
+            at = pos
 
 
 def split(text):
@@ -187,14 +213,14 @@ def simple_commands(command, _depth=0, both=False, _bodies=None):
     if _depth > MAX_DEPTH:
         return None
     bodies = {} if _bodies is None else _bodies
-    text = lines(command, bodies)
+    text, nested = substitutions(lines(command, bodies))
     inner = []
-    for m in SUBSHELL.finditer(text):
-        found = simple_commands(m.group(1) if m.group(1) is not None else m.group(2), _depth + 1, both, bodies)
+    for one in nested:
+        found = simple_commands(one, _depth + 1, both, bodies)
         if found is None:
             return None
         inner += found
-    text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
+    text = text.replace("\n", " ; ")
     try:
         tokens = split(text)
     except ValueError:  # an unclosed quote: the shell itself wouldn't run it as written
@@ -276,7 +302,32 @@ def _data_left_out(program, args):
             return args[:i] + _without_message(args[i:])
         if sub == "grep":
             return args[:i + 1] + _without_pattern(args[i + 1:])
+        if sub == "log":
+            return _without_text(args, {"--grep"})
+    if program == "gh":
+        where = next((i for i, a in enumerate(args) if a in GH_GROUPS), None)
+        short = GH_SHORT if where is not None and GH_WRITES & set(args[where + 1:where + 2]) else None
+        return _without_text(args, GH_TEXT, short)
     return args
+
+
+def _without_text(args, names, short=None):
+    """The arguments with each of these options left without its value."""
+    out, skip = [], False
+    for a in args:
+        if skip:
+            skip = False
+            continue
+        name, inline, _ = a.partition("=")
+        m = short.fullmatch(a) if short else None
+        if name in names:
+            skip = not inline
+            a = name + inline
+        elif m:
+            skip = not m.group(2)
+            a = m.group(1)
+        out.append(a)
+    return out
 
 
 def _without_message(args):
@@ -347,11 +398,11 @@ def written(command, base="", _depth=0, _bodies=None):
     if _depth > MAX_DEPTH:
         return []
     bodies = {} if _bodies is None else _bodies
-    text = lines(command, bodies)
+    text, nested = substitutions(lines(command, bodies))
     found = []
-    for m in SUBSHELL.finditer(text):
-        found += written(m.group(1) if m.group(1) is not None else m.group(2), base, _depth + 1, bodies)
-    text = SUBSHELL.sub(" x ", text).replace("\n", " ; ")
+    for one in nested:
+        found += written(one, base, _depth + 1, bodies)
+    text = text.replace("\n", " ; ")
     try:
         tokens = split(text)
     except ValueError:  # it can't be read: when it writes at all, any path it names may be the one
