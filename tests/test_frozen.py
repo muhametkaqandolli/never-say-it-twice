@@ -76,6 +76,16 @@ class EveryChangeIsStopped(Case):
                         self.assertIn("the redesign rewrites it", out["permissionDecisionReason"])
                 self.assertFree(self.edit("src/api.js"))
 
+    def test_these_files_are_the_ones_in_the_paths(self):
+        for text in ("Leave these files alone", "Don't touch these files", "Don't modify these"):
+            with self.subTest(text):
+                self.tearDown()
+                self.setUp()
+                self.add("add", "--rule", text, "--paths", "src/billing/**")
+                for _ in range(3):
+                    self.assertBlocked(self.edit())
+                self.assertFree(self.edit("src/api.js"))
+
     def test_a_new_file_there_is_a_change_too(self):
         self.add(*(LEAVE + ["--paths", "src/billing/**"]))
         for _ in range(2):
@@ -169,6 +179,20 @@ class WhichRules(unittest.TestCase):
                 self.assertTrue(FZ.leaves_alone(text, BILLING))
         self.assertTrue(FZ.leaves_alone("Leave the public booking page alone.", ["src/pages/PublicBookingPage.tsx"]))
         self.assertTrue(FZ.leaves_alone("Do not edit i18n.ts on master.", ["src/lib/i18n.ts"]))
+
+    def test_these_names_the_files_or_starts_a_reason(self):
+        for text in ("Leave these files alone", "Leave these alone.", "Don't touch these files", "Don't modify these",
+                     "Hands off these files", "Do not edit any of these files", "Never change the code in these folders",
+                     "These files are off limits", "These must not be edited", "Don't touch these files, they are generated",
+                     "Don't touch these files because these are generated", "Leave these files alone until v2 ships",
+                     # a reason, as before
+                     "Don't edit src/billing these are generated", "Don't touch src/billing these generate the invoices"):
+            with self.subTest(text):
+                self.assertTrue(FZ.leaves_alone(text, BILLING))
+        for text in ("Don't change these values in src/billing", "Don't touch these tests", "Don't edit, these are generated",
+                     "Don't edit these files without a test", "Don't rename these functions", "Don't edit these are generated"):
+            with self.subTest(text):
+                self.assertFalse(FZ.leaves_alone(text, BILLING))
 
     def test_rules_that_rule_out_only_some_changes(self):
         for text in (
