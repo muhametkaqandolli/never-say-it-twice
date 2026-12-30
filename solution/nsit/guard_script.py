@@ -10,7 +10,8 @@ is the same file whatever the rules are: change the rules, not this file. It nee
 
 It checks two kinds of pattern: a path pattern on an Edit or Write rule (no change may touch a
 matching file) and a content pattern (no added line may match). A content pattern isn't looked for in
-the files that say the rules: CLAUDE.md, AGENTS.md, .claude/rules/ and the plugin's own. A pattern for
+the files that say the rules: CLAUDE.md, AGENTS.md, .claude/rules/, the plugin's own and the one the
+rule is kept in. A pattern for
 commands has nothing to match in a commit, so those rules are listed as not checked. Exit 1 when a rule is broken.
 """
 
@@ -202,7 +203,7 @@ def broken(checked, touched, added):
         if rule.get("content"):
             what = re.compile(rule["content"])
             for path in code:
-                if where and not where.search(path):
+                if path == rule.get("file") or where and not where.search(path):
                     continue
                 found += ["%s:%d  + %s" % (path, n, text.strip()[:120]) for n, text in added[path] if what.search(text)]
         else:

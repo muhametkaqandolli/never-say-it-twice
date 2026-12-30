@@ -1,8 +1,12 @@
 """A CLAUDE.md that imports the rules (`@AGENTS.md`): the plugin reads the imported files too."""
 
 import json
+import os
+import subprocess
+import sys
 import time
 import unittest
+from unittest import mock
 
 from tests.helpers import Project, git
 from tests.test_other_repos import link
@@ -75,6 +79,40 @@ class ImportedFiles(unittest.TestCase):
         other = self.project()
         path = other.path("AGENTS.md").replace("\\", "/")
         self.assertEqual(self.found("@%s\n@../x.md\n" % path), ["CLAUDE.md"])
+
+    def test_a_network_path_is_never_looked_up(self):
+        p = self.project("@//files.invalid/share/x.md\n@AGENTS.md\n")
+        real, asked = os.path.realpath, []
+
+        def realpath(path, **how):
+            if "files.invalid" in str(path):
+                asked.append(path)
+                return str(path)
+            return real(path, **how)
+        with mock.patch("os.path.realpath", realpath):
+            self.assertEqual(P.instruction_files(p.root), ["CLAUDE.md", "AGENTS.md"])
+        self.assertEqual(asked, [])
+
+    def test_a_rule_kept_in_an_imported_file_does_not_break_itself(self):
+        p = self.project("@docs/style.md\n", {"docs/style.md": "- Never use console.log in the app.\n- Use tabs.\n"})
+        code, out, err = p.run("replace", "docs/style.md:1", "--rule", "Never use console.log in the app", "--why", "it leaks",
+                               "--tool", "Edit", "--content", r"console\.log")
+        self.assertEqual(code, 0, out + err)
+        p.run("guard")
+
+        def guard():
+            git(p.root, "add", "-A")
+            return subprocess.run([sys.executable, p.path(".claude/never-say-it-twice/guard.py")], cwd=p.root,
+                                  capture_output=True, text=True)
+
+        def edit(path):
+            return p.hook("PreToolUse", tool_name="Edit", session_id="s", tool_input={
+                "file_path": p.path(path), "old_string": "- Use tabs.", "new_string": "- Use tabs, and no console.log."})
+        self.assertEqual(guard().returncode, 0, guard().stderr)
+        self.assertFalse(edit("docs/style.md"))
+        p.write("docs/other.md", "- Use tabs, and no console.log.\n")  # any other file is still checked
+        self.assertEqual(guard().returncode, 1)
+        self.assertIn("console.log", str(edit("docs/other.md")))
 
     def test_an_import_written_during_the_run_is_seen(self):
         p = self.project("# Top\n")

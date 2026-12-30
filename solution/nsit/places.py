@@ -350,8 +350,12 @@ def _imported(root, by, target):
     if target.startswith("~") or "\0" in target:  # a zero byte: the file isn't UTF-8
         return None
     top, target = os.path.realpath(root), target.split("#")[0]
+    inside = tuple(os.path.normcase(t) + os.sep for t in (os.path.abspath(root), top))
     for name in (target, target.rstrip(".,;:!?)")):
-        path = os.path.realpath(os.path.join(root, os.path.dirname(by), name))
+        path = os.path.abspath(os.path.join(root, os.path.dirname(by), name))
+        if not os.path.normcase(path).startswith(inside):  # before the disk is asked: it may be another machine's
+            continue
+        path = os.path.realpath(path)
         if not path.startswith(top + os.sep) or not os.path.isfile(path):
             continue
         rel = os.path.relpath(path, top).replace(os.sep, "/")
