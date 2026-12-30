@@ -118,17 +118,10 @@ def _steps(files, lines):
     return out
 
 
-def _md_folder(path):
-    """The folder a CLAUDE.md speaks for ("" at the top), or None for any other kind of file."""
-    if path.startswith(".claude/") or path.rsplit("/", 1)[-1] not in ("CLAUDE.md", "CLAUDE.local.md"):
-        return None
-    return path.rpartition("/")[0]
-
-
-def _apart(a_file, b_file):
-    """Lines in the CLAUDE.md files of two sibling folders never load together: packages/a and packages/b
-    may each use their own test runner, and each may describe itself in the same words."""
-    da, db = _md_folder(a_file), _md_folder(b_file)
+def _apart(folders, a_file, b_file):
+    """Lines in the CLAUDE.md files of two sibling folders, or in what those import, never load together: packages/a
+    and packages/b may each use their own test runner, and each may describe itself in the same words."""
+    da, db = folders.get(a_file), folders.get(b_file)
     if not da or not db:
         return False
     return da != db and not da.startswith(db + "/") and not db.startswith(da + "/")
@@ -191,10 +184,11 @@ def scan(root, files, index, everything=True):
     toks = [S.tokens(line[1]) for line in lines]          # each line read once, so a long file stays quick
     stances = [_stances(line[1]) for line in lines]
     steps = _steps(files, lines)
+    folders = P.loaded_for(root)
     clashes, dups, dropped = [], [], set()
     for i, j in itertools.combinations(range(len(lines)), 2):
         a, b = lines[i], lines[j]
-        if a[0] == b[0] or _apart(a[2], b[2]):
+        if a[0] == b[0] or _apart(folders, a[2], b[2]):
             continue
         clash = _opposed(stances[i], stances[j])
         if clash:

@@ -9,6 +9,7 @@ What the plugin does not do, or does only partly. The README lists the main ones
 - The first break of a non-destructive rule still goes through, with a reminder.
 - A moved file is held only when an instruction names it and the scan found the move. A path built inside a script (`python build.py`) is not seen.
 - Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
+- Of the files a CLAUDE.md imports with `@`, only markdown files inside the project are read, up to four imports deep, as Claude Code does. A `README.md`, files in `node_modules` and the like, and files outside the project are not: a tidy-up must not take lines out of those.
 - nsit writes only UTF-8. A CLAUDE.md saved in another encoding (Latin-1, UTF-16) is left as it is: `nsit` says so, exits with 2 and changes nothing until the file is saved as UTF-8. The hooks still count and block breaks of a rule in it, but a rule in it whose end has come stays there until then.
 - The commit check is shared only if `.claude/` is committed. On a project whose git ignores `.claude/`, the script stays on the machine that wrote it, and `nsit guard` says so.
 - The commit check skips rules whose pattern is for commands. A path rule stops every commit touching its files, including a legitimate regeneration (`npx shadcn add`). `git commit --no-verify` lets that one through.

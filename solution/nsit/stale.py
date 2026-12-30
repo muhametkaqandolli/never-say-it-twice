@@ -1,6 +1,6 @@
 """Job 2, part two: notice when an instruction has gone stale because the code moved.
 
-Every instruction file is read: CLAUDE.md at any depth, a person's .claude/rules/ files, and every rule
+Every instruction file is read: CLAUDE.md at any depth and what it imports, a person's .claude/rules/ files, and every rule
 the plugin keeps (its text, reason, paths and anchors). From each line come the things it points at:
 backticked text, path-like words, package scripts (`npm run x`, `pnpm x`) and make targets.
 
