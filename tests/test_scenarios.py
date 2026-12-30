@@ -33,7 +33,7 @@ class Shape(unittest.TestCase):
         with open(os.path.join(ROOT, "scenarios", "config.json"), encoding="utf-8") as f:
             config = json.load(f)
         self.assertRegex(config["practice_commit"], r"^[0-9a-f]{7,40}$")
-        # Like Proxify's run: nothing approved in advance, and never the plugin's own calls.
+        # As for a new user: nothing approved in advance, and never the plugin's own calls.
         self.assertEqual(config["allowed_tools"], [])
         for tool in config["task_tools"]:  # a task's own file changes only: nothing that runs a command
             self.assertNotRegex(tool, r"nsit|Bash")

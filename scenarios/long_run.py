@@ -17,7 +17,7 @@ It passes only if all of this holds, besides each job's own checks:
   - nothing secret was kept (a prompt hands over a made-up key);
   - CLAUDE.md stays under 200 lines, and no session-start note is longer than 15 lines;
   - every rule the plugin kept says why, who, when, where it came from, and where it applies;
-  - a model reading what was kept, as the hackathon's grader does, rates every rule good on why,
+  - a model reading what was kept, rates every rule good on why,
     source and scope (one `claude -p` call with no plugin and no tools).
 
 Uses run.py's clone, session and transcript code. Results go to scenarios/results/long-STAMP/.

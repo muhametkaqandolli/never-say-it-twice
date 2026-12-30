@@ -3,6 +3,7 @@
 import ast
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,90 @@ class OwnCode(unittest.TestCase):
         for name in ("secrets=", "names="):
             pattern = next(x for x in read(".githooks", "pre-commit").splitlines() if x.startswith(name + "'"))
             self.assertIn(pattern[len(name):], read("check"))
+
+    def test_every_link_in_the_docs_leads_to_a_file(self):
+        pages = ["README.md"] + ["docs/" + f for f in os.listdir(os.path.join(ROOT, "docs")) if f.endswith(".md")]
+        for page in pages:
+            for target in re.findall(r"\]\(([^)\s]+)\)|(?:src|href)=\"([^\"]+)\"", re.sub(r"`[^`\n]*`", "", read(*page.split("/")))):
+                path = "".join(target).split("#")[0]
+                if path and "://" not in path:
+                    self.assertTrue(os.path.exists(os.path.join(ROOT, os.path.dirname(page), path)), "%s: %s" % (page, path))
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class Check(unittest.TestCase):
+    """./check in a small repo of its own."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="nsit-check-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        git(self.root, "init", "-q")
+        shutil.copy(os.path.join(ROOT, "check"), self.root)
+
+    def check(self, path, text):
+        with open(os.path.join(self.root, path), "w", encoding="utf-8") as f:
+            f.write(text)
+        env = dict(os.environ, PATH=os.pathsep.join(os.path.dirname(shutil.which(x)) for x in ("sh", "git")) + os.pathsep + "/usr/bin:/bin")
+        out = subprocess.run(["sh", "check"], cwd=self.root, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, universal_newlines=True)
+        return out.returncode, out.stdout
+
+    def test_a_clean_repo_passes(self):
+        code, said = self.check("notes.md", "hello\n")
+        self.assertEqual(code, 0, said)
+        self.assertIn("no secrets", said)
+
+    def test_a_secret_fails_and_is_not_printed(self):
+        for secret in ("gh" + "p_" + "a1B2" * 9, "sk-" + "ant-" + "a1B2" * 6, "AK" + "IA" + "A1B2" * 4,
+                       "postgres:" + "//app:hunter2" + "@db/x", "-----BEGIN " + "RSA PRIVATE KEY-----"):
+            with self.subTest(secret[:4]):
+                code, said = self.check("notes.md", "it is %s\n" % secret)
+                self.assertEqual(code, 1, said)
+                self.assertIn("notes.md", said)
+                self.assertNotIn(secret, said)
+
+    def test_a_secret_file_fails_by_its_name(self):
+        code, said = self.check(".env", "PASSWORD=hello\n")
+        self.assertEqual(code, 1, said)
+        self.assertIn(".env", said)
+        os.remove(os.path.join(self.root, ".env"))
+        self.assertIn("no secrets", self.check(".env.example", "PASSWORD=\n")[1])
+
+    def test_a_secret_in_a_committed_file_that_git_ignores_fails(self):
+        self.check(".gitignore", "results/\n")
+        os.mkdir(os.path.join(self.root, "results"))
+        code, said = self.check("results/run.json", "gh" + "p_" + "a1B2" * 9)
+        self.assertEqual(code, 0, said)
+        git(self.root, "add", "-f", "results/run.json")
+        code, said = self.check("notes.md", "hello\n")
+        self.assertEqual(code, 1, said)
+        self.assertIn("results/run.json", said)
+
+    def test_a_secret_file_fails_in_any_folder(self):
+        for path in ("caf\u00e9/.env", ".env.d/prod"):
+            with self.subTest(ascii(path)):
+                folder = os.path.join(self.root, os.path.dirname(path))
+                os.mkdir(folder)
+                code, said = self.check(path, "PASSWORD=hello\n")
+                shutil.rmtree(folder)
+                self.assertEqual(code, 1, ascii(said))
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class TryPlugin(unittest.TestCase):
+    def test_it_refuses_this_repo_and_a_missing_folder(self):
+        bin_dir = tempfile.mkdtemp(prefix="nsit-try-")
+        self.addCleanup(shutil.rmtree, bin_dir, ignore_errors=True)
+        with open(os.path.join(bin_dir, "claude"), "w", newline="\n") as f:
+            f.write("#!/bin/sh\necho started\n")
+        os.chmod(os.path.join(bin_dir, "claude"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        for folder, code in ((".", 2), ("docs", 2), ("no-such-folder", 2), (bin_dir, 0)):
+            with self.subTest(folder):
+                out = subprocess.run(["sh", "try-plugin", folder], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, universal_newlines=True)
+                self.assertEqual(out.returncode, code, out.stdout)
+                self.assertEqual("started" in out.stdout, code == 0, out.stdout)
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")

@@ -4,7 +4,7 @@ paths:
 nsit-id: "hooks-cli-use-python-standard-62m"
 who: "muhametkaqandolli"
 when: "2026-12-23T15:07Z"
-source: "file: docs/never-say-it-twice-design.md, Q4"
+source: "file: docs/design.md"
 status: "active"
 ---
 

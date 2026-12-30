@@ -120,7 +120,7 @@ class RandomLooking(unittest.TestCase):
             "Fetch data only through src/components/UserProfileCard.tsx and packages/api/src/routes/v2/users.",
             "Use @typescript-eslint/eslint-plugin with create-react-app-template-typescript.",
             "Never call UserProfileCardComponentWrapper from SCREAMING_SNAKE_CASE_CONSTANT_NAME code.",
-            "See https://github.com/proxify-hackathons/never-say-it-twice-starter for the kit.",
+            "See https://github.com/example-company/never-say-it-twice-starter for the kit.",
             "Commit 3f2a9c1b7d4e fixed it; run `pnpm test -- --runInBand` before pushing to main.",
             "Keep test_user_2024_fixture_data_v3 in sync with the schema.",
         ]

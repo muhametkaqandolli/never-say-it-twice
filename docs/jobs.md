@@ -1,6 +1,6 @@
 # The six jobs, in detail
 
-What the plugin does for each of the contest's six jobs, and the extensions beyond them. The README has the short version.
+What the plugin does for each of its six jobs, and the extensions beyond them. The README has the short version.
 
 [Back to the README](../README.md)
 

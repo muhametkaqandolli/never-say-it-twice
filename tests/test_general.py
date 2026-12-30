@@ -1,6 +1,6 @@
 """A convention said plainly, with no cue word, is drafted; an ordinary prompt with the same words is not.
 
-The contest's judges found it: "also, each new page gets a loading state" got no nudge.
+Found in review: "also, each new page gets a loading state" got no nudge.
 """
 
 import unittest

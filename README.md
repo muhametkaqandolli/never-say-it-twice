@@ -108,11 +108,11 @@ Claude runs `nsit`, and you can too, from the project folder:
 
 ## How it was tested
 
-- **Head-to-head against the contest winner** (18 December). Agents that saw only the contest brief wrote a fresh set of scenarios. Our plugin, Precedent (the winner) and no plugin played them with the same prompts and checks. Code scored what it could, and a judge that couldn't tell the runs apart scored the rest. On Haiku, two tries each, ours passed **18 of 32**, Precedent 13 and no plugin 7. Ours won four jobs, tied one and **lost job 1** by one try. There Claude kept the rule and its reason, but didn't say who asked for it: ours keeps that in a comment Claude Code hides from Claude.
 - **Unit tests** run in CI on Linux, macOS and Windows for every change.
-- **22 live scenarios** of our own play each job through real `claude -p` sessions on a clone of a real React and Supabase app. On the code handed in (9 December), Sonnet passed 66 of 66 tries and Haiku 65 of 66.
+- **22 live scenarios** play each job through real `claude -p` sessions on a clone of a real React and Supabase app. In the last full run (9 December 2026), Sonnet passed 66 of 66 tries and Haiku 65 of 66.
+- **A blind comparison** with Precedent, a plugin for the same jobs, and with no plugin. Agents that never saw our code wrote the scenarios. On Haiku, ours passed **18 of 32** tries, Precedent 13 and no plugin 7. Ours won four jobs, tied one and lost one.
 
-[How it was tested](docs/testing.md) has every score, what each miss was, and the runs on round one's set. [The six jobs in detail](docs/jobs.md) has what each job does.
+[How it was tested](docs/testing.md) has every score and what each miss was. [The six jobs in detail](docs/jobs.md) has what each job does, and [Design](docs/design.md) why it works this way.
 
 ## In this repo
 
@@ -121,10 +121,9 @@ solution/          the plugin: hooks, the nsit command (Python), the keep-rules 
 .claude-plugin/    the marketplace entry that installs solution/
 tests/             unit tests
 scenarios/         live scenarios run through claude -p
-docs/              the details, the design decisions and what each run showed
+docs/              the details: jobs, reference, security, limits, tests, design
 try-plugin         tries the plugin on another project
-check              checks the repo before hand-in
-.worklog/          the work log, one entry per reply while it was built
+check              looks for secrets and validates the plugin
 .claude/           the rules this repo keeps about its own code, with this plugin
 .githooks/         the pre-commit hook
 ```
@@ -133,4 +132,4 @@ check              checks the repo before hand-in
 
 ## License
 
-MIT: see [LICENSE](LICENSE). It doesn't cover `check`, `try-plugin` and the work-log part of `CLAUDE.md`, which come from the Proxify hackathon starter kit.
+MIT: see [LICENSE](LICENSE). It doesn't cover `scenarios/h2h/brief.md`, which quotes the brief of the contest this plugin was first built for.

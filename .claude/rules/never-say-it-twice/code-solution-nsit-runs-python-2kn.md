@@ -4,7 +4,7 @@ paths:
 nsit-id: "code-solution-nsit-runs-python-2kn"
 who: "muhametkaqandolli"
 when: "2026-12-23T15:07Z"
-source: "file: docs/never-say-it-twice-design.md, Q4"
+source: "file: docs/design.md"
 anchors: "solution/nsit"
 status: "active"
 ---

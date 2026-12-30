@@ -1,7 +1,7 @@
 """Secrets said the way people say them: in passing, in other languages, in a pasted command or link, with no
 "password is" next to them. And the ordinary sentences about logins, tokens and names that must stay whole.
 
-Every value here is made up. URLs with credentials are put together at runtime, because the kit's ./check greps
+Every value here is made up. URLs with credentials are put together at runtime, because ./check greps
 every file for them.
 """
 

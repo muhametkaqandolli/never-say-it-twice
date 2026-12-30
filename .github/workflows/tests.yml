@@ -41,7 +41,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          fetch-depth: 0  # ./check reads the history
+          fetch-depth: 0  # the rules check compares with the main branch
       - uses: actions/setup-python@v5
         if: matrix.python != ''
         with:
@@ -62,5 +62,5 @@ jobs:
         run: ${{ matrix.py }} .claude/never-say-it-twice/guard.py --range "origin/$BASE...HEAD"
       - name: Unit tests
         run: ${{ matrix.py }} -m unittest discover -s tests -t .
-      - name: The kit's hand-in check
+      - name: No secrets, and a valid plugin
         run: ./check

@@ -2,3 +2,4 @@ __pycache__/
 *.pyc
 scenarios/results/
 scenarios/h2h/results/
+scenarios/h2h/spend.jsonl

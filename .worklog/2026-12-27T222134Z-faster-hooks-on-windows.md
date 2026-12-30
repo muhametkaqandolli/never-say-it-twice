@@ -1,4 +1,0 @@
-- **Their words:** "Cut the delay"
-- **What I did:** I measured each part of a hook call on Windows and cut the ones that weren't needed. The launcher now starts Python once instead of twice and no other program; only a Python from the Microsoft Store's folder still gets a trial run. The secret filter and four other slow modules load only when a hook uses them. A hook around a tool call went from about 460 ms to 240 ms, a prompt from about 590 to 490. A test caught a mistake of mine on the way: a script path with only backslashes broke the launcher. All 481 unit tests pass on Windows. No live Claude session was run.
-- **Files changed:** solution/scripts/nsit-hook, solution/nsit/__main__.py, solution/nsit/enforce.py, solution/nsit/failures.py, solution/nsit/hooks.py, solution/nsit/redact.py, solution/nsit/rules.py, solution/nsit/util.py, tests/test_hooks.py, docs/security.md
-- **Where it stands:** pull request open; it needs CI and a review before the merge.
