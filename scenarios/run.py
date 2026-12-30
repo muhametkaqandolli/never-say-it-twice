@@ -9,7 +9,7 @@
 
 PATH is the practice repo (or set NSIT_PRACTICE_REPO). Each try clones it into the temp folder,
 resets it to config.json's commit, removes its remote (nothing can be pushed), and sets git's user
-to the scenario person. Nothing is approved in advance, the way Proxify runs a plugin (like ./try-plugin:
+to the scenario person. Nothing is approved in advance, as for a new user (like ./try-plugin:
 the plugin plus the project's own settings, no auto-approve), so an `nsit` call the plugin's own hook doesn't
 let through is refused here too, and nothing can install packages or reach a database. Only a scenario
 whose task must write project files (its "creates") gets config.json's task_tools (Edit, Write), standing

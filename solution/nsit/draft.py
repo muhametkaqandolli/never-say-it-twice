@@ -548,7 +548,7 @@ def outdated(sentence, candidates, most=2):
 
 
 # ---------- the old line a change may leave behind ----------
-# The contest's judges found it: "from now on, dates are saved in UTC" was kept beside "Store dates in local time",
+# Found in review: "from now on, dates are saved in UTC" was kept beside "Store dates in local time",
 # because one shared word is under the bar similar.py calls related. A sentence that says something is different from
 # now on gets the closest lines by any word they share, and Claude settles which one it replaces.
 

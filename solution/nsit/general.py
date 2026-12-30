@@ -1,6 +1,6 @@
 """A convention said plainly: "forms validate on blur", "each new page gets a loading state".
 
-The contest's judges found that a convention with no cue word ("always", "from now on") was not noticed. Those
+A review found that a convention with no cue word ("always", "from now on") was not noticed. Those
 sentences share a shape, not words: a general subject (each page, all handlers, a bare plural like "log lines", or a
 word like "code") and a verb in the present. What must stay quiet shares some of it, and differs in one of these:
 - it is about one thing: "the export button", "this page", "all the avatars";

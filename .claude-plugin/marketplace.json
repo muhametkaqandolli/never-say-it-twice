@@ -1,6 +1,6 @@
 {
   "name": "never-say-it-twice",
-  "description": "One plugin: never-say-it-twice, a hackathon entry that learns a project as you work.",
+  "description": "never-say-it-twice, a plugin that learns your project as you work.",
   "owner": { "name": "muhametkaqandolli" },
   "plugins": [
     {

@@ -1,6 +1,6 @@
 """A prompt that changes how something is done names the old line it may replace, even with one word in common.
 
-The contest's judges found it: CLAUDE.md said "Store dates in local time", the person said "from now on, dates are
+Found in review: CLAUDE.md said "Store dates in local time", the person said "from now on, dates are
 saved in UTC", and both lines stayed. One shared word scored 0, so nobody was told about the old one.
 """
 

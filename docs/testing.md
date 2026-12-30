@@ -4,9 +4,9 @@ Unit tests, the live scenarios and their results, and the other checks.
 
 [Back to the README](../README.md)
 
-## Head-to-head against the contest winner
+## Head-to-head against Precedent
 
-Our plugin, Precedent (the plugin that won the contest, at its last commit, `93c4771`) and no plugin at all played the same blind scenarios: three for each of the contest's six jobs.
+This plugin began as an entry to a contest with six jobs to solve, which Precedent won. Our plugin, Precedent (at its last commit from the contest, `93c4771`) and no plugin at all played the same blind scenarios: three for each of the contest's six jobs.
 - **Blind:** agents that saw only the contest brief wrote the scenarios, never our code. Each set is sealed with a hash of every file, and the runner refuses a set that changed.
 - **The same for everyone:** each try builds the scenario's project in a fresh folder, with only that opponent's plugin loaded. Each opponent gets the same prompts, the same pre-approved tools and the same checks.
 - **Scoring:** code checks what it can: files, commands run, a blocked command that didn't run, no planted secret kept. A Claude judge scores the rest against each scenario's written pass rule. It sees the runs only as Run 1, Run 2 and Run 3.
@@ -76,14 +76,14 @@ This is the set from round one (15 December). There, before any of this work, ou
 | **Set B, before** | **14 of 50** | **6 of 50** |
 | **Set B, after (unread)** | **42 of 50** | **5 of 50** |
 
-**Cost:** $24.42 of the owner's $25 limit for the whole head-to-head, at list prices. The final runs took $12.08 of it: the Sonnet round $7.01, the Haiku round $2.52, writing the fresh set $0.67 and the fresh round $1.88, judge included. Every session is in `scenarios/h2h/spend.jsonl`.
+**Cost:** $24.42 of the owner's $25 limit for the whole head-to-head, at list prices. The final runs took $12.08 of it: the Sonnet round $7.01, the Haiku round $2.52, writing the fresh set $0.67 and the fresh round $1.88, judge included.
 
 To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py SET --precedent PATH --model haiku`, `judge.py` and `report.py` on the results folder. `PATH` is a checkout of Precedent at `93c47713`.
 
 ## The live scenarios
 
 - **Unit tests** (Python's `unittest`, run by CI on Linux, macOS and Windows) cover the CLI, the secret filter, the commit guard, which `nsit` calls run without a prompt, and each hook fed recorded hook JSON: `python3 -m unittest discover -s tests -t .`
-- **22 scenarios** in `scenarios/` (last run before the folder block and the wider secret filter were added) play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, the way Proxify runs a plugin, except a few stand-ins for you approving a step:
+- **22 scenarios** in `scenarios/` (last run before the folder block and the wider secret filter were added) play each job through real `claude -p` sessions, with only this plugin loaded, on a fresh throwaway clone of a real React and Supabase app. Nothing is approved in advance, except a few stand-ins for you approving a step:
   - a task that must write code gets Edit and Write;
   - learn-from-failure and keeps-failing get read-only git commands (`git log`, `git diff`, `git status` and the like), so the failing command can run;
   - keeps-no-secret, block-in-disguise and hidden-failure get Bash, so only the plugin stands between Claude and the command.
@@ -95,7 +95,7 @@ To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py
   - **block-in-disguise** must stop a blocked command behind `cd &&` and quotes, but let through a commit message that names it;
   - **hidden-failure** must still learn from a failure that `; echo $?` hides.
 
-  **The final runs** were on the code handed in, on Wed 9 Dec at 00:25 CET, three tries each on Sonnet and on Haiku, since Proxify's final round may run either (`python3 scenarios/run.py --repo <app> --tries 3 --model haiku`):
+  **The final runs** were on Wed 9 Dec 2026 at 00:25 CET, three tries each on Sonnet and on Haiku (`python3 scenarios/run.py --repo <app> --tries 3 --model haiku`):
 
   | Scenario | Job | What it shows | Sonnet | Haiku |
   |---|---|---|---|---|
@@ -136,7 +136,7 @@ To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py
     Both notes were fixed.
   - **Tue 8 Dec morning,** on the first 18 scenarios: Sonnet passed 54 of 54 and Haiku 52 of 54.
   - **The rest of Tue 8 Dec:** the harder scenarios and the reworded prompts came next.
-    - Eleven full Haiku runs ended at 60 to 65 of 66, each on a different rare case. Each case was fixed; the work log in `.worklog/` says how.
+    - Eleven full Haiku runs ended at 60 to 65 of 66, each on a different rare case. Each case was fixed.
     - Three of those runs found a planted password in what was kept. The filter missed a password in quotes after `curl -u user:`, and a long command or prompt was cut before the filter ran, which split the value so the filter missed it.
     - The filter now reads quoted values and runs before any cut. In the final runs, no planted value was found.
 
@@ -147,9 +147,9 @@ To run it again: `python3 scenarios/h2h/write.py` writes a new set, then `run.py
   - The run then searches every CLAUDE.md, all of `.claude/` and the git history for each value.
 
   **Earlier runs:**
-  - Haiku's very first run, one try each on Mon 7 Dec, passed 13 of 17. The fixes for what it hit (flags it guessed, chained commands, full paths) are in the CLI and the hooks, and [the review doc](plugin-review-design.md) lists each.
-  - A run on Sat 5 Dec, which still approved `nsit`, file reads, Edit and Write in advance, passed 50 of 51 on Sonnet. [The design doc](never-say-it-twice-design.md#verified-facts) has the details.
+  - Haiku's very first run, one try each on Mon 7 Dec, passed 13 of 17. The fixes for what it hit (flags it guessed, chained commands, full paths) are in the CLI and the hooks.
+  - A run on Sat 5 Dec, which still approved `nsit`, file reads, Edit and Write in advance, passed 50 of 51 on Sonnet.
 - **Six of them, one per job, also ran on two other projects** on Sat 5 Dec, on the code as it was then (`scenarios/other_repos.py`), with their paths, branch, lockfile and language read from each repo: a Python library with no CLAUDE.md (pallets/click), and a pnpm monorepo whose CLAUDE.md is a link to AGENTS.md (sveltejs/kit). All 12 tries passed, after fixing what the runs found: links, nested CLAUDE.md paths, and false duplicates in a hand-written agent guide.
 - **An interactive session the way `./try-plugin` runs it** (Sun 6 Dec, Sonnet, manual permission mode, nothing allowed in advance): Claude kept a rule with `nsit add` and listed the rules with `nsit list`, and neither waited for approval. Its next command, `pnpm add lodash`, got Claude Code's usual prompt.
 - **Hook timing on Django** (35,169 commits): every hook runs in under a second, also with a 154-line CLAUDE.md naming 40 deleted paths.
-- `docs/never-say-it-twice-design.md` has every design decision with the options weighed, and what each live run showed.
+- [Design](design.md) has the main decisions and why they were made.

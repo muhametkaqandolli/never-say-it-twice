@@ -3,6 +3,7 @@
 import ast
 import glob
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -36,6 +37,54 @@ class OwnCode(unittest.TestCase):
         for name in ("secrets=", "names="):
             pattern = next(x for x in read(".githooks", "pre-commit").splitlines() if x.startswith(name + "'"))
             self.assertIn(pattern[len(name):], read("check"))
+
+    def test_every_link_in_the_docs_leads_to_a_file(self):
+        pages = ["README.md"] + ["docs/" + f for f in os.listdir(os.path.join(ROOT, "docs")) if f.endswith(".md")]
+        for page in pages:
+            for target in re.findall(r"\]\(([^)\s]+)\)|(?:src|href)=\"([^\"]+)\"", re.sub(r"`[^`\n]*`", "", read(*page.split("/")))):
+                path = "".join(target).split("#")[0]
+                if path and "://" not in path:
+                    self.assertTrue(os.path.exists(os.path.join(ROOT, os.path.dirname(page), path)), "%s: %s" % (page, path))
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class Check(unittest.TestCase):
+    """./check in a small repo of its own."""
+
+    def setUp(self):
+        self.root = tempfile.mkdtemp(prefix="nsit-check-")
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        git(self.root, "init", "-q")
+        shutil.copy(os.path.join(ROOT, "check"), self.root)
+
+    def check(self, path, text):
+        with open(os.path.join(self.root, path), "w", encoding="utf-8") as f:
+            f.write(text)
+        env = dict(os.environ, PATH=os.pathsep.join(os.path.dirname(shutil.which(x)) for x in ("sh", "git")) + os.pathsep + "/usr/bin:/bin")
+        out = subprocess.run(["sh", "check"], cwd=self.root, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, universal_newlines=True)
+        return out.returncode, out.stdout
+
+    def test_a_clean_repo_passes(self):
+        code, said = self.check("notes.md", "hello\n")
+        self.assertEqual(code, 0, said)
+        self.assertIn("no secrets", said)
+
+    def test_a_secret_fails_and_is_not_printed(self):
+        for secret in ("gh" + "p_" + "a1B2" * 9, "sk-" + "ant-" + "a1B2" * 6, "AK" + "IA" + "A1B2" * 4,
+                       "postgres:" + "//app:hunter2" + "@db/x", "-----BEGIN " + "RSA PRIVATE KEY-----"):
+            with self.subTest(secret[:4]):
+                code, said = self.check("notes.md", "it is %s\n" % secret)
+                self.assertEqual(code, 1, said)
+                self.assertIn("notes.md", said)
+                self.assertNotIn(secret, said)
+
+    def test_a_secret_file_fails_by_its_name(self):
+        code, said = self.check(".env", "PASSWORD=hello\n")
+        self.assertEqual(code, 1, said)
+        self.assertIn(".env", said)
+        os.remove(os.path.join(self.root, ".env"))
+        self.assertIn("no secrets", self.check(".env.example", "PASSWORD=\n")[1])
 
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")

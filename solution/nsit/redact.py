@@ -18,7 +18,7 @@ from urllib.parse import unquote
 from . import spoken
 from .util import PLACEHOLDER, walk
 
-# Known token shapes. A superset of the patterns the hackathon kit's ./check greps for.
+# Known token shapes. A superset of the patterns this repo's ./check greps for.
 TOKEN_PATTERNS = [
     re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|\Z)", re.S),
     re.compile(r"\bsk-(?:ant-)?[A-Za-z0-9_\-]{16,}"),                 # Anthropic, OpenAI

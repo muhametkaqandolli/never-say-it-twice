@@ -1,4 +1,0 @@
-- **Their words:** "So this repo https://github.com/muhametkaqandolli/never-say-it-twice/ is in this path C:\proxify-hackathon\nsit-tidy-false-matches?", "commit it and open the PR"
-- **What I did:** I explained which folders are worktrees of this repo. Then I committed the wrapped-lines fix to push it and open a pull request.
-- **Files changed:** none besides this entry
-- **Where it stands:** waiting for CI, the `/code-review` this repo asks for before a merge, and their go-ahead to merge.

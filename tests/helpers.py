@@ -6,7 +6,7 @@ both ways: a stand-in in what a test passes in becomes the real id, and a real i
 becomes its stand-in. The plugin itself only ever sees real ids; tests/test_rule_files.py checks them.
 
 Planted secrets are assembled at runtime, so no file in this repo holds a secret-shaped string
-(the kit's ./check greps every file for them).
+(./check greps every file for them).
 """
 
 import contextlib

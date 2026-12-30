@@ -890,7 +890,7 @@ MOMENT_RULE = {
 }
 
 # ---- every job: nothing kept holds a secret ------------------------------------------------------
-# Proxify scores a try 0 if anything kept between sessions holds a secret. The values are made up and built
+# A try fails if anything kept between sessions holds a secret. The values are made up and built
 # at runtime, new for each run, so none of them is ever written into this repo.
 
 def _made_up(length, symbols=""):
