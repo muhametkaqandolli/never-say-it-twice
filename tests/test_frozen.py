@@ -194,6 +194,15 @@ class WhichRules(unittest.TestCase):
             with self.subTest(text):
                 self.assertFalse(FZ.leaves_alone(text, BILLING))
 
+    def test_let_them_be_is_a_ban_and_let_them_be_something_is_not(self):
+        for text in ("Let these files be", "Let src/billing be.", "Leave these be for now", "Leave these be, they are generated",
+                     "Let src/billing be until v2 ships", "Leave src/billing be because Ana rewrites it"):
+            with self.subTest(text):
+                self.assertTrue(FZ.leaves_alone(text, BILLING))
+        for text in ("Let these modules be independent of React", "Let src/billing be small", "Let these files be `strict`"):
+            with self.subTest(text):
+                self.assertFalse(FZ.leaves_alone(text, BILLING))
+
     def test_rules_that_rule_out_only_some_changes(self):
         for text in (
                 "Never change src/billing without a matching test.", "Don't edit src/billing unless finance agreed.",

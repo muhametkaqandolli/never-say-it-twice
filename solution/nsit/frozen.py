@@ -25,7 +25,8 @@ BETWEEN = r"(?:\s+(?:ever|even|please|should|shall|may|must|can|is|are|to|be|get
 AFTER = [re.compile(p, re.I) for p in (
     r"\b" + NOT + BETWEEN + r"\s+" + VERB + r"\b(?P<files>.*)",
     r"\bno\s+(?:more\s+|new\s+|further\s+|other\s+)?(?:edits?|changes?|modifications?|commits?)\s+(?:to|in|on|under|inside|within)\b(?P<files>.*)",
-    r"\b(?:leave|keep|let)\b(?P<files>.*?)\b(?:alone|untouched|unchanged|unmodified|frozen|as\s+(?:it|they)\s+(?:is|are)|as[ -]is|be)\b",
+    r"\b(?:leave|keep|let)\b(?P<files>.*?)\b(?:alone|untouched|unchanged|unmodified|frozen|as\s+(?:it|they)\s+(?:is|are)|as[ -]is|"
+    r"be(?=\W*$|\s*[,;:()]|\s+(?:[—–-]|(?:because|since|as|for|at\s+all|right\s+now|now|today|yet|please)\b)))(?!\w)",  # not "be small"
     r"\bhands\s+off\b(?:\s+of\b)?(?P<files>.*)",
     r"\b(?:stay|keep)\s+(?:out\s+of|away\s+from|off)\b(?P<files>.*)",
     r"^\W*freeze\b(?P<files>.*)",
