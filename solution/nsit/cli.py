@@ -1338,7 +1338,7 @@ def _rule_flags(p, replace=False):
                    "after two breaks. The rule stays where it is")
     p.add_argument("--content", help="regex that catches a break in a line an edit adds (tool Edit; --pattern narrows the paths)")
     p.add_argument("--block-first", dest="block_first", action="store_true", help="block from the first break (destructive actions)")
-    p.add_argument("--file", help="instruction file for a project-wide rule (default CLAUDE.md)")
+    p.add_argument("--file", help="instruction file for a project-wide rule (default CLAUDE.md; a file in .claude/rules/ when the project has only an AGENTS.md)")
     p.add_argument("--json", help="read fields from a JSON object: - for stdin, or a file path")
 
 

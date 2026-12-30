@@ -3,7 +3,8 @@
 - inline: a list line in CLAUDE.md (or another instruction file), with a block HTML comment under it
   holding who, when and source. Claude Code strips block comments before Claude reads the file.
 - rules:  one file in .claude/rules/never-say-it-twice/ with a `paths:` field, so Claude Code loads
-  it only when Claude works with a matching file.
+  it only when Claude works with a matching file. A project-wide rule goes there too, without that
+  field (so it loads in every session), when a new CLAUDE.md would switch off the project's AGENTS.md.
 - store:  one file in .claude/never-say-it-twice/store/. Claude Code never loads it; the plugin's
   hooks inject it when its prompt words or tool pattern match.
 
@@ -147,7 +148,7 @@ def applies_text(rec):
     says the same with paths: or triggers:, so a reader sees the scope of every rule where it is written."""
     path = (rec.get("file") or "CLAUDE.md").replace(os.sep, "/")
     folder = os.path.dirname(path).strip("/")
-    if folder in ("", "."):
+    if folder in ("", ".", RULES_DIR):
         return "the whole project, in every session"
     if os.path.basename(path) not in CLAUDE_MDS:  # a file that a CLAUDE.md imports, maybe one of another folder
         return "every session that loads %s" % path
@@ -217,7 +218,7 @@ def _jd(value):
 
 def render_file(rec, kind):
     lines = ["---"]
-    if kind == "rules":
+    if kind == "rules" and rec["scope"]["paths"]:  # an empty field could keep a project-wide rule from loading
         lines.append("paths:")
         lines += ["  - " + _jd(p) for p in rec["scope"]["paths"]]
     lines.append("nsit-id: " + _jd(rec["id"]))
@@ -247,10 +248,12 @@ def store_body(rec):
 # ---------- finding things ----------
 
 def claude_md_target(files):
+    """The CLAUDE.md for project-wide rules, or None when creating one would switch off an AGENTS.md: Claude Code
+    reads those, in subfolders too, only while the project has no CLAUDE.md."""
     for cand in ("CLAUDE.md", ".claude/CLAUDE.md"):
         if files.exists(cand):
             return cand
-    return "CLAUDE.md"
+    return None if any(os.path.basename(f) == "AGENTS.md" for f in _claude_mds(files.root)) else "CLAUDE.md"
 
 
 def find_comment(lines, rec):
@@ -368,7 +371,8 @@ def _imported(root, by, target):
 
 
 def loaded_for(root):
-    """{file: the folder it is loaded for ("" is the whole project)} for each CLAUDE.md and what it imports."""
+    """{file: the folder it is loaded for ("" is the whole project)} for each CLAUDE.md, or AGENTS.md read in its
+    place, and what it imports."""
     return once_a_run(("loaded for", root), lambda: _loaded_for(root, _claude_mds(root)))
 
 
@@ -398,26 +402,33 @@ def _loaded_for(root, claude_mds):
 
 
 def instruction_files(root):
-    """Every instruction file a person might have written: CLAUDE.md at any depth, the markdown files in the project
-    that it imports (`@AGENTS.md`), and .claude/rules/."""
+    """Every instruction file a person might have written: CLAUDE.md at any depth (or AGENTS.md, where Claude Code
+    reads that instead), the markdown files in the project that it imports (`@AGENTS.md`), and .claude/rules/."""
     found = list(loaded_for(root))
     return found + [f for f in _rules_files(root) if f not in found]
 
 
 def _claude_mds(root):
+    """Every CLAUDE.md, and every AGENTS.md that Claude Code reads by itself: while the project has no CLAUDE.md, and
+    in a subfolder that has none of its own. A CLAUDE.local.md at the top switches them off too, but only for the
+    person whose it is, so they still count as the project's."""
     found = []
     for cand in CLAUDE_MDS + (".claude/CLAUDE.md",):
         if os.path.isfile(os.path.join(root, cand)):
             found.append(cand)
+    agents = "CLAUDE.md" not in found and ".claude/CLAUDE.md" not in found
+    if agents:
+        found += [f for f in ("AGENTS.md", ".claude/AGENTS.md") if os.path.isfile(os.path.join(root, f))]
     base = root.rstrip(os.sep).count(os.sep)
     for dirpath, dirnames, filenames in walk(root):
         depth = dirpath.rstrip(os.sep).count(os.sep) - base
         dirnames[:] = [] if depth >= 5 else sorted(d for d in dirnames if d not in PRUNE and d != ".claude")
         if dirpath == root:
             continue
-        for name in CLAUDE_MDS:
-            if name in filenames:
-                found.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+        names = [name for name in CLAUDE_MDS if name in filenames]
+        if agents and not names and "AGENTS.md" in filenames and not os.path.isfile(os.path.join(dirpath, ".claude", "CLAUDE.md")):
+            names = ["AGENTS.md"]
+        found += [os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/") for name in names]
     return found
 
 
@@ -578,8 +589,10 @@ def blame(root, relpath, lineno):
 def place(files, rec, target=None):
     """Write a new rule where its scope says. Sets rec place and file. Returns the changes."""
     scope = rec["scope"]
-    if scope["paths"] or scope["words"] or scope["tools"]:
-        kind = "rules" if scope["paths"] and not (scope["words"] or scope["tools"]) else "store"
+    scoped = scope["paths"] or scope["words"] or scope["tools"]
+    path = None if scoped else target or claude_md_target(files)
+    if not path:
+        kind = "store" if scope["words"] or scope["tools"] else "rules"
         folder = RULES_DIR if kind == "rules" else STORE_DIR
         # an id already holds a few of the rule's words; one from before rule files (r7) gets them added
         path = "%s/%s%s.md" % (folder, rec["id"], "-" + slugify(rec["text"]) if R.OLD_ID.fullmatch(rec["id"]) else "")
@@ -587,14 +600,25 @@ def place(files, rec, target=None):
         text = render_file(rec, kind)
         files.write(path, text)
         return [Change(path, "created", [], text.splitlines())]
-    path = target or claude_md_target(files)
     rec["place"], rec["file"] = "inline", path
     return [_insert_inline(files, path, [rule_line(rec), comment_line(rec)])]
+
+
+def _agents_import(files, path):
+    """The line a new CLAUDE.md starts with, so that the AGENTS.md it takes the place of still loads."""
+    folder, name = os.path.split(path)
+    up = "../" if os.path.basename(folder) == ".claude" else ""
+    beside = (os.path.dirname(folder) if up else folder) + "/AGENTS.md"
+    if name in CLAUDE_MDS and not files.exists(path) and files.exists(beside.lstrip("/")):
+        return ["@%sAGENTS.md" % up]
+    return []
 
 
 def _insert_inline(files, path, new_lines):
     text = files.read(path)
     lines, nl = _split(text)
+    imports = _agents_import(files, path)
+    lines += imports
     head = next((i for i, l in enumerate(lines) if l.strip() == SECTION), None)
     if head is None:
         while lines and not lines[-1].strip():
@@ -617,7 +641,7 @@ def _insert_inline(files, path, new_lines):
         if after < len(lines) and lines[after].strip():
             lines.insert(after, "")
     files.write(path, _join(lines, nl))
-    return Change(path, "added" if text else "created", [], new_lines)
+    return Change(path, "added" if text else "created", [], imports + new_lines)
 
 
 def unplace(files, rec):

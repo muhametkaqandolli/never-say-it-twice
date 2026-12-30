@@ -43,7 +43,7 @@ Each rule goes where Claude Code delivers it best:
 
 | Scope | Where it goes | When Claude sees it |
 |---|---|---|
-| Project-wide | `CLAUDE.md`, under `## Agreed rules` | every session |
+| Project-wide | `CLAUDE.md`, under `## Agreed rules` (with only an `AGENTS.md`: a file in `.claude/rules/`) | every session |
 | A folder (`--paths`) | `.claude/rules/never-say-it-twice/<id>.md` | when it works with a matching file |
 | A task (`--words release`) | the plugin's store | with a prompt that uses one of the words |
 | A moment (`--on 'Bash:git push'`) | the plugin's store | right before a matching tool call |

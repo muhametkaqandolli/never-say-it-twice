@@ -10,8 +10,8 @@ Everything the plugin keeps is inside your project.
 
 | Path | What it holds | Commit it? |
 |---|---|---|
-| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link | yes |
-| `.claude/rules/never-say-it-twice/<id>.md` | folder rules, with `paths:` | yes |
+| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link. A `CLAUDE.md` that `--file` creates next to an `AGENTS.md` starts by importing it | yes |
+| `.claude/rules/never-say-it-twice/<id>.md` | folder rules, with `paths:`. In a project that has an `AGENTS.md` and no `CLAUDE.md`, project-wide rules too, without `paths:`, so every session loads them: a new `CLAUDE.md` would stop Claude Code reading the `AGENTS.md` | yes |
 | `.claude/never-say-it-twice/store/<id>.md` | task and moment rules | yes |
 | `.claude/never-say-it-twice/records/<id>.json` | one file per rule: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`). There is no shared index, so rules kept on two branches merge without a conflict | yes |
 | `.claude/never-say-it-twice/archive.md` | retired, replaced, moved and updated rules, with when and why. Its `.gitattributes` gives it git's built-in union merge, so two branches' entries are both kept | yes |
