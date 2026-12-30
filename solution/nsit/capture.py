@@ -63,6 +63,16 @@ _CORRECTION = [re.compile(p, re.I) for p in CORRECTION]
 _WEAK = [re.compile(p, re.I) for p in WEAK]
 
 
+# Claude Code puts pasted text between tags with one id. The saved prompt is cut off, so the closing tag can be missing.
+PASTED = re.compile(r"<pasted_content\s+(id=[^>\s]+)\s*>.*?(?:</pasted_content\s+\1\s*>|\Z)|"
+                    r"<pasted_content>.*?</pasted_content>", re.S)
+
+
+def typed(prompt):
+    """The prompt without the text pasted into it: a log or a mail that says "always" is not the person's rule."""
+    return PASTED.sub(" ", prompt or "")
+
+
 def _first(patterns, text):
     for p in patterns:
         m = p.search(text)
@@ -72,10 +82,23 @@ def _first(patterns, text):
 
 
 def classify(prompt):
-    """{"strength": "strong"|"weak"|None, "cue": the words matched, "correction": bool}."""
+    """{"strength": "strong"|"weak"|None, "cue": the words matched, "correction": bool}.
+
+    A paste on its own, or passed on ("Ana messaged me this:"), may be a rule or a log: a cue in it is weak at most,
+    and "pasted" is then True."""
     text = prompt or ""
     if text.lstrip().startswith("/"):  # a slash command, not a statement
         return {"strength": None, "cue": None, "correction": False}
+    said = typed(text)
+    found = _read(said)
+    if not found["strength"] and said != text and (not said.strip() or relayed(said)):
+        cue = _read(text)["cue"]
+        if cue:
+            return {"strength": "weak", "cue": cue, "correction": False, "pasted": True}
+    return found
+
+
+def _read(text):
     text = NOT_A_CUE.sub(" ", THIS_TURN.sub(" ", text))
     correction = _first(_CORRECTION, text)
     said = QUESTION.sub(" ", text)  # "do we always run migrations first?" asks; it doesn't decide

@@ -18,6 +18,7 @@ import re
 from . import general as G
 from . import shell
 from . import similar as S
+from .capture import typed
 from .util import shown, walk
 
 # ---------- sentences ----------
@@ -30,8 +31,7 @@ _TRAIL = re.compile(r"\s*(?:,\s*)?\b(?:btw|by the way|fyi|please|pls)\b\s*[.!]*$
 
 
 def sentences(text):
-    text = re.sub(r"<pasted_content[^>]*>[\s\S]*?</pasted_content[^>]*>", " ", text or "")
-    return [s.strip() for s in _SPLIT.split(text) if s.strip()]
+    return [s.strip() for s in _SPLIT.split(typed(text)) if s.strip()]
 
 
 def bare(sentence):
