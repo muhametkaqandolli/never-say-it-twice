@@ -4,6 +4,7 @@ It is rewritten whenever a rule with a pattern changes, checks only what a commi
 pattern on an Edit rule, a content pattern), lists the rest, and runs as a pre-commit hook or in CI.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -13,6 +14,7 @@ from tests.helpers import Project, git
 
 from nsit import enforce as EN
 from nsit import guard as G
+from nsit import util
 
 GUARD = ".claude/never-say-it-twice/guard.py"
 FILES = {"CLAUDE.md": "# Shop\n", "src/app.ts": "export const x = 1;\nconsole.log('kept from before');\n",
@@ -120,6 +122,29 @@ class Commits(unittest.TestCase):
         code, out = run_guard(self.p, "--range", "HEAD~1...HEAD")
         self.assertEqual(code, 1)
         self.assertIn("src/new.ts:1  + console.log(1)", out)
+
+    def until(self, date):
+        """Give the rule on src/api/generated/ this end date, which `nsit add` refuses once it has passed."""
+        path = ".claude/never-say-it-twice/records/r1.json"
+        rec = json.loads(self.p.read(path))
+        rec["until"] = {"kind": "date", "value": date, "text": "until " + date}
+        self.p.write(path, json.dumps(rec))
+
+    def test_a_rule_whose_end_date_has_passed_stops_nothing(self):
+        self.until("2020-01-31")
+        self.stage("src/api/generated/client.ts", "// edited\n")
+        self.assertEqual(run_guard(self.p), (0, ""))
+        out = run_guard(self.p, "--list")[1]
+        self.assertIn('r1  its end date, 2020-01-31, has passed: "Never hand-edit the generated API client."', out)
+        self.stage("src/new.ts", "console.log(1)\n")  # the other rules still hold
+        self.assertEqual(run_guard(self.p)[0], 1)
+
+    def test_a_rule_holds_through_its_end_date(self):
+        self.stage("src/api/generated/client.ts", "// edited\n")
+        for date in (util.today(), "2999-12-31", None, "soon"):  # an end it can't read ends nothing
+            with self.subTest(date=date):
+                self.until(date or "")
+                self.assertEqual(run_guard(self.p)[0], 1)
 
     def test_runs_from_any_folder(self):
         self.stage("src/api/generated/client.ts", "// edited\n")
