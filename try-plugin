@@ -2,7 +2,7 @@
 # ./try-plugin <project folder> [claude options]
 # Starts Claude Code in another project with the plugin from this clone, and nothing of your own setup: no personal
 # CLAUDE.md, settings, plugins, memory or claude.ai connectors. What you see is then the plugin's own work.
-plugin=$(CDPATH= cd -- "$(dirname -- "$0")/solution" && pwd) || exit 1
+repo=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd) || exit 1
 if [ ! -d "${1:-}" ]; then
   echo "Usage: ./try-plugin <project folder> [claude options]" >&2
   exit 2
@@ -13,7 +13,11 @@ if ! command -v claude >/dev/null 2>&1; then
 fi
 cd -- "$1" || exit 1
 shift
+case "$(pwd)/" in "$repo"/*)
+  echo "try-plugin: this is the plugin's own repo. Point it at another project." >&2
+  exit 2 ;;
+esac
 unset CLAUDE_CODE_PLUGIN_DIRS
 export CLAUDE_CODE_DISABLE_AUTO_MEMORY=1 ENABLE_CLAUDEAI_MCP_SERVERS=false
 # "project,local" leaves out your user settings and still reads the project's CLAUDE.md, where the plugin keeps rules.
-exec claude --setting-sources project,local --plugin-dir "$plugin" "$@"
+exec claude --setting-sources project,local --plugin-dir "$repo/solution" "$@"

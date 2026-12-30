@@ -86,6 +86,42 @@ class Check(unittest.TestCase):
         os.remove(os.path.join(self.root, ".env"))
         self.assertIn("no secrets", self.check(".env.example", "PASSWORD=\n")[1])
 
+    def test_a_secret_in_a_committed_file_that_git_ignores_fails(self):
+        self.check(".gitignore", "results/\n")
+        os.mkdir(os.path.join(self.root, "results"))
+        code, said = self.check("results/run.json", "gh" + "p_" + "a1B2" * 9)
+        self.assertEqual(code, 0, said)
+        git(self.root, "add", "-f", "results/run.json")
+        code, said = self.check("notes.md", "hello\n")
+        self.assertEqual(code, 1, said)
+        self.assertIn("results/run.json", said)
+
+    def test_a_secret_file_fails_in_any_folder(self):
+        for path in ("caf\u00e9/.env", ".env.d/prod"):
+            with self.subTest(ascii(path)):
+                folder = os.path.join(self.root, os.path.dirname(path))
+                os.mkdir(folder)
+                code, said = self.check(path, "PASSWORD=hello\n")
+                shutil.rmtree(folder)
+                self.assertEqual(code, 1, ascii(said))
+
+
+@unittest.skipUnless(shutil.which("sh"), "needs sh")
+class TryPlugin(unittest.TestCase):
+    def test_it_refuses_this_repo_and_a_missing_folder(self):
+        bin_dir = tempfile.mkdtemp(prefix="nsit-try-")
+        self.addCleanup(shutil.rmtree, bin_dir, ignore_errors=True)
+        with open(os.path.join(bin_dir, "claude"), "w", newline="\n") as f:
+            f.write("#!/bin/sh\necho started\n")
+        os.chmod(os.path.join(bin_dir, "claude"), 0o755)
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"])
+        for folder, code in ((".", 2), ("docs", 2), ("no-such-folder", 2), (bin_dir, 0)):
+            with self.subTest(folder):
+                out = subprocess.run(["sh", "try-plugin", folder], cwd=ROOT, env=env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.STDOUT, universal_newlines=True)
+                self.assertEqual(out.returncode, code, out.stdout)
+                self.assertEqual("started" in out.stdout, code == 0, out.stdout)
+
 
 @unittest.skipUnless(shutil.which("sh"), "needs sh")
 class PreCommit(unittest.TestCase):
