@@ -76,6 +76,7 @@ The hooks check at session start, and again after a merge, a tag or a move. Thei
 - `nsit enforce <id> --pattern '...'`: change only what a rule's pattern catches. It keeps the rule, its breaks and its block. Use `replace` only when the rule itself says something new.
 - `nsit guard --install`: only when the person asks for a commit or CI check. It writes `.claude/never-say-it-twice/guard.py` from the rules' path and content patterns, and a git pre-commit hook that runs it. The plugin keeps the script up to date as rules change.
 - `nsit retire <id or FILE:LINE> --reason "branch v2 was merged"`: the rule ended. It moves to the archive with the date and reason.
+- `nsit restore <id>`: a rule was retired by mistake, or applies again. It comes back with its id, breaks, who and when, so don't add it anew. `nsit list --all` shows the retired ones. It is refused while the rule's end is still met.
 - `nsit similar "<text>"`, `nsit list`, `nsit show <id>`.
 - `nsit report`: when the person asks which rules are kept and why, or for a page to put in a pull request or share with the team. `--out docs/rules.md` writes it to a markdown file in the project (never CLAUDE.md or AGENTS.md); `--all` adds the ended rules.
 

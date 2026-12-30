@@ -86,6 +86,7 @@ Claude runs these. You can too, from the project folder. `nsit --dry-run <comman
 | `nsit add --rule '...' --why '...' [scope] [--until ...] [--pattern ...]` | keep a new rule; stops on related rules |
 | `nsit replace <id or FILE:LINE> --rule '...'` | put a new rule in place of an old one. A rule reworded during a tidy-up keeps its who, when and source; a new decision takes its own prompt as the source |
 | `nsit retire <id or FILE:LINE> --reason '...'` | end a rule and archive it |
+| `nsit restore <id> [--reason '...']` | bring a retired rule back with its id, breaks, who, when and source. A `CLAUDE.md` rule goes back to its file, under the plugin's heading. Refused while its end is still met, and for a rule that was replaced |
 | `nsit update <id or FILE:LINE> --from X --to Y` | swap a reference that moved, in the rule's paths and patterns too |
 | `nsit move <id or FILE:LINE> --paths ... / --words ... / --on ...` | give a rule a narrower place |
 | `nsit break <id or FILE:LINE> --what '...' [--why '...']` | count a break, with the reason the person gave |
