@@ -54,6 +54,9 @@ echo "\\`npm install --force`"
 bash -c 'echo $(npm install --force)'
 echo $'it\'s' `npm install --force` 'b'
 eval 'x=`npm install --force`'
+bash -c "echo \`npm install --force\`"
+sudo bash -c "echo \"\$(npm install --force)\""
+eval "echo \$(npm install --force)"
 """.strip().splitlines()
 
 HEREDOC = "gh pr create --title x --body \"$(cat <<'EOF'\nIt's here: never `npm install --force`\nEOF\n)\""
@@ -84,6 +87,7 @@ class Mentions(unittest.TestCase):
         for command in RUNS:
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), shell.commands_of(command, both=True))
+        self.assertTrue(self.denied("bash <<EOF\necho \\`npm install --force\\`\nEOF"))
         for command in ("gh pr create --body 'x'; npm install --force", 'gh pr create --body "$(npm install --force)"'):
             with self.subTest(command=command, tool="PowerShell"):
                 self.assertTrue(self.denied(command, "PowerShell"))
@@ -110,7 +114,16 @@ class Mentions(unittest.TestCase):
 
     def test_a_path_a_text_mentions_is_not_written(self):
         self.assertEqual(shell.written("gh pr create --body 'then `rm src/a.js`'"), [])
+        self.assertEqual(shell.written("git commit -m 'then `rm src/a.js`' && echo '$(rm src/a.js)'"), [])
         self.assertEqual(shell.written('gh pr create --body "then `rm src/a.js`"'), [("src/a.js", True)])
+
+    def test_a_script_another_program_runs_is_still_read(self):
+        for form in ("find . -exec sh -c 'echo $(%s)' \\;", "ssh host 'echo `%s`'", 'ssh host "echo \\$(%s)"',
+                     "docker exec app sh -c 'echo $(%s)'", "trap 'echo $(%s)' EXIT", 'bash -c "echo \\`%s\\`"'):
+            with self.subTest(form=form):
+                self.assertTrue(shell.matches(r"^npm install --force", form % "npm install --force"))
+                self.assertIn(("src/a.js", True), shell.written(form % "rm src/a.js"))
+        self.assertIn(["node", "old.js"], moved._commands('bash -c "echo \\`node old.js\\`"', "Bash"))
 
 
 if __name__ == "__main__":

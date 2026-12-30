@@ -42,6 +42,7 @@ JOINED = re.compile(r"(\\[^\r\n])|\\\r?\n")
 QUOTED_OR_COMMENT = re.compile(r"""\\.|('[^']*'|"(?:\\.|[^"\\])*")|(?:^|(?<=[\s;&|()]))#[^\n]*""", re.S)
 # A command in $( ) or backticks, or what tells whether the shell runs it: an escape, a quote, single-quoted text.
 SUBSHELL = re.compile(r"""\\.|\$'(?:\\.|[^'\\])*'|'[^']*'|"|\$\(([^()]*)\)|`([^`]*)`""", re.S)
+RUN_LATER = re.compile(r"\$\(([^()]*)\)|`([^`]*)`")
 # Quoted or escaped text, a sum such as $((1+2)) (a number, no command), or a run of operators.
 QUOTED_SUM_OR_RUN = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|"""
                                r"""(\$\(\((?:[^()$'"\\;]|\$(?!\()|\((?:[^()$'"\\;]|\$(?!\())*\))*\)\))|([();<>|&]+)""", re.S)
@@ -75,6 +76,17 @@ def substitutions(text):
             inner.append(m.group(1) if m.group(1) is not None else m.group(2))
             out += [text[at:m.start()], " x "]
             at = pos
+
+
+def unescaped(script):
+    """A script as the shell that runs it gets it: `bash -c "x=\\$(date)"` hands on `x=$(date)`."""
+    return re.sub(r"\\([`$])", r"\1", script)
+
+
+def handed_on(args):
+    """The commands in $( ) or backticks in a command's words. The shell left them as text, but the program may run
+    them: `find -exec sh -c '...'`, `ssh host '...'`."""
+    return [a or b for word in args for a, b in RUN_LATER.findall(unescaped(word))]
 
 
 def split(text):
@@ -253,10 +265,16 @@ def _one(words, depth, both, bodies):
         return simple_commands(line[1], depth + 1, both)
     script = _script(args) if program in SHELLS else None
     if script is not None:
-        return simple_commands(bodies.get(script, script), depth + 1, both)
+        return simple_commands(unescaped(bodies.get(script, script)), depth + 1, both)
     if program == "eval":
-        return simple_commands(" ".join(args), depth + 1, both)
-    out = [" ".join([program] + _data_left_out(program, args))]
+        return simple_commands(unescaped(" ".join(args)), depth + 1, both)
+    kept = _data_left_out(program, args)
+    out = [" ".join([program] + kept)]
+    for one in handed_on(kept):
+        found = simple_commands(one, depth + 1, both)
+        if found is None:
+            return None
+        out += found
     return out + git_command(program, args) if both else out
 
 
@@ -433,10 +451,12 @@ def written(command, base="", _depth=0, _bodies=None):
                 found += written(line[1], base, _depth + 1)
         elif program in SHELLS and _script(args) is not None:
             script = _script(args)
-            found += written(bodies.get(script, script), base, _depth + 1)
+            found += written(unescaped(bodies.get(script, script)), base, _depth + 1)
         elif program == "eval":
-            found += written(" ".join(args), base, _depth + 1)
+            found += written(unescaped(" ".join(args)), base, _depth + 1)
         elif program:
+            for one in handed_on(_data_left_out(program, args)):
+                found += written(one, base, _depth + 1)
             paths, whole = _changes(program, args)
             if paths is not None:
                 handed = piped and not unpack.writes_elsewhere(program) and not (program == "git" and "apply" in args)
