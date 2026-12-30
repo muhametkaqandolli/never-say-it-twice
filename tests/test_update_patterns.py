@@ -1,10 +1,12 @@
-"""When a folder moves, `nsit update` moves the rule's block and trigger patterns too, or says that it could not."""
+"""When a folder moves, `nsit update` moves the rule's block and trigger patterns too, or says that it could not.
+It swaps the whole path or command only: `src/general` stays when `src/gen` moves."""
 
 import re
 import unittest
 
 from tests.helpers import Project
 
+from nsit import enforce
 from nsit.enforce import move_pattern, still_names
 
 
@@ -91,6 +93,58 @@ class UpdatePatterns(unittest.TestCase):
         out = self.move()
         self.assertEqual(self.p.index()["rules"]["r1"]["enforce"]["pattern"], r"npm\s+install.*--force")
         self.assertNotIn("pattern", out)
+
+    def test_a_longer_path_in_a_line_a_person_wrote_stays(self):
+        self.p.write("CLAUDE.md", "# Shop\n- Use src/general/b.ts, not `src/gen/a.ts` or lib/src/gen.\n- See src/general.\n")
+        self.ok("update", "CLAUDE.md:2", "--from", "src/gen", "--to", "src/made")
+        self.assertIn("- Use src/general/b.ts, not `src/made/a.ts` or lib/src/gen.\n", self.p.read("CLAUDE.md"))
+        before = self.p.read("CLAUDE.md")
+        code, out, err = self.p.run("update", "CLAUDE.md:3", "--from", "src/gen", "--to", "src/new")
+        self.assertEqual(code, 4, out + err)
+        self.assertEqual(self.p.read("CLAUDE.md"), before)
+
+    def test_the_line_that_names_the_path_is_the_one_updated(self):
+        self.p.write("CLAUDE.md", "# Shop\n- See src/general.\n- See src/gen.\n")
+        self.assertIn("moved to CLAUDE.md:3", self.ok("update", "CLAUDE.md:2", "--from", "src/gen", "--to", "src/made"))
+        self.assertTrue(self.p.read("CLAUDE.md").endswith("- See src/general.\n- See src/made.\n"))
+
+    def test_a_longer_path_in_a_kept_rule_stays(self):
+        for args in ((), ("--paths", "src/gen/**,src/general/**")):
+            with self.subTest(args=args):
+                self.setUp()
+                self.ok("add", "--force", "--rule", "Copy src/gen/a.ts to src/general/b.ts", "--why", "src/general reads src/gen", *args)
+                self.move()
+                rec = self.p.index()["rules"]["r1"]
+                self.assertEqual(rec["text"].rstrip("."), "Copy src/made/a.ts to src/general/b.ts")
+                self.assertEqual(rec["why"].rstrip("."), "src/general reads src/made")
+                if args:
+                    self.assertEqual(rec["scope"]["paths"], ["src/made/**", "src/general/**"])
+                text = self.p.read(rec["file"])
+                self.assertIn("Copy src/made/a.ts to src/general/b.ts", text)
+                self.assertNotIn("madeeral", text + str(rec))
+
+    def test_a_rule_that_names_only_a_longer_path_is_not_updated(self):
+        self.add("Keep src/general small")
+        code, out, err = self.p.run("update", "r1", "--from", "src/gen", "--to", "src/made")
+        self.assertEqual(code, 4, out + err)
+
+    def test_what_counts_as_the_whole_path_or_command(self):
+        for text, old, new, want in (
+                ("src/gen, src/gen/a.ts, `src/gen`, **src/gen**, src/gen.", "src/gen", "lib", "lib, lib/a.ts, `lib`, **lib**, lib."),
+                ("./src/gen, @src/gen/a.md, /src/gen, **/src/gen/**", "src/gen", "lib", "./lib, @lib/a.md, /lib, **/lib/**"),
+                ("src/general src/gen.md src/gen-old src/gen_old", "src/gen", "lib", None),
+                ("lib/src/gen ../src/gen my-src/gen ~/src/gen a/**/src/gen", "src/gen", "lib", None),
+                ("src/a.ts:12 src/a.ts#top src/a.tsx src/a.ts.bak", "src/a.ts", "b.ts", "b.ts:12 b.ts#top src/a.tsx src/a.ts.bak"),
+                ("HEAD:src/gen src/gen:ro src/gen->x", "src/gen", "lib", "HEAD:lib lib:ro lib->x"),
+                ("src/gen/ src/general/", "src/gen/", "lib/", "lib/ src/general/"),
+                ("npm run test, npm run test:unit, pnpm run test", "npm run test", "npm t", "npm t, npm run test:unit, pnpm run test"),
+                ("npm run test:unit", "unit", "all", None),
+                ("npm i --force --force-all", "--force", "-f", "npm i -f --force-all"),
+                ("run ./gen.sh, not ../gen.sh", "./gen.sh", "make", "run make, not ../gen.sh"),
+                ("src/gen", "src/gen", r"C:\1\g<0>", r"C:\1\g<0>")):
+            with self.subTest(text=text, old=old):
+                self.assertEqual(enforce.move_text(text, old, new), text if want is None else want)
+                self.assertEqual(enforce.names(text, old), want is not None)
 
     def test_how_a_pattern_is_swapped(self):
         for pattern, old, new, want in (
