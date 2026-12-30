@@ -420,7 +420,7 @@ class _Sentences:
             start = m.end()
         self.spans.append((start, len(text), True))
         self.starts = [a for a, _, _ in self.spans]
-        self._speaks = {}
+        self._speaks, self._says = {}, {}
 
     def at(self, pos):
         return bisect.bisect_right(self.starts, pos) - 1
@@ -430,13 +430,20 @@ class _Sentences:
             self._speaks[i] = CONTEXT.search(self.text, *self.spans[i][:2]) is not None
         return self._speaks[i]
 
+    def says(self, i, *patterns):
+        """Is one of these in the sentence? Kept, so a long line with many values in it is searched once."""
+        if (i, patterns) not in self._says:
+            sentence = self.text[self.spans[i][0]:self.spans[i][1]]
+            self._says[i, patterns] = any(p.search(sentence) for p in patterns)
+        return self._says[i, patterns]
+
     def near(self, i):
         """This sentence, or the one beside it on the same line. A value alone on its line looks one line up."""
         if self.speaks(i) or not self.spans[i][2] and i + 1 < len(self.spans) and self.speaks(i + 1):
             return True
         if not i:
             return False
-        alone = len(self.text[self.spans[i][0]:self.spans[i][1]].split()) <= 3
+        alone = len(self.text[self.spans[i][0]:self.spans[i][1]].split(None, 3)) <= 3
         return (alone or not self.spans[i - 1][2]) and self.speaks(i - 1)
 
 
@@ -480,7 +487,7 @@ def _is_secret(text, sentences, value, start, setting=False):
         return False
     if by_shape(core, before):
         return True
-    if _opens_something(core, before, after, text[first:last]):
+    if _opens_something(core, before, after, lambda *patterns: sentences.says(i, *patterns)):
         return True
     if in_place(value) and re.search(SETTING + r"\s+(?:to|as)\s+[\"'`]?$", before):
         return True
@@ -493,18 +500,19 @@ def _is_secret(text, sentences, value, start, setting=False):
     if setting:
         return False
     if re.fullmatch(r"\d{4,10}[#*]?|\d{3,6}(?:-\d{3,6})+", value):
-        return _pin(before, after, text[first:last])
+        return _pin(before, after, lambda *patterns: sentences.says(i, *patterns))
     if text[first:last].strip(" \t*_`\"'.") == value and i and sentences.speaks(i - 1) and in_place(value):
         return True  # "here is the login:" and the value alone on the next line
-    return _in_slot(value, before, after, text[first:last])
+    return _in_slot(value, before, after, lambda *patterns: sentences.says(i, *patterns))
 
 
-def _opens_something(s, before, after, sentence):
-    """A passphrase in a sentence about opening, unlocking or answering something: "gpg wants word-word-19-word"."""
+def _opens_something(s, before, after, says):
+    """A passphrase in a sentence about opening, unlocking or answering something: "gpg wants word-word-19-word".
+    `says` tells whether the sentence has one of the patterns it gets."""
     wanted = WANTS.search(before) is not None
     if not (counted_words(s) or cased_words(s) or word_in_word(s) or wanted and passphrase(s)):
         return False
-    if not (OPENING.search(sentence) or ADMIN.search(sentence)):
+    if not says(OPENING, ADMIN):
         return False
     if TYPED.search(before) or wanted and not infra(s) or any(p.search(before) for p in BEFORE):
         return True
@@ -512,12 +520,12 @@ def _opens_something(s, before, after, sentence):
     return not (code or infra(s) or _tech(s) or NAMED.search(before) or THE.search(before) or NAMED_AFTER.match(after))
 
 
-def _pin(before, after, sentence):
+def _pin(before, after, says):
     if COUNTED.match(after):
         return False
     if re.search(OPENS, before, re.I):
         return True
-    if not PIN_WORD.search(sentence):
+    if not says(PIN_WORD):
         return False
     if AFTER_PIN.match(after) or TYPED.search(before):
         return True
@@ -527,12 +535,12 @@ def _pin(before, after, sentence):
     return bool(found) and PIN_WORD.search(before, min(found)) is not None
 
 
-def _in_slot(value, before, after, sentence):
+def _in_slot(value, before, after, says):
     if not in_place(value) or COUNTED.match(after):
         return False
     if AFTER.match(after) or AFTER_USER.match(after) or AFTER_FOR.match(after) or TYPED.search(before) or any(p.search(before) for p in BEFORE):
         return True
-    return PAIR.search(before) is not None and (CONTEXT.search(sentence) or ADMIN.search(sentence)) is not None
+    return PAIR.search(before) is not None and says(CONTEXT, ADMIN)
 
 
 def _merge(spans):
