@@ -163,7 +163,7 @@ def _found(rec, tool, text, added):
         elif e.get("pattern") and re.search(e["pattern"], text) is None:
             return None
         if e.get("content"):
-            if SAYS_RULES.search(text):  # the file that says the rule holds its words
+            if SAYS_RULES.search(text) or text == rec.get("file"):  # the file that says the rule holds its words
                 return None
             line = next((l for l in added if re.search(e["content"], l)), None)
             return None if line is None else "%s: %s" % (text, line.strip())

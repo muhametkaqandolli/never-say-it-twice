@@ -90,7 +90,7 @@ def through_link(root, relpath):
     return relpath
 
 
-_listings = None  # {folder: its listing}, only inside one_walk()
+_listings = None  # {folder: its listing} and what once_a_run() keeps, only inside one_walk()
 
 
 @contextlib.contextmanager
@@ -143,8 +143,19 @@ def walk(top):
             yield from walk(os.path.join(top, name))
 
 
+def once_a_run(key, make):
+    """make(), worked out once inside one_walk() until a file is written. The key is a tuple, so it is no folder."""
+    if _listings is None:
+        return make()
+    if key not in _listings:
+        _listings[key] = make()
+    return _listings[key]
+
+
 def changed(root, relpath):
     """A file was written or removed: list the folders above it again."""
+    for key in [k for k in _listings or () if isinstance(k, tuple)]:
+        del _listings[key]
     parts = relpath.split("/")[:-1]
     for i in range(len(parts) + 1) if _listings else ():
         _listings.pop(os.path.join(root, *parts[:i]), None)

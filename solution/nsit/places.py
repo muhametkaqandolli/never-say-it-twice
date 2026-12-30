@@ -16,7 +16,7 @@ import os
 import re
 
 from . import rules as R
-from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, changed, git, is_utf8, now_iso, one_line, person,
+from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, changed, git, is_utf8, now_iso, one_line, once_a_run, person,
                    read_text, remove_file, sentence, slugify, through_link, walk)
 
 STORE_DIR = STATE_DIR + "/store"
@@ -39,6 +39,7 @@ WRAPS_AT = 72     # the narrowest width files are usually wrapped at
 BULLET_RE = re.compile(r"^\s*[\u2022\u2023\u25e6\u25aa]")  # typed bullets, which Markdown doesn't read as a list
 # A line that ends like this has more to come on the next one, however short it is.
 UNFINISHED_RE = re.compile(r"(?:,|\b(?:a|an|the|and|or|but|so|to|of|in|on|at|by|for|with|from|into|as|than|that|which|when|if))$", re.I)
+CLAUDE_MDS = ("CLAUDE.md", "CLAUDE.local.md")
 PRUNE = {".git", "node_modules", "vendor", ".venv", "venv", "dist", "build", "target", "__pycache__", ".next"}
 
 
@@ -144,9 +145,12 @@ def source_text(src):
 def applies_text(rec):
     """Where a rule with no folder, task or moment applies: the folder its CLAUDE.md is loaded for. A file rule
     says the same with paths: or triggers:, so a reader sees the scope of every rule where it is written."""
-    folder = os.path.dirname((rec.get("file") or "CLAUDE.md").replace(os.sep, "/")).strip("/")
+    path = (rec.get("file") or "CLAUDE.md").replace(os.sep, "/")
+    folder = os.path.dirname(path).strip("/")
     if folder in ("", "."):
         return "the whole project, in every session"
+    if os.path.basename(path) not in CLAUDE_MDS:  # a file that a CLAUDE.md imports, maybe one of another folder
+        return "every session that loads %s" % path
     return "work in %s/, whose CLAUDE.md Claude Code loads there" % folder
 
 
@@ -313,10 +317,96 @@ def strip_mark(line):
     return LIST_MARK_RE.sub("", line.strip(), count=1).strip()
 
 
+IMPORT_RE = re.compile(r"(?:^|\s)@((?:\\ |[^\s\\])+)")
+CODE_SPAN_RE = re.compile(r"(?<!`)(`+)(?!`).+?(?<!`)\1(?!`)")
+IMPORT_DEPTH = 4  # hops, as in Claude Code
+REPORT_START = "<!-- nsit report:"
+
+
+def _imports(text):
+    """The paths a file imports with `@path`, read as Claude Code does: not in code or in a comment."""
+    if "@" not in text:
+        return []
+    kept, at = [], 0
+    while True:  # not a regex: a text with many unclosed comments would take it seconds
+        start = text.find("<!--", at)
+        end = text.find("-->", start) if start >= 0 else -1
+        if end < 0:
+            break
+        kept.append(text[at:start])
+        at = end + 3
+    out, in_fence = [], False
+    for line in " ".join(kept + [text[at:]]).splitlines():
+        if FENCE_RE.match(line):
+            in_fence = not in_fence
+        elif not in_fence and "@" in line:
+            out += [m.replace("\\ ", " ") for m in IMPORT_RE.findall(CODE_SPAN_RE.sub(" ", line))]
+    return out
+
+
+def _imported(root, by, target):
+    """The markdown file in the project that `@target` in the file `by` names, or None. A README is written for
+    people and a dependency's file by others: a tidy-up must not take lines out of those."""
+    if target.startswith("~") or "\0" in target:  # a zero byte: the file isn't UTF-8
+        return None
+    top, target = os.path.realpath(root), target.split("#")[0]
+    inside = tuple(os.path.normcase(t) + os.sep for t in (os.path.abspath(root), top))
+    for name in (target, target.rstrip(".,;:!?)")):
+        path = os.path.abspath(os.path.join(root, os.path.dirname(by), name))
+        if not os.path.normcase(path).startswith(inside):  # before the disk is asked: it may be another machine's
+            continue
+        path = os.path.realpath(path)
+        if not path.startswith(top + os.sep) or not os.path.isfile(path):
+            continue
+        rel = os.path.relpath(path, top).replace(os.sep, "/")
+        base = rel.rsplit("/", 1)[-1].lower()
+        if (not base.endswith(".md") or base == "readme.md" or PRUNE & set(rel.split("/")) or
+                rel.startswith((STATE_DIR + "/", RULES_DIR + "/")) or read_text(path).startswith(REPORT_START)):
+            return None
+        return rel
+    return None
+
+
+def loaded_for(root):
+    """{file: the folder it is loaded for ("" is the whole project)} for each CLAUDE.md and what it imports."""
+    return once_a_run(("loaded for", root), lambda: _loaded_for(root, _claude_mds(root)))
+
+
+def _loaded_for(root, claude_mds):
+    folders = {f: "" if f.startswith(".claude/") else os.path.dirname(f) for f in claude_mds}
+    names = None  # the real path of each file: CLAUDE.md may be a link to the file another one imports
+    todo = [(f, 0) for f in claude_mds]
+    depths = dict(todo)
+    for by, depth in todo:  # grows as imports are found
+        if depth == IMPORT_DEPTH:
+            continue
+        for target in _imports(read_text(os.path.join(root, by))):
+            path = _imported(root, by, target)
+            if not path:
+                continue
+            if names is None:
+                names = {through_link(root, f): f for f in claude_mds}
+            f = names.setdefault(path, path)
+            folder = "" if f.startswith(".claude/") else folders[by]  # a rules file loads without the import too
+            if f in folders:  # loaded for both: for the folder that holds the two
+                a, b = folders[f], folder
+                folder = os.path.commonpath([a, b]).replace(os.sep, "/") if a and b else ""
+            if folder != folders.get(f) or depth + 1 < depths[f]:
+                folders[f], depths[f] = folder, min(depth + 1, depths.get(f, IMPORT_DEPTH))
+                todo.append((f, depths[f]))
+    return folders
+
+
 def instruction_files(root):
-    """Every instruction file a person might have written: CLAUDE.md at any depth and .claude/rules/."""
+    """Every instruction file a person might have written: CLAUDE.md at any depth, the markdown files in the project
+    that it imports (`@AGENTS.md`), and .claude/rules/."""
+    found = list(loaded_for(root))
+    return found + [f for f in _rules_files(root) if f not in found]
+
+
+def _claude_mds(root):
     found = []
-    for cand in ("CLAUDE.md", "CLAUDE.local.md", ".claude/CLAUDE.md"):
+    for cand in CLAUDE_MDS + (".claude/CLAUDE.md",):
         if os.path.isfile(os.path.join(root, cand)):
             found.append(cand)
     base = root.rstrip(os.sep).count(os.sep)
@@ -325,9 +415,14 @@ def instruction_files(root):
         dirnames[:] = [] if depth >= 5 else sorted(d for d in dirnames if d not in PRUNE and d != ".claude")
         if dirpath == root:
             continue
-        for name in ("CLAUDE.md", "CLAUDE.local.md"):
+        for name in CLAUDE_MDS:
             if name in filenames:
                 found.append(os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/"))
+    return found
+
+
+def _rules_files(root):
+    found = []
     rules_root = os.path.join(root, ".claude", "rules")
     ours = os.path.join(root, *RULES_DIR.split("/"))
     for dirpath, dirnames, filenames in os.walk(rules_root):
