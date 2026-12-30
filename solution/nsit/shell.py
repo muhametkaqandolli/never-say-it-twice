@@ -17,6 +17,8 @@ import posixpath
 import re
 import shlex
 
+from . import unpack
+
 OPERATORS = {"&&", "||", ";", "|", "&", "|&", ";;", "(", ")", "{", "}"}
 # Programs that run the rest of their line, each with its options that take the next word: `sudo -u deploy npm ci`.
 WRAPPERS = {
@@ -330,6 +332,9 @@ WHOLE = {"rm", "mv", "rmdir"}                      # a folder named here goes wi
 GIT_WRITES = {"mv", "rm", "checkout", "restore", "clean"}
 IN_PLACE = {"sed": r"-[A-Za-z]*i|--in-place", "gsed": r"-[A-Za-z]*i|--in-place", "perl": r"-[A-Za-z0-9]*i"}
 WRITE_FLAGS = {"--write", "--fix", "--in-place", "--overwrite"}  # prettier --write, eslint --fix
+W_WRITES = {"prettier", "gofmt", "goimports", "shfmt"}   # -w is --write here; for grep it is something else
+PACKAGE_RUNNERS = {"pnpm", "yarn", "bun"}  # `yarn prettier -w`; for npm itself -w names a workspace
+FILE_WORD = re.compile(r"^\.|/$|\.(?!x$)[A-Za-z]\w*$")  # a file or a folder rather than a branch or a tag (v1.2, 2.x)
 NO_FILE = re.compile(r"^(?:-|&?\d+|/dev/.*)$")
 PATHLIKE = re.compile(r"[\w.@~+-]*/[\w.@~+*/-]*")
 WRITER = re.compile(r">|\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-\w*i|perl\s+-\w*i)\b")
@@ -337,8 +342,8 @@ WRITER = re.compile(r">|\b(?:rm|mv|cp|tee|touch|truncate|sed\s+-\w*i|perl\s+-\w*
 
 def written(command, base="", _depth=0, _bodies=None):
     """The paths a command changes, as [(path, whole)]: the files it redirects to, removes, moves, creates or edits
-    in place, joined to the folder a `cd` went to. `whole` marks a path taken away with everything in it. Best
-    effort, from the command's words: a path a script or a variable builds is not seen."""
+    in place, downloads or unpacks, joined to the folder a `cd` went to. `whole` marks a path taken away with
+    everything in it. Best effort, from the command's words: a path a script or a variable builds is not seen."""
     if _depth > MAX_DEPTH:
         return []
     bodies = {} if _bodies is None else _bodies
@@ -351,6 +356,7 @@ def written(command, base="", _depth=0, _bodies=None):
         tokens = split(text)
     except ValueError:  # it can't be read: when it writes at all, any path it names may be the one
         return found + [(p, False) for p in PATHLIKE.findall(text)] if WRITER.search(text) else found
+    stack = []  # the folders `pushd` left, for `popd`
     words, named = [], []  # named: what the commands before a pipe named, for `grep -l x src | xargs sed -i`
     for tok in tokens + [";"]:
         if tok not in OPERATORS:
@@ -361,7 +367,12 @@ def written(command, base="", _depth=0, _bodies=None):
         piped = any(os.path.basename(w) == "xargs" for w in args[:1])
         program, args = _program(args)
         line = _runs_line(program, args) if program else None
-        if program == "cd":
+        if program == "pushd":
+            stack.append(base)
+            base = _join(base, args[0]) if args and not re.match(r"[~$+-]", args[0]) else base
+        elif program == "popd":
+            base = stack.pop() if stack else base
+        elif program == "cd":
             base = _join(base, args[0]) if args and not re.match(r"[~$-]", args[0]) else base
         elif line is not None:
             if line[0] == "pwsh":
@@ -377,7 +388,8 @@ def written(command, base="", _depth=0, _bodies=None):
         elif program:
             paths, whole = _changes(program, args)
             if paths is not None:
-                found += [(_join(base, p), whole) for p in paths + (named if piped else [])]
+                handed = piped and not unpack.writes_elsewhere(program) and not (program == "git" and "apply" in args)
+                found += [(_join(base, p), whole) for p in paths + (named if handed else [])]
         named = named + [a for a in args if not a.startswith("-")] if tok in ("|", "|&") else []
         words = []
     return found
@@ -422,8 +434,7 @@ def _changes(program, args):
                 return [args[i + 1]], False
         return plain[-1:], False
     if program == "git":
-        sub = next((a for a in plain), "")
-        return (plain[1:], sub in ("mv", "rm", "clean")) if sub in GIT_WRITES else (None, False)
+        return _git_changes(args)
     if program in IN_PLACE:
         return (plain, False) if any(re.match(IN_PLACE[program], a) for a in args) else (None, False)
     if program == "dd":
@@ -432,12 +443,51 @@ def _changes(program, args):
         if "-delete" in args:
             return _before_flags(args), True
         for flag in ("-exec", "-execdir", "-ok"):
-            if flag in args and _changes(*_program(args[args.index(flag) + 1:]))[0] is not None:
-                return _before_flags(args), True
+            if flag in args:
+                run, rest = _program([a for a in args[args.index(flag) + 1:] if a != "+"])
+                paths, whole = _changes(run, rest)
+                if paths is not None:
+                    return (paths, whole) if unpack.writes_elsewhere(run) else (_before_flags(args), True)
         return None, False
     if WRITE_FLAGS & set(args):
         return plain, False
-    return None, False
+    if program in PACKAGE_RUNNERS:
+        at = next((i for i, a in enumerate(args) if a in W_WRITES), len(args))
+        program, args = (args[at:] or [""])[0], args[at + 1:]
+    if program in W_WRITES and "-w" in args:
+        return [a for a in args if not a.startswith("-")], False
+    return unpack.targets(program, args), False
+
+
+def _git_changes(args):
+    """What a git command changes, from the folder its own `-C` options go to."""
+    at = _git_options(args)
+    own, sub, rest = args[:at], (args[at:] or [""])[0], args[at + 1:]
+    folder = "."
+    for flag, value in zip(own, own[1:]):
+        if flag == "-C":
+            folder = unpack.inside(folder, [value])[0]
+    plain = [a for a in rest if not a.startswith("-")]
+    whole = sub in ("mv", "rm", "clean")
+    if sub == "apply":
+        if {"--check", "--stat", "--numstat", "--summary", "--cached"} & set(rest):
+            return None, False
+        into = [a[len("--directory="):] for a in rest if a.startswith("--directory=")]
+        into += [b for a, b in zip(rest, rest[1:]) if a == "--directory"]
+        plain = into[-1:] or ["."]
+    elif sub not in GIT_WRITES:
+        return None, False
+    elif sub == "clean":
+        if any(re.match(r"--dry-run$|-[dfqxXi]*n", a) for a in rest):
+            return None, False
+        if not plain:
+            plain, whole = ["."], False
+    elif sub == "checkout":
+        if {"-b", "-B", "--orphan"} & set(rest):
+            return None, False
+        if folder != "." and "--" not in rest and plain and not FILE_WORD.search(plain[0]):
+            plain = plain[1:]  # `git -C app checkout main`: a branch, or a tag (v1.2)
+    return unpack.inside(folder, plain), whole
 
 
 def _before_flags(args):
