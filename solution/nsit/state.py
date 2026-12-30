@@ -37,9 +37,22 @@ def write_json(root, path, data, redactor):
     atomic_write(path, json.dumps(redactor.obj(data), indent=2, ensure_ascii=False) + "\n")
 
 
+MAX_PROMPT = 1000
+
+
+def _short(prompt):
+    """The prompt as it is saved: long pastes are cut first, then the middle, since a rule often stands at the end."""
+    from .capture import CUT, shorten_pastes
+    text = shorten_pastes(prompt, MAX_PROMPT)
+    if len(text) <= MAX_PROMPT:
+        return text
+    half = (MAX_PROMPT - len(CUT) - 1) // 2
+    return text[:half] + CUT + " " + text.rstrip()[-half:]
+
+
 def save_last_prompt(root, prompt, session_id, redactor):
     write_json(root, _path(root, "last-prompt.json"),
-               {"prompt": redactor.text(prompt)[:1000], "when": now_iso(), "session_id": session_id}, redactor)
+               {"prompt": _short(redactor.text(prompt)), "when": now_iso(), "session_id": session_id}, redactor)
 
 
 ANNOUNCE = "announce.json"
