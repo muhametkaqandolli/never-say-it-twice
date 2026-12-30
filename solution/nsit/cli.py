@@ -40,7 +40,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, now_iso, one_line, one_walk, shown, person, project_root, split_commas
+from .util import RULES_DIR, STATE_DIR, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -488,6 +488,9 @@ def cmd_add(ctx, args):
         if n > T.LONG:
             ctx.notes.append("Note: %s has %d lines now; Claude Code's guidance is under %d. `nsit check` lists lines "
                              "to move into folder rules or retire." % (rec["file"], n, T.LONG))
+    elif not _scoped(rec) and git(["check-ignore", "-q", rec["file"]], ctx.root) is not None:
+        ctx.notes.append("Note: git ignores %s, so this rule stays on this machine. To share it, retire it and add it "
+                         "again with --file AGENTS.md." % rec["file"])
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)

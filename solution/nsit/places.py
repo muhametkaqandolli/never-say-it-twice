@@ -376,10 +376,18 @@ def loaded_for(root):
     return once_a_run(("loaded for", root), lambda: _loaded_for(root, _claude_mds(root)))
 
 
+def _both(a, b):
+    """The folder that holds two others: what a file loaded for both of them is loaded for."""
+    return os.path.commonpath([a, b]).replace(os.sep, "/") if a and b else ""
+
+
 def _loaded_for(root, claude_mds):
-    folders = {f: "" if f.startswith(".claude/") else os.path.dirname(f) for f in claude_mds}
-    names = None  # the real path of each file: CLAUDE.md may be a link to the file another one imports
-    todo = [(f, 0) for f in claude_mds]
+    folders, names = {}, {}  # names, by real path: CLAUDE.md may be a link to the file another one imports
+    for f in claude_mds:  # a second link to a file is left out: its lines are no duplicates, and there is one to change
+        folder = "" if f.startswith(".claude/") else os.path.dirname(f)
+        first = names.setdefault(through_link(root, f), f)
+        folders[first] = _both(folders[first], folder) if first in folders else folder
+    todo = [(f, 0) for f in folders]
     depths = dict(todo)
     for by, depth in todo:  # grows as imports are found
         if depth == IMPORT_DEPTH:
@@ -388,13 +396,10 @@ def _loaded_for(root, claude_mds):
             path = _imported(root, by, target)
             if not path:
                 continue
-            if names is None:
-                names = {through_link(root, f): f for f in claude_mds}
             f = names.setdefault(path, path)
             folder = "" if f.startswith(".claude/") else folders[by]  # a rules file loads without the import too
             if f in folders:  # loaded for both: for the folder that holds the two
-                a, b = folders[f], folder
-                folder = os.path.commonpath([a, b]).replace(os.sep, "/") if a and b else ""
+                folder = _both(folders[f], folder)
             if folder != folders.get(f) or depth + 1 < depths[f]:
                 folders[f], depths[f] = folder, min(depth + 1, depths.get(f, IMPORT_DEPTH))
                 todo.append((f, depths[f]))
@@ -410,8 +415,8 @@ def instruction_files(root):
 
 def _claude_mds(root):
     """Every CLAUDE.md, and every AGENTS.md that Claude Code reads by itself: while the project has no CLAUDE.md, and
-    in a subfolder that has none of its own. A CLAUDE.local.md at the top switches them off too, but only for the
-    person whose it is, so they still count as the project's."""
+    in a subfolder that has none of its own. A CLAUDE.local.md switches them off too, but only for the person whose
+    it is, so they still count as the project's."""
     found = []
     for cand in CLAUDE_MDS + (".claude/CLAUDE.md",):
         if os.path.isfile(os.path.join(root, cand)):
@@ -426,8 +431,9 @@ def _claude_mds(root):
         if dirpath == root:
             continue
         names = [name for name in CLAUDE_MDS if name in filenames]
-        if agents and not names and "AGENTS.md" in filenames and not os.path.isfile(os.path.join(dirpath, ".claude", "CLAUDE.md")):
-            names = ["AGENTS.md"]
+        if (agents and "AGENTS.md" in filenames and "CLAUDE.md" not in names and
+                not os.path.isfile(os.path.join(dirpath, ".claude", "CLAUDE.md"))):
+            names.append("AGENTS.md")
         found += [os.path.relpath(os.path.join(dirpath, name), root).replace(os.sep, "/") for name in names]
     return found
 

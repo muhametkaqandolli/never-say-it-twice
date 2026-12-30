@@ -61,7 +61,7 @@ A store rule looks the same, with `triggers:` (`words: ["release"]` or `tools: [
 
 Session ids are stored as a short hash, never as given.
 
-If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and the records stay on your machine. Rules in `CLAUDE.md` are still shared.
+If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and the records stay on your machine. Rules in `CLAUDE.md` are still shared. In a project with only an `AGENTS.md`, `nsit add` says when git ignores a project-wide rule, and `--file AGENTS.md` shares it.
 
 ## Hooks
 

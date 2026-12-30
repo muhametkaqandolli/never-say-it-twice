@@ -1,9 +1,11 @@
 """A project with an AGENTS.md and no CLAUDE.md: Claude Code reads the AGENTS.md by itself, until a CLAUDE.md appears."""
 
 import json
+import os
 import unittest
 
 from tests.helpers import Project, git
+from tests.test_other_repos import link
 
 from nsit import places as P
 from nsit import rules as R
@@ -90,6 +92,32 @@ class AgentsMd(unittest.TestCase):
         self.assertEqual(found(None, dict(both, **{"app/CLAUDE.md": "x\n"})), [".claude/AGENTS.md", "AGENTS.md", "app/CLAUDE.md"])
         self.assertEqual(P.loaded_for(self.project(None, both).root),
                          {"AGENTS.md": "", ".claude/AGENTS.md": "", "app/AGENTS.md": "app"})
+
+    def test_a_personal_file_in_a_subfolder_hides_no_agents_md(self):
+        p = self.project(files={"app/AGENTS.md": AGENTS, "app/CLAUDE.local.md": "- Answer me in Albanian, always.\n"})
+        self.assertEqual(sorted(P.instruction_files(p.root)), ["app/AGENTS.md", "app/CLAUDE.local.md"])
+        self.ok(p, *ADD)
+        self.assertFalse(p.exists("CLAUDE.md"))
+
+    def test_a_linked_agents_md_is_read_once(self):
+        p = self.project()
+        for folder in ("app", ".claude"):
+            os.makedirs(p.path(folder), exist_ok=True)
+            link(p, folder + "/AGENTS.md", os.path.join("..", "AGENTS.md"))
+        self.assertEqual(P.loaded_for(p.root), {"AGENTS.md": ""})
+        self.assertNotIn("duplicate", self.ok(p, "check").replace("No duplicates", ""))
+        p = self.project(files={"docs/guide.md": AGENTS, "a/x.txt": "x\n", "b/x.txt": "x\n"})
+        for folder in ("a", "b"):
+            link(p, folder + "/AGENTS.md", os.path.join("..", "docs", "guide.md"))
+        self.assertEqual(P.loaded_for(p.root), {"a/AGENTS.md": ""})  # for the folder that holds the two
+
+    def test_add_says_when_git_ignores_the_rule(self):
+        p = self.project(files={"AGENTS.md": AGENTS, ".gitignore": ".claude/\n"})
+        out = self.ok(p, *ADD)
+        self.assertIn("git ignores", out)
+        self.assertIn("--file AGENTS.md", out)
+        self.assertNotIn("git ignores", self.ok(self.project(), *ADD))
+        self.assertNotIn("git ignores", self.ok(p, "add", "--rule", "Name the tests after the ticket", "--why", "we search by it", "--file", "AGENTS.md"))
 
     def test_the_rule_can_be_changed_and_ended(self):
         p = self.project()
