@@ -59,6 +59,54 @@ def plain(command):
     return None if quote else "".join(out)
 
 
+# In PowerShell these do more too, outside quotes: a comma makes a list, and a list is an argument for each item.
+PS_UNQUOTED = UNQUOTED | set(",")
+PS_ESCAPED = set("`\"'$")  # what a backtick in double quotes leaves as it is; `n and `u{2e} become something else
+# How a word may start: not @splat, not what PowerShell splits (-f.md, -f:x, ]x, .'x'), and not --, which it takes
+# away, or --%.
+PS_WORD = re.compile(r"""[^-@\].]|\.(?!['"])|--[A-Za-z]|-[A-Za-z]*$""")
+
+
+def ps_words(command):
+    """The words of a command as PowerShell hands them on, or None when it would do more than run it. Its quoting is
+    not Bash's: a backslash escapes nothing, a doubled quote is a quote, and a quote that opens a word also ends it
+    (`"x"--project=y` is two arguments)."""
+    from .pwsh import straight
+    text = straight(command)
+    words, word, i = [], None, 0
+    while i < len(text):
+        c = text[i]
+        if c in "'\"":
+            opened, value, i = word is None, "", i + 1
+            while text[i:i + 1] != c or text[i + 1:i + 2] == c:
+                if i >= len(text):
+                    return None  # never closed
+                if c == '"' and text[i] == "$":
+                    return None
+                if c == '"' and text[i] == "`" and text[i + 1:i + 2] not in PS_ESCAPED:
+                    return None
+                i += 1 if text[i] == c or c == '"' and text[i] == "`" else 0  # the character after it is meant
+                value += text[i]
+                i += 1
+            if opened and text[i + 1:i + 2] not in ("", " ", "\t"):
+                return None
+            word = (word or "") + value
+        elif c in " \t":
+            if word is not None:
+                words.append(word)
+            word = None
+        elif word is None and text.startswith(("`\n", "`\r\n"), i):  # a backtick joins the next line
+            i = text.index("\n", i)
+        elif c in PS_UNQUOTED or ord(c) < 32 or ord(c) > 127 and not c.isalnum():  # also any other space or dash
+            return None
+        else:
+            if word is None and not PS_WORD.match(re.split(r"\s", text[i:], maxsplit=1)[0]):
+                return None
+            word = (word or "") + c
+        i += 1
+    return words if word is None else words + [word]
+
+
 def inside(path, suffix="", root=None):
     """A path that stays in the project, ending in suffix: relative, or absolute under root when it is known."""
     p = (path or "").replace("\\", "/")
@@ -85,12 +133,12 @@ OWN_BIN = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 OWN_PATH = re.compile(r"^\s*(?:(?:sh|bash)\s+)?((?:[A-Za-z]:)?[\w.+/\\-]*[/\\]nsit)(\.ps1)?(?=\s|$)")
 
 
-def _by_name(command):
+def _by_name(command, tool="Bash"):
     """`/path/to/the/plugin/bin/nsit retire ...` (or `sh` it) is the plugin's own nsit: read it as `nsit retire ...`.
     Only this plugin's own file counts, after links are followed; another program named nsit is just a command."""
     m = OWN_PATH.match(command or "")
-    if not m:
-        return command
+    if not m or tool == "PowerShell" and re.match(r"\s*(?:sh|bash)\s", command):
+        return command  # from PowerShell, sh may get the arguments split in another way (Windows PowerShell 5.1)
     path = m.group(1)
     if os.name == "nt":
         path = re.sub(r"^/([A-Za-z])/", r"\1:/", path)
@@ -103,12 +151,16 @@ def _by_name(command):
     return "nsit" + command[m.end():] if same else command
 
 
-def _words(command):
+def _words(command, tool="Bash"):
     """The words of a command that is one plain `nsit` call and nothing else, or None."""
-    command = _by_name(command)
+    command = _by_name(command, tool)
     if not NSIT_START.match(command or ""):
         return None
-    text = plain(STDERR_TO_STDOUT.sub("", command))
+    command = STDERR_TO_STDOUT.sub("", command)
+    if tool == "PowerShell":
+        words = ps_words(command)
+        return words if words and words[0] == "nsit" else None
+    text = plain(command)
     if text is None:
         return None
     try:
@@ -118,20 +170,21 @@ def _words(command):
     return words if words and words[0] == "nsit" else None
 
 
-def only_nsit(command):
+def only_nsit(command, tool="Bash"):
     """True when nothing but one plain `nsit` call runs: no second command, pipe, redirect or substitution.
 
     The hooks skip such a call when they look for rule breaks and failures, so an `nsit add` that quotes a
     rule's own pattern isn't a break. Anything chained to it (`nsit list; supabase db reset`) is checked
     like any other command.
     """
-    return _words(command) is not None
+    return _words(command, tool) is not None
 
 
 # `nsit` as a command: at the start, after a separator or a substitution, or after a shell keyword.
 NSIT_RUN = re.compile(r"(?:^|[;&|(){}\n`]|\$\(|\b(?:then|do|else|exec|time|xargs)\s)\s*nsit\b")
-SINGLE_QUOTED = re.compile(r"'[^']*'")
-DOUBLE_QUOTED = re.compile(r'"(?:[^"\\]|\\.)*"')
+# An escaped character, or a quoted value, as each shell reads it.
+QUOTED = {"Bash": re.compile(r"""\\.|\$?'(?:(?<=\$')(?:[^'\\]|\\.)*|[^']*)'|"(?:[^"\\]|\\.)*\"""", re.S),
+          "PowerShell": re.compile(r"""`(?:\r\n|.)|'(?:[^']|'')*'|"(?:[^"`]|`.|"")*\"""", re.S)}
 
 CHAINED = ("never-say-it-twice: nothing in this command ran. Run the nsit command on its own: one call with "
            "no &&, ;, pipe, redirect to a file or heredoc (2>&1 is fine), and each value in single quotes (no $(...) or backticks inside "
@@ -139,32 +192,82 @@ CHAINED = ("never-say-it-twice: nothing in this command ran. Run the nsit comman
            "Run the rest as a separate command.")
 
 
-def chained_nsit(command):
+def chained_nsit(command, tool="Bash"):
     """True when a command runs `nsit` together with something else, or in a form the shell expands.
 
     Such a call needs a permission prompt, and a rule must never depend on someone answering one: the
     PreToolUse hook refuses it at once with CHAINED, and Claude runs the `nsit` part plainly. Text that only
     mentions nsit inside quotes (`git commit -m "nsit list; ls"`) is not a call.
     """
-    if not command or only_nsit(command):
+    if not command or only_nsit(command, tool):
         return False
-    return runs_nsit(command)
+    return runs_nsit(command, tool)
 
 
-def unquoted(command):
+def _blank(m):
+    """An escaped character stays, a quoted value goes."""
+    return m.group(0)[-1] * 2 if m.group(0)[0] in "$'\"" else m.group(0)
+
+
+def _as_read(command, tool):
+    if tool == "PowerShell":
+        from .pwsh import straight
+        return straight(command)
+    return command or ""
+
+
+def unquoted(command, tool="Bash"):
     """The command with its quoted values blanked: what is left is what the shell runs."""
-    return DOUBLE_QUOTED.sub('""', SINGLE_QUOTED.sub("''", command or ""))
+    return QUOTED.get(tool, QUOTED["Bash"]).sub(_blank, _as_read(command, tool))
 
 
-def runs_nsit(command):
+def runs_nsit(command, tool="Bash"):
     """True when nsit runs anywhere in the command, not only when it is mentioned inside quotes."""
-    return bool(NSIT_RUN.search(unquoted(command)))
+    return bool(NSIT_RUN.search(unquoted(command, tool)))
 
 
-def own_call(command, root=None):
+# A command inside double quotes runs too, and a quote in a comment, a heredoc or a here-string opens nothing.
+RUNS_IN_QUOTES = {"Bash": re.compile(r"\$\(|`"), "PowerShell": re.compile(r"\$\(")}
+NOT_QUOTES = re.compile(r"#|<<|@['\"]")
+ONE_COMMAND = re.compile(r"((?:(?<!>)&|[;|(){}\n])+)")  # what stands between two commands; 2>&1 does not
+MARK = re.compile(r"\0(\d+)\0")  # stands for a quoted value or an escaped character
+NSIT_FIRST = re.compile(r"\s*(?:(?:then|do|else|exec|time|xargs)\s+)*nsit\b")
+
+
+def around_nsit(command, tool="Bash"):
+    """What a rule is matched against: without the values an `nsit` call in it quotes, as those hold a rule's own
+    words. What the other commands quote stays (`bash -c 'git push --force'`), and where a quote may hide a command
+    that runs, everything stays as it is written: nothing gets past a block."""
+    if not runs_nsit(command, tool):
+        return command
+    if "\0" in command or NOT_QUOTES.search(unquoted(command, tool)):
+        return command
+    kept = []
+
+    def mark(m):
+        kept.append(m.group(0))
+        return "\0%d\0" % (len(kept) - 1)
+
+    quoted, runs = QUOTED.get(tool, QUOTED["Bash"]), RUNS_IN_QUOTES.get(tool, RUNS_IN_QUOTES["Bash"])
+    escaped = r"(?s)`." if tool == "PowerShell" else r"(?s)\\."
+    text = quoted.sub(mark, _as_read(command, tool))
+    if tool == "PowerShell" and ("--%" in text or "`\r\n" in kept):
+        return command  # behind --% quotes mean nothing, and a wrapped line may end the command
+    parts = ONE_COMMAND.split(text)
+    for n, part in enumerate(parts):
+        mine = NSIT_FIRST.match(part)
+        if mine:
+            double = [v for v in (kept[int(at)] for at in MARK.findall(part)) if v[0] == '"']
+            if any(runs.search(re.sub(escaped, "", v)) for v in double) or tool != "PowerShell" and "`" in part:
+                return command
+        parts[n] = MARK.sub(lambda m: quoted.sub(_blank, kept[int(m.group(1))]) if mine else kept[int(m.group(1))], part)
+    return "".join(parts)
+
+
+def own_call(command, root=None, tool="Bash"):
     """True when the whole command is one plain `nsit` call that stays in this project's rule files. With root,
     a FILE:LINE given as an absolute path inside the project counts too (a model copies grep's path)."""
-    words = _words(command)
+    words = _words(command, tool)
     if words is None:
         return False
     from .cli import REF_LINE, build_parser  # the real parser, so its abbreviations count too

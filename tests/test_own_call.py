@@ -100,12 +100,121 @@ class OwnCall(unittest.TestCase):
         self.assertEqual(own.plain("nsit add --rule 'a\nb'"), "nsit add --rule 'a\nb'")
 
 
+# What PowerShell reads as one plain call, and what it reads as more (checked with its own parser, 7 and 5.1).
+PS_ALLOWED = [
+    "nsit list",
+    "nsit list --all 2>&1",
+    "nsit list `\n  --all",
+    "nsit add --rule 'Use `pnpm`; it''s $faster' --why 'a, b & c'",
+    'nsit add --rule "Say `"yes`" for `$5, or ""no""" --why x',
+    "nsit add --rule='Use tabs' --why x",
+    "nsit retire CLAUDE.md:3 --reason 'C:\\old\\'",
+]
+PS_REFUSED = [
+    'nsit list "\\" ; git push --force ; echo \\""',                    # a backslash escapes nothing
+    "nsit list \\; git push --force",
+    "nsit list `; git push",
+    "nsit list 'a\u2019 ; git push --force ; echo \u2018b'",                # a curly quote ends a string too
+    'nsit list "a\u201d ; git push --force ; echo \u201cb"',
+    'nsit list "$(git push --force)"',
+    "nsit list $(git push)", "nsit list {git push}", "nsit list; ls", "nsit list\rls", "nsit list & ls",
+    'nsit add --why x --rule "x"--project=C:/other',                     # two arguments, not one
+    "nsit add --why x --rule x,--project,C:/other",                      # a list: an argument each
+    "nsit add --why x --rule 'x','--project','C:/other'",
+    "nsit --% list ' | git push '",                                      # quotes mean something else after it
+    'nsit add --rule x --why y --file "`u{2e}`u{2e}/CLAUDE.md"',         # ../CLAUDE.md
+    "nsit list @x",
+    "nsit add --rule x --why y -- --project=C:/other",                   # PowerShell takes the -- away
+    "nsit list -f.md", "nsit list -f:x", "nsit list ]--project=C:/other",                                # split, or a parameter of its own
+    "nsit list a\u00a0--project=C:/other", "nsit list a\x0b--project=C:/other", "nsit list a\x0c--project=C:/other",
+    "nsit list 'open",
+]
+
+
+class PowerShellCall(unittest.TestCase):
+    """The PowerShell tool's command is judged by PowerShell's quoting, not Bash's."""
+
+    def test_one_plain_call_is_allowed(self):
+        for command in PS_ALLOWED:
+            with self.subTest(command=ascii(command)):
+                self.assertTrue(own.only_nsit(command, "PowerShell"))
+                self.assertTrue(own.own_call(command, tool="PowerShell"))
+
+    def test_anything_more_is_not(self):
+        for command in PS_REFUSED:
+            with self.subTest(command=ascii(command)):
+                self.assertFalse(own.only_nsit(command, "PowerShell"))
+                self.assertFalse(own.own_call(command, tool="PowerShell"))
+                self.assertTrue(own.chained_nsit(command, "PowerShell"))
+
+    def test_the_words_are_the_arguments_nsit_gets(self):
+        self.assertEqual(own._words("nsit add --rule 'it''s' --why \"a `\"b`\" \"\"c\"\"\" --file=x.md", "PowerShell"),
+                         ["nsit", "add", "--rule", "it's", "--why", 'a "b" "c"', "--file=x.md"])
+
+    def test_what_stays_in_the_project_is_still_asked(self):
+        for command in REFUSED:
+            if command.startswith("nsit "):
+                with self.subTest(command=command):
+                    self.assertFalse(own.own_call(command, tool="PowerShell"))
+
+
 class OwnCallHook(unittest.TestCase):
     def setUp(self):
         self.p = Project(claude_md="# Project\n")
 
     def tearDown(self):
         self.p.cleanup()
+
+    def test_the_words_a_call_quotes_are_no_break(self):
+        self.p.run("add", "--rule", "Never force push.", "--why", "It loses work", "--tool", "Bash",
+                   "--pattern", r"\bgit\s+push\b.*--force", "--block-first")
+        add = "nsit add --why x --rule 'Use `x`, never $(git push --force)'"
+        for tool in ("Bash", "PowerShell"):
+            for command in (add + "; ls", "ls; " + add + " 2>&1", "ls && " + add + " --on 'Bash:git push --force'"):
+                with self.subTest(tool=tool, command=command):
+                    out = self.p.hook("PreToolUse", tool_name=tool, tool_input={"command": command},
+                                      permission_mode="bypassPermissions")
+                    self.assertNotEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
+    def test_nothing_hides_from_a_block_behind_an_nsit_call(self):
+        self.p.run("add", "--rule", "Never force push.", "--why", "It loses work", "--tool", "Bash",
+                  "--pattern", r"\bgit\s+push\b.*--force", "--block-first")
+        hidden = [("PowerShell", 'nsit list "\\" ; git push --force ; echo \\""'),
+                  ("PowerShell", "nsit list 'a\u2019 ; git push --force ; echo \u2018b'"),
+                  ("PowerShell", 'nsit list "$(git push --force)"'),
+                  ("PowerShell", "nsit list 'don''t' ; git push --force ; echo 'x'"),
+                  ("PowerShell", "echo 'a\u2019 ; git push --force ; echo \u2018b'"),
+                  ("PowerShell", "nsit list # don't\ngit push --force # '"),
+                  ("PowerShell", "nsit list @'\ndon't\n'@\ngit push --force; echo 'x'"),
+                  ("Bash", "nsit list; bash -c 'git push --force'"),
+                  ("Bash", "nsit list && git 'push' '--force'"),
+                  ("Bash", "nsit list 2>&1; eval 'git push --force'"),
+                  ("PowerShell", "nsit list; iex 'git push --force'"),
+                  ("PowerShell", "nsit list; & 'git' push --force"),
+                  ("PowerShell", "nsit list; pwsh -c 'git push --force'"),
+                  ("PowerShell", 'git push "origin"`\r\n  --force'),
+                  ("PowerShell", 'git push "origin"`\n  --force'),
+                  ("PowerShell", "echo a'b'`\r\ngit push --force"),
+                  ("Bash", "nsit list `git 'push' --force`"),
+                  ("Bash", "nsit list `bash -c 'git push --force'`"),
+                  ("PowerShell", "nsit --% list ' | git push --force '"),
+                  ("PowerShell", "nsit list a`\r\ngit 'push' --force"),
+                  ("PowerShell", "echo a`\n#b; git push --force"),
+                  ("PowerShell", "echo a`\r\ngit push --force"),
+                  ("PowerShell", "echo a `\r\n  b; git push --force"),
+                  ("PowerShell", "echo a@'\n' ; git push --force ; echo 'b'"),
+                  ("PowerShell", "echo @' \ndon't\n'@ ; git push --force ; echo 'x'"),
+                  ("Bash", "nsit list # don't\ngit push --force # '"),
+                  ("Bash", "nsit list $'a\\'' ; git push --force ; echo 'b'"),
+                  ("Bash", "nsit list <<EOF\ndon't\nEOF\ngit push --force; echo 'x'"),
+                  ("Bash", """nsit list "don't"; git push --force; echo "can't\""""),
+                  ("Bash", 'nsit list "$(git push --force)"'),
+                  ("Bash", 'nsit list "`git push --force`"')]
+        for tool, command in hidden:
+            for mode in ("default", "bypassPermissions"):  # there a chained call isn't refused, but the block holds
+                with self.subTest(tool=tool, command=ascii(command), mode=mode):
+                    out = self.p.hook("PreToolUse", tool_name=tool, tool_input={"command": command}, permission_mode=mode)
+                    self.assertEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
 
     def bash(self, command):
         return self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": command})

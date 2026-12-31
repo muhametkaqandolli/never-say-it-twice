@@ -109,13 +109,13 @@ def _output_of(response):
     return str(response or "")
 
 
-def masked_error(command, response):
+def masked_error(command, response, tool="Bash"):
     """The error lines of a command that failed while a chain made it look like success, or None.
 
     It needs both: a chain that can hide an exit code (`;`, `||`, or a pipe into `head`), and a clear error line
     in the output, or an exit code the command echoed. A command that only reads files is never one.
     """
-    shell = unquoted(command or "")
+    shell = unquoted(command, tool)
     if not re.search(r";|\|\||(?<![|>&])\|(?!\|)", shell):
         return None
     if key(shell).split(" ")[0] in READERS:
@@ -166,7 +166,7 @@ def quiet_look(command, error, tool="Bash"):
     `git rev-parse --verify -q main && echo yes`). Haiku was held for a lesson from both, and there is none."""
     from .shell import commands_of, substitutions
     # The exit code is the last list item's: what follows the last `;` or new line (quoted text blanked first).
-    items = [i for i in re.split(r";|\n", unquoted(substitutions(command or "")[0])) if i.strip()]
+    items = [i for i in re.split(r";|\n", unquoted(substitutions(command or "")[0], tool)) if i.strip()]
     items = [i for i in items if i.split()[0] not in CLOSERS]
     steps = commands_of(items[-1], tool) if items else None
     if not steps:
@@ -284,7 +284,7 @@ def record_failure(root, sid, tool, tool_input, error, revision, redactor, index
     (REPEATS sessions or more), and `covered_by`: a kept rule that already speaks to it.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command):
+    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command, tool):
         return None
     with locked(root):
         data = _load(root)
@@ -348,7 +348,7 @@ def record_success(root, sid, tool, tool_input):
     This runs after every tool call, so it returns before doing any work when there is nothing open.
     """
     command = str((tool_input or {}).get("command") or "") if isinstance(tool_input, dict) else ""
-    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command):
+    if tool not in SHELL_TOOLS or not command.strip() or only_nsit(command, tool):
         return
     sess = read_json(_session_path(root, sid))
     if not any(not f.get("asked") for f in sess.get("failures", [])):
@@ -463,13 +463,13 @@ def _has_branch(root, name):
         return True  # can't tell: never stop a command on a guess
 
 
-def missing_base(root, active, command):
+def missing_base(root, active, command, tool="Bash"):
     """(rule, missing, base) when a kept rule was learned from a range on a base branch this repo doesn't have,
     and this command uses that branch again while it is still missing: such a command can only fail.
 
     Haiku kept "Use master, not main" in CLAUDE.md, cited it the next session, and still ran main..HEAD beside
     master..HEAD to compare. Stopping it costs nothing: it could not have worked."""
-    names = {m.group(1) for m in RANGE.finditer(unquoted(command or ""))}
+    names = {m.group(1) for m in RANGE.finditer(unquoted(command, tool))}
     if not names & set(BASES):
         return None
     learned = {f["id"]: f["instead"] for f in all_failures(root) if f.get("instead")}

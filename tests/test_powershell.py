@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -37,6 +38,18 @@ class Reader(unittest.TestCase):
 
     def runs(self, command):
         return pwsh.simple_commands(command)
+
+    def test_a_backtick_joins_the_next_line_only_where_a_word_has_ended(self):
+        """Behind a closed quote or bracket or a member it does. In the middle of a word it takes one character, so a
+        Windows line end still ends the command there (checked with PowerShell's own parser, 7 and 5.1)."""
+        for end in ("\r\n", "\n"):
+            for word in ("'a'", '"a"', "$(a)", "(a)", "@(a)", "'a','b'", "a,'b'", "a,$(b)", "a,", "'a',", "-m:", "-m:'b'", "$x.y", "$x[0]", "$x.y()",
+                         "(a).b", "'a'.b", "@'\nq\n'@"):
+                with self.subTest(word=word, end=end):
+                    self.assertTrue(shell.matches(r"^git push .*--force$", "git push %s`%s  --force" % (word, end), "PowerShell"))
+        for word in ("a", "$x", "a,b", "a$(b)", "$(a)b", "a'b'", "'a'b", "--m='b'", "$x/y", "-Force"):
+            with self.subTest(word=word):
+                self.assertIn("git push", shell.commands_of("echo %s`\r\ngit push" % word, "PowerShell"))
 
     def test_each_disguise_is_read_through(self):
         for command in (
@@ -285,6 +298,29 @@ class Launcher(unittest.TestCase):
         self.assertIn("x&y %PATH% a<b>c^d", claude_md)
         rules = p.index()["rules"]
         self.assertEqual([r["enforce"]["pattern"] for r in rules.values()], [r"\bnpm\s+(install|i)\b"])
+
+    def test_each_value_arrives_whole_in_every_powershell(self):
+        """Windows PowerShell 5.1 splits a value with a quote in it (`x" --project "y` became three arguments), and
+        drops an empty one, unless the launcher writes it out for it."""
+        folder = tempfile.mkdtemp(prefix="nsit-ps-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        os.makedirs(os.path.join(folder, "bin"))
+        os.makedirs(os.path.join(folder, "nsit"))
+        shutil.copy(os.path.join(ROOT, "solution", "bin", "nsit.ps1"), os.path.join(folder, "bin"))
+        with open(os.path.join(folder, "nsit", "__main__.py"), "w") as f:
+            f.write("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        values = ['x" --project "C:\\other', 'say "yes please" now', "ends in \\", "a b\\", 'a\\\\"b c', '"', "", "plain",
+                  '" "', "%PATH% & | <x>", 'tab\there', '\\"']
+        launcher = "& '%s' " % os.path.join(folder, "bin", "nsit.ps1")
+        script = "; ".join(launcher + given for given in (
+            " ".join("'%s'" % v.replace("'", "''") for v in values), "list", "", "add --why 1.10 007 1kb"))
+        arrive = [values, ["list"], [], ["add", "--why", "1.10", "007", "1kb"]]
+        for shell_ in [x for x in (shutil.which("pwsh"), shutil.which("powershell")) if x]:
+            with self.subTest(shell_):
+                out = subprocess.run([shell_, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                                      base64.b64encode(script.encode("utf-16-le")).decode()],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                self.assertEqual([json.loads(x) for x in out.stdout.splitlines()], arrive, out.stderr)
 
 
 class Lock(unittest.TestCase):
