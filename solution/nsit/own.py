@@ -91,12 +91,13 @@ def ps_words(command):
             if opened and text[i + 1:i + 2] not in ("", " ", "\t"):
                 return None
             word = (word or "") + value
-        elif c in " \t" or word is None and text.startswith("`\n", i):  # a backtick joins the next line
+        elif c in " \t":
             if word is not None:
                 words.append(word)
             word = None
-            i += c == "`"
-        elif c in PS_UNQUOTED or ord(c) > 127 and not c.isalnum():  # also a space or a dash that isn't plain ASCII
+        elif word is None and text.startswith(("`\n", "`\r\n"), i):  # a backtick joins the next line
+            i = text.index("\n", i)
+        elif c in PS_UNQUOTED or ord(c) < 32 or ord(c) > 127 and not c.isalnum():  # also any other space or dash
             return None
         else:
             if word is None and not PS_WORD.match(re.split(r"\s", text[i:], maxsplit=1)[0]):
@@ -183,7 +184,7 @@ def only_nsit(command, tool="Bash"):
 NSIT_RUN = re.compile(r"(?:^|[;&|(){}\n`]|\$\(|\b(?:then|do|else|exec|time|xargs)\s)\s*nsit\b")
 # An escaped character, or a quoted value, as each shell reads it.
 QUOTED = {"Bash": re.compile(r"""\\.|\$?'(?:(?<=\$')(?:[^'\\]|\\.)*|[^']*)'|"(?:[^"\\]|\\.)*\"""", re.S),
-          "PowerShell": re.compile(r"""`.|'(?:[^']|'')*'|"(?:[^"`]|`.|"")*\"""", re.S)}
+          "PowerShell": re.compile(r"""`(?:\r\n|.)|'(?:[^']|'')*'|"(?:[^"`]|`.|"")*\"""", re.S)}
 
 CHAINED = ("never-say-it-twice: nothing in this command ran. Run the nsit command on its own: one call with "
            "no &&, ;, pipe, redirect to a file or heredoc (2>&1 is fine), and each value in single quotes (no $(...) or backticks inside "
@@ -208,13 +209,16 @@ def _blank(m):
     return m.group(0)[-1] * 2 if m.group(0)[0] in "$'\"" else m.group(0)
 
 
-def unquoted(command, tool="Bash"):
-    """The command with its quoted values blanked: what is left is what the shell runs."""
-    command = command or ""
+def _as_read(command, tool):
     if tool == "PowerShell":
         from .pwsh import straight
-        command = straight(command)
-    return QUOTED.get(tool, QUOTED["Bash"]).sub(_blank, command)
+        return straight(command)
+    return command or ""
+
+
+def unquoted(command, tool="Bash"):
+    """The command with its quoted values blanked: what is left is what the shell runs."""
+    return QUOTED.get(tool, QUOTED["Bash"]).sub(_blank, _as_read(command, tool))
 
 
 def runs_nsit(command, tool="Bash"):
@@ -225,17 +229,35 @@ def runs_nsit(command, tool="Bash"):
 # A command inside double quotes runs too, and a quote in a comment, a heredoc or a here-string opens nothing.
 RUNS_IN_QUOTES = {"Bash": re.compile(r"\$\(|`"), "PowerShell": re.compile(r"\$\(")}
 NOT_QUOTES = re.compile(r"#|<<|@['\"]")
+ONE_COMMAND = re.compile(r"((?:(?<!>)&|[;|(){}\n])+)")  # what stands between two commands; 2>&1 does not
+MARK = re.compile(r"\0(\d+)\0")  # stands for a quoted value or an escaped character
+NSIT_FIRST = re.compile(r"\s*(?:(?:then|do|else|exec|time|xargs)\s+)*nsit\b")
 
 
 def around_nsit(command, tool="Bash"):
-    """What a rule is matched against: without the quoted values when `nsit` runs in it, as those hold a rule's own
-    words. Where the quotes may hide a command that runs, it stays as it is written: nothing gets past a block."""
+    """What a rule is matched against: without the values an `nsit` call in it quotes, as those hold a rule's own
+    words. What the other commands quote stays (`bash -c 'git push --force'`), and where a quote may hide a command
+    that runs, everything stays as it is written: nothing gets past a block."""
     if not runs_nsit(command, tool):
         return command
-    text = unquoted(command, tool)
-    if NOT_QUOTES.search(text) or RUNS_IN_QUOTES.get(tool, RUNS_IN_QUOTES["Bash"]).search(command):
+    if "\0" in command or NOT_QUOTES.search(unquoted(command, tool)):
         return command
-    return text
+    kept = []
+
+    def mark(m):
+        kept.append(m.group(0))
+        return "\0%d\0" % (len(kept) - 1)
+
+    quoted, runs = QUOTED.get(tool, QUOTED["Bash"]), RUNS_IN_QUOTES.get(tool, RUNS_IN_QUOTES["Bash"])
+    escaped = r"(?s)`." if tool == "PowerShell" else r"(?s)\\."
+    parts = ONE_COMMAND.split(quoted.sub(mark, _as_read(command, tool)))
+    for n, part in enumerate(parts):
+        mine = NSIT_FIRST.match(part)
+        values = [kept[int(at)] for at in MARK.findall(part)]
+        if mine and any(v[0] == '"' and runs.search(re.sub(escaped, "", v)) for v in values):
+            return command
+        parts[n] = MARK.sub(lambda m: quoted.sub(_blank, kept[int(m.group(1))]) if mine else kept[int(m.group(1))], part)
+    return "".join(parts)
 
 
 def own_call(command, root=None, tool="Bash"):

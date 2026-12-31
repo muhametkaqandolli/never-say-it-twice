@@ -299,14 +299,16 @@ class Launcher(unittest.TestCase):
             f.write("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
         values = ['x" --project "C:\\other', 'say "yes please" now', "ends in \\", "a b\\", 'a\\\\"b c', '"', "", "plain",
                   '" "', "%PATH% & | <x>", 'tab\there', '\\"']
-        script = "& '%s' %s" % (os.path.join(folder, "bin", "nsit.ps1"),
-                                " ".join("'%s'" % v.replace("'", "''") for v in values))
+        launcher = "& '%s' " % os.path.join(folder, "bin", "nsit.ps1")
+        script = "; ".join(launcher + given for given in (
+            " ".join("'%s'" % v.replace("'", "''") for v in values), "list", "", "add --why 1.10 007 1kb"))
+        arrive = [values, ["list"], [], ["add", "--why", "1.10", "007", "1kb"]]
         for shell_ in [x for x in (shutil.which("pwsh"), shutil.which("powershell")) if x]:
             with self.subTest(shell_):
                 out = subprocess.run([shell_, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
                                       base64.b64encode(script.encode("utf-16-le")).decode()],
                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
-                self.assertEqual(json.loads(out.stdout), values, out.stderr)
+                self.assertEqual([json.loads(x) for x in out.stdout.splitlines()], arrive, out.stderr)
 
 
 class Lock(unittest.TestCase):

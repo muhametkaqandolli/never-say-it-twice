@@ -10,9 +10,10 @@ $check = 'import sys; sys.exit(sys.version_info < (3, 8))'
 # written \", because 5.1 counts the quotes to decide whether to add its own).
 $given = $args
 if ("$(Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue)" -in '', 'Legacy') {
-    $given = foreach ($value in $args) { foreach ($one in $value) {
-        '"' + ("$one" -replace '(\\*)"', '$1$1""' -replace '(\\+)$', '$1$1') + '"'
-    } }
+    $given = @(foreach ($value in $args) { foreach ($one in $value) {
+        if ($one -isnot [string]) { $one; continue }  # a number: PowerShell itself passes it as it was typed
+        '"' + ($one -replace '(\\*)"', '$1$1""' -replace '(\\+)$', '$1$1') + '"'
+    } })
 }
 foreach ($try in @(@('python3'), @('python'), @('py', '-3'))) {
     $exe = Get-Command $try[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1

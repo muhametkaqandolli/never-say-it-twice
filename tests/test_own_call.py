@@ -126,7 +126,7 @@ PS_REFUSED = [
     "nsit list @x",
     "nsit add --rule x --why y -- --project=C:/other",                   # PowerShell takes the -- away
     "nsit list -f.md", "nsit list -f:x", "nsit list ]--project=C:/other",                                # split, or a parameter of its own
-    "nsit list a\u00a0--project=C:/other",
+    "nsit list a\u00a0--project=C:/other", "nsit list a\x0b--project=C:/other", "nsit list a\x0c--project=C:/other",
     "nsit list 'open",
 ]
 
@@ -165,6 +165,17 @@ class OwnCallHook(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
+    def test_the_words_a_call_quotes_are_no_break(self):
+        self.p.run("add", "--rule", "Never force push.", "--why", "It loses work", "--tool", "Bash",
+                   "--pattern", r"\bgit\s+push\b.*--force", "--block-first")
+        add = "nsit add --why x --rule 'Use `x`, never $(git push --force)'"
+        for tool in ("Bash", "PowerShell"):
+            for command in (add + "; ls", "ls; " + add + " 2>&1", "ls && " + add + " --on 'Bash:git push --force'"):
+                with self.subTest(tool=tool, command=command):
+                    out = self.p.hook("PreToolUse", tool_name=tool, tool_input={"command": command},
+                                      permission_mode="bypassPermissions")
+                    self.assertNotEqual((out or {}).get("hookSpecificOutput", {}).get("permissionDecision"), "deny")
+
     def test_nothing_hides_from_a_block_behind_an_nsit_call(self):
         self.p.run("add", "--rule", "Never force push.", "--why", "It loses work", "--tool", "Bash",
                   "--pattern", r"\bgit\s+push\b.*--force", "--block-first")
@@ -175,6 +186,15 @@ class OwnCallHook(unittest.TestCase):
                   ("PowerShell", "echo 'a\u2019 ; git push --force ; echo \u2018b'"),
                   ("PowerShell", "nsit list # don't\ngit push --force # '"),
                   ("PowerShell", "nsit list @'\ndon't\n'@\ngit push --force; echo 'x'"),
+                  ("Bash", "nsit list; bash -c 'git push --force'"),
+                  ("Bash", "nsit list && git 'push' '--force'"),
+                  ("Bash", "nsit list 2>&1; eval 'git push --force'"),
+                  ("PowerShell", "nsit list; iex 'git push --force'"),
+                  ("PowerShell", "nsit list; & 'git' push --force"),
+                  ("PowerShell", "nsit list; pwsh -c 'git push --force'"),
+                  ("PowerShell", 'git push "origin"`\r\n  --force'),
+                  ("PowerShell", 'git push "origin"`\n  --force'),
+                  ("PowerShell", "echo a'b'`\r\ngit push --force"),
                   ("PowerShell", "echo a`\n#b; git push --force"),
                   ("PowerShell", "echo a`\r\ngit push --force"),
                   ("PowerShell", "echo a `\r\n  b; git push --force"),

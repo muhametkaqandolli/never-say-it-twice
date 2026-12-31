@@ -108,14 +108,14 @@ BLOCK_REF = re.compile(r"\x00(\d+)\x00")
 
 
 # PowerShell takes a curly quote for a straight one, also to end a string, and a carriage return for a new line.
-# A backtick at the end of a word takes only the \r of a Windows line end, so the command ends there.
 STRAIGHT = {ord(c): straight for straight, curly in (("'", "\u2018\u2019\u201a\u201b"), ('"', "\u201c\u201d\u201e"))
             for c in curly}
 
 
 def straight(text):
-    """The text with the quotes and line ends PowerShell reads as plain ones written as those."""
-    return re.sub(r"(?<=[^\s`])`\r\n", "\n", text or "").replace("\r\n", "\n").replace("\r", "\n").translate(STRAIGHT)
+    """The text with the quotes and line ends PowerShell reads as plain ones written as those. A Windows line end
+    behind a backtick stays: what it does depends on where it stands (see _scan)."""
+    return re.sub(r"(?<!`)\r\n|\r(?!\n)", "\n", text or "").translate(STRAIGHT)
 
 
 class Unreadable(Exception):
@@ -207,6 +207,7 @@ def _scan(text):
     stmts, cur, blocks = [], [], []
     state = {"word": None, "quoted": False, "piped": False}
     i, n = 0, len(text)
+    closed = None  # where a quote ended that also opened its word: the word ends there
 
     def add(piece, quoted=False):
         if state["word"] is None:
@@ -241,9 +242,11 @@ def _scan(text):
             end_stmt()
             i += 1
         elif c == "`":
-            if nxt == "\n" and fresh:  # a line continuation; in the middle of a word it is only a character
-                i += 2
-            else:
+            wrap = re.compile(r"\r?\n").match(text, i + 1)
+            if wrap and (fresh or closed == i):  # a line continuation
+                end_word()
+                i = wrap.end()
+            else:  # in the middle of a word it takes one character, so a Windows line end still ends the command
                 add(nxt)
                 i += 2
         elif op and (not cur and not fresh and VAR.fullmatch(state["word"]) or
@@ -269,12 +272,14 @@ def _scan(text):
             end = _single_end(text, i)
             add(text[i + 1:end].replace("''", "'"), quoted=fresh)
             i = end + 1
+            closed = i if fresh else closed
         elif c == '"':
             end = _double_end(text, i)
             body = text[i + 1:end]
             _subexpressions(body, blocks)
             add(re.sub(r"`(.)", r"\1", body.replace('""', '"')), quoted=fresh)
             i = end + 1
+            closed = i if fresh else closed
         elif c == "$" and nxt == "{":  # ${env:Path}: a variable's name in braces
             end = text.find("}", i)
             if end < 0:
