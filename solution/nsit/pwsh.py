@@ -214,7 +214,7 @@ def _scan(text):
     def ended():
         """Has the word ended at i, so that a backtick there joins the next line and is no character of the word?"""
         behind = r"\$(?:[\w:]+|\{[^}]*\})%s+" % MEMBER if closed <= begin else MEMBER + "*"
-        return bool(re.fullmatch(behind, text[max(begin, closed):i]))
+        return i == begin or bool(re.fullmatch(behind, text[max(begin, closed):i]))  # or not begun: `a,` or `-m:`
 
     def add(piece, quoted=False):
         if state["word"] is None:

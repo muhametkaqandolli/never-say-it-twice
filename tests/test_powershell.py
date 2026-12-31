@@ -43,7 +43,7 @@ class Reader(unittest.TestCase):
         """Behind a closed quote or bracket or a member it does. In the middle of a word it takes one character, so a
         Windows line end still ends the command there (checked with PowerShell's own parser, 7 and 5.1)."""
         for end in ("\r\n", "\n"):
-            for word in ("'a'", '"a"', "$(a)", "(a)", "@(a)", "'a','b'", "a,'b'", "a,$(b)", "-m:'b'", "$x.y", "$x[0]", "$x.y()",
+            for word in ("'a'", '"a"', "$(a)", "(a)", "@(a)", "'a','b'", "a,'b'", "a,$(b)", "a,", "'a',", "-m:", "-m:'b'", "$x.y", "$x[0]", "$x.y()",
                          "(a).b", "'a'.b", "@'\nq\n'@"):
                 with self.subTest(word=word, end=end):
                     self.assertTrue(shell.matches(r"^git push .*--force$", "git push %s`%s  --force" % (word, end), "PowerShell"))
