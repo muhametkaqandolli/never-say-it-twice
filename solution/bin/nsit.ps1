@@ -5,13 +5,22 @@
 # has really run (Windows' python3 can be the Microsoft Store's stand-in, which only prints how to install it).
 $main = Join-Path (Split-Path -Parent $PSScriptRoot) 'nsit\__main__.py'
 $check = 'import sys; sys.exit(sys.version_info < (3, 8))'
+# Windows PowerShell 5.1 (and 7 before 7.3) passes a quote in a value on as it is, so the value fell apart, and
+# drops an empty one. There, each value is written out as Python reads a command line (a quote is doubled, not
+# written \", because 5.1 counts the quotes to decide whether to add its own).
+$given = $args
+if ("$(Get-Variable PSNativeCommandArgumentPassing -ValueOnly -ErrorAction SilentlyContinue)" -in '', 'Legacy') {
+    $given = foreach ($value in $args) { foreach ($one in $value) {
+        '"' + ("$one" -replace '(\\*)"', '$1$1""' -replace '(\\+)$', '$1$1') + '"'
+    } }
+}
 foreach ($try in @(@('python3'), @('python'), @('py', '-3'))) {
     $exe = Get-Command $try[0] -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
     if (-not $exe) { continue }
     $pre = @($try | Select-Object -Skip 1)
     & $exe.Source @pre -I -S -c $check *> $null
     if ($LASTEXITCODE -eq 0) {
-        & $exe.Source @pre -I $main @args
+        & $exe.Source @pre -I $main @given
         exit $LASTEXITCODE
     }
 }

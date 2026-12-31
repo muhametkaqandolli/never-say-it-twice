@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -285,6 +286,27 @@ class Launcher(unittest.TestCase):
         self.assertIn("x&y %PATH% a<b>c^d", claude_md)
         rules = p.index()["rules"]
         self.assertEqual([r["enforce"]["pattern"] for r in rules.values()], [r"\bnpm\s+(install|i)\b"])
+
+    def test_each_value_arrives_whole_in_every_powershell(self):
+        """Windows PowerShell 5.1 splits a value with a quote in it (`x" --project "y` became three arguments), and
+        drops an empty one, unless the launcher writes it out for it."""
+        folder = tempfile.mkdtemp(prefix="nsit-ps-")
+        self.addCleanup(shutil.rmtree, folder, ignore_errors=True)
+        os.makedirs(os.path.join(folder, "bin"))
+        os.makedirs(os.path.join(folder, "nsit"))
+        shutil.copy(os.path.join(ROOT, "solution", "bin", "nsit.ps1"), os.path.join(folder, "bin"))
+        with open(os.path.join(folder, "nsit", "__main__.py"), "w") as f:
+            f.write("import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        values = ['x" --project "C:\\other', 'say "yes please" now', "ends in \\", "a b\\", 'a\\\\"b c', '"', "", "plain",
+                  '" "', "%PATH% & | <x>", 'tab\there', '\\"']
+        script = "& '%s' %s" % (os.path.join(folder, "bin", "nsit.ps1"),
+                                " ".join("'%s'" % v.replace("'", "''") for v in values))
+        for shell_ in [x for x in (shutil.which("pwsh"), shutil.which("powershell")) if x]:
+            with self.subTest(shell_):
+                out = subprocess.run([shell_, "-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand",
+                                      base64.b64encode(script.encode("utf-16-le")).decode()],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
+                self.assertEqual(json.loads(out.stdout), values, out.stderr)
 
 
 class Lock(unittest.TestCase):

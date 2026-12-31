@@ -102,8 +102,20 @@ STATIC_WRITERS = {"writealltext", "writealllines", "writeallbytes", "appendallte
 REDIRECT = re.compile(r"(?:[1-6*])?>>?(?:&[12])?")
 QUOTED = re.compile(r"""'((?:[^']|'')*)'|"((?:[^"`]|`.|"")*)\"""", re.S)
 VAR = re.compile(r"\$([\w:]+|\{[^}]*\})")
+HERE = re.compile(r"""@['"][^\S\n]*\n""")  # inside a word, `x@'` opens a usual string
 BLOCK = "\x00%d\x00"
 BLOCK_REF = re.compile(r"\x00(\d+)\x00")
+
+
+# PowerShell takes a curly quote for a straight one, also to end a string, and a carriage return for a new line.
+# A backtick at the end of a word takes only the \r of a Windows line end, so the command ends there.
+STRAIGHT = {ord(c): straight for straight, curly in (("'", "\u2018\u2019\u201a\u201b"), ('"', "\u201c\u201d\u201e"))
+            for c in curly}
+
+
+def straight(text):
+    """The text with the quotes and line ends PowerShell reads as plain ones written as those."""
+    return re.sub(r"(?<=[^\s`])`\r\n", "\n", text or "").replace("\r\n", "\n").replace("\r", "\n").translate(STRAIGHT)
 
 
 class Unreadable(Exception):
@@ -222,16 +234,15 @@ def _scan(text):
         nxt = text[i + 1] if i + 1 < n else ""
         fresh = state["word"] is None
         op = c if c == "=" else c + "=" if c in "+-*/%?" and nxt == "=" else None
-        if c in " \t\r":  # a comma stays in the word: `a,b` is one list, split where a cmdlet binds it
+        if c != "\n" and c.isspace():  # a comma stays in the word: `a,b` is one list, split where a cmdlet binds it
             end_word()
             i += 1
         elif c in "\n;":
             end_stmt()
             i += 1
         elif c == "`":
-            if nxt in ("\n", "\r"):  # a line continuation
-                end_word()
-                i += 3 if text[i + 1:i + 3] == "\r\n" else 2
+            if nxt == "\n" and fresh:  # a line continuation; in the middle of a word it is only a character
+                i += 2
             else:
                 add(nxt)
                 i += 2
@@ -246,7 +257,7 @@ def _scan(text):
         elif c == "#" and fresh:
             end = text.find("\n", i)
             i = n if end < 0 else end
-        elif c == "@" and nxt and nxt in "'\"" and text[i + 2:i + 3] in ("\n", "\r"):  # a here-string
+        elif c == "@" and HERE.match(text, i) and (fresh or state["word"][-1:] in (",", ":", "+", "]")):  # a here-string
             end = text.find("\n" + nxt + "@", i + 2)
             if end < 0:
                 raise Unreadable("unclosed here-string")
@@ -350,7 +361,7 @@ class _Reader:
             raise Unreadable("too deep")
         self.depth, self.both = depth, both
         self.known = dict(known or {})
-        self.stmts, self.blocks = _scan(text)
+        self.stmts, self.blocks = _scan(straight(text))
 
     def plain(self, word):
         """A word as PowerShell hands it over: a variable that holds a known string is that string."""

@@ -321,7 +321,7 @@ def pre_tool_use(data, root):
     """
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") in SHELL_TOOLS else None
     mode = data.get("permission_mode")
-    if command and mode not in ("plan", "bypassPermissions") and own.chained_nsit(command):
+    if command and mode not in ("plan", "bypassPermissions") and own.chained_nsit(command, data["tool_name"]):
         # Refused before the rules look at it: nothing in it runs, so it breaks no rule and uses up no hold.
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": own.CHAINED}}
@@ -331,7 +331,7 @@ def pre_tool_use(data, root):
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
-            and own.own_call(command, root):
+            and own.own_call(command, root, data["tool_name"]):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     if command and spec.get("permissionDecision") != "deny":
@@ -349,7 +349,7 @@ def _moved_first(data, root):
     if not sess.get("gone"):
         return None
     tool, tool_input = data.get("tool_name") or "", data.get("tool_input") or {}
-    if tool in SHELL_TOOLS and own.only_nsit(str(tool_input.get("command") or "")):
+    if tool in SHELL_TOOLS and own.only_nsit(str(tool_input.get("command") or ""), tool):
         return None
     done = sess.get("gone_held") or []
     hits = [i for i in moved.first_use(root, sess["gone"], tool, tool_input, data.get("cwd")) if moved.name(i) not in done]
@@ -375,8 +375,8 @@ def rules_before(data, root):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     command = tool_input.get("command") if tool in SHELL_TOOLS else None
-    if command and not own.only_nsit(command):
-        known = failures.missing_base(root, R.Index(root, P.Files(root)).active(), command)
+    if command and not own.only_nsit(command, tool):
+        known = failures.missing_base(root, R.Index(root, P.Files(root)).active(), command, tool)
         if known:  # a range on a base branch a kept rule says this repo doesn't have: it can only fail
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                            "permissionDecisionReason": failures.missing_base_reason(*known)}}
@@ -414,10 +414,10 @@ def post_tool_use(data, root):
     """
     sid, tool, tool_input = data.get("session_id"), data.get("tool_name") or "", data.get("tool_input") or {}
     command = str(tool_input.get("command") or "") if tool in SHELL_TOOLS and isinstance(tool_input, dict) else ""
-    if own.only_nsit(command):
+    if own.only_nsit(command, tool):
         failures.record_success(root, sid, tool, tool_input)
         return kept_message(root)
-    hidden = failures.masked_error(command, data.get("tool_response")) if command else None
+    hidden = failures.masked_error(command, data.get("tool_response"), tool) if command else None
     if hidden:  # it failed, but the chain made it look like success: the same as a failure, never a fix
         return _failure_note(data, root, hidden, "PostToolUse", MASKED)
     failures.record_success(root, sid, tool, tool_input)

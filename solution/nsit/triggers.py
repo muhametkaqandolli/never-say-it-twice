@@ -119,7 +119,7 @@ def for_prompt(root, files, sid, prompt):
 def for_tool(root, files, sid, tool, tool_input):
     """Store rules whose tool pattern this call matches and that were not shown this session: [(rec, trigger)]."""
     text = subject(tool, tool_input, root)
-    if not text or (tool in SHELL_TOOLS and only_nsit(text)):
+    if not text or (tool in SHELL_TOOLS and only_nsit(text, tool)):
         return []
     shown = _shown(root, sid)
     found = []
@@ -156,7 +156,7 @@ def _paths_in(tool, tool_input, root):
         return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
     if tool in SHELL_TOOLS:
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
-        if only_nsit(command):
+        if only_nsit(command, tool):
             return []
         if tool == "PowerShell":
             command = command.replace("\\", "/")  # src\app is the folder src/app

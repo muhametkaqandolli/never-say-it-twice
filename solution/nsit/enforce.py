@@ -15,7 +15,7 @@ from . import places as P
 from . import rules as R
 from . import shell
 from .guard_script import SAYS_RULES
-from .own import only_nsit, runs_nsit, unquoted
+from .own import around_nsit, only_nsit
 from .util import locked, now_iso, one_line, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -114,9 +114,8 @@ def subject(tool, tool_input, root):
     """The text a pattern is matched against: the command, or the project-relative path."""
     ti = tool_input if isinstance(tool_input, dict) else {}
     if tool in shell.SHELL_TOOLS:
-        command = str(ti.get("command") or "")
         # An nsit call quotes a rule's words (`--what 'ran npm install --force'`): only what runs around it counts.
-        return unquoted(command) if runs_nsit(command) else command
+        return around_nsit(str(ti.get("command") or ""), tool)
     path = ti.get("file_path") or ti.get("notebook_path") or ti.get("path")
     if path:
         p = str(path)
@@ -189,7 +188,7 @@ def _where(rec):
 def check(root, tool, tool_input, cwd=None):
     """Return the PreToolUse hook output for this call, or None when it breaks no rule."""
     text = subject(tool, tool_input, root)
-    if not text or (tool in shell.SHELL_TOOLS and only_nsit(text)):
+    if not text or (tool in shell.SHELL_TOOLS and only_nsit(text, tool)):
         return None  # the plugin's own command is never a break; anything chained to it is checked
     files = P.Files(root)
     active = R.Index(root, files).active()
