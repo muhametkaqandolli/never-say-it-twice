@@ -29,7 +29,15 @@ In Claude Code:
 /plugin install never-say-it-twice --marketplace muhametkaqandolli/never-say-it-twice
 ```
 
-Then start a new session; there's nothing to set up. To try it from a clone of this repo without installing it, run `./try-plugin ~/some-project`.
+Then start a new session; there's nothing to set up.
+
+**To get updates,** turn on auto-update for `never-say-it-twice` once, under `/plugin`, **Marketplaces**: Claude Code leaves it off for most marketplaces. Or update by hand in a terminal, and then start a new session:
+
+```
+claude plugin update never-say-it-twice@never-say-it-twice
+```
+
+To try it from a clone of this repo without installing it, run `./try-plugin ~/some-project`.
 
 ## How it works
 
