@@ -250,12 +250,16 @@ def around_nsit(command, tool="Bash"):
 
     quoted, runs = QUOTED.get(tool, QUOTED["Bash"]), RUNS_IN_QUOTES.get(tool, RUNS_IN_QUOTES["Bash"])
     escaped = r"(?s)`." if tool == "PowerShell" else r"(?s)\\."
-    parts = ONE_COMMAND.split(quoted.sub(mark, _as_read(command, tool)))
+    text = quoted.sub(mark, _as_read(command, tool))
+    if tool == "PowerShell" and ("--%" in text or "`\r\n" in kept):
+        return command  # behind --% quotes mean nothing, and a wrapped line may end the command
+    parts = ONE_COMMAND.split(text)
     for n, part in enumerate(parts):
         mine = NSIT_FIRST.match(part)
-        values = [kept[int(at)] for at in MARK.findall(part)]
-        if mine and any(v[0] == '"' and runs.search(re.sub(escaped, "", v)) for v in values):
-            return command
+        if mine:
+            double = [v for v in (kept[int(at)] for at in MARK.findall(part)) if v[0] == '"']
+            if any(runs.search(re.sub(escaped, "", v)) for v in double) or tool != "PowerShell" and "`" in part:
+                return command
         parts[n] = MARK.sub(lambda m: quoted.sub(_blank, kept[int(m.group(1))]) if mine else kept[int(m.group(1))], part)
     return "".join(parts)
 

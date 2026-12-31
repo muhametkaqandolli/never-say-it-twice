@@ -103,6 +103,8 @@ REDIRECT = re.compile(r"(?:[1-6*])?>>?(?:&[12])?")
 QUOTED = re.compile(r"""'((?:[^']|'')*)'|"((?:[^"`]|`.|"")*)\"""", re.S)
 VAR = re.compile(r"\$([\w:]+|\{[^}]*\})")
 HERE = re.compile(r"""@['"][^\S\n]*\n""")  # inside a word, `x@'` opens a usual string
+# A member, an index or a call behind a value: `$x.y`, `(a)[0]`, `$x.y()`.
+MEMBER = r"(?:\.\w+|\[[^\]\n]*\]|\([^()\n]*\))"
 BLOCK = "\x00%d\x00"
 BLOCK_REF = re.compile(r"\x00(\d+)\x00")
 
@@ -207,7 +209,12 @@ def _scan(text):
     stmts, cur, blocks = [], [], []
     state = {"word": None, "quoted": False, "piped": False}
     i, n = 0, len(text)
-    closed = None  # where a quote ended that also opened its word: the word ends there
+    begin = closed = 0  # where this word, or this item of its list, starts; and where the quote or bracket ends that opens it
+
+    def ended():
+        """Has the word ended at i, so that a backtick there joins the next line and is no character of the word?"""
+        behind = r"\$(?:[\w:]+|\{[^}]*\})%s+" % MEMBER if closed <= begin else MEMBER + "*"
+        return bool(re.fullmatch(behind, text[max(begin, closed):i]))
 
     def add(piece, quoted=False):
         if state["word"] is None:
@@ -234,6 +241,8 @@ def _scan(text):
         c = text[i]
         nxt = text[i + 1] if i + 1 < n else ""
         fresh = state["word"] is None
+        if fresh or text[i - 1] == "," or text[i - 1] == ":" and re.fullmatch(r"-\w+:", state["word"]):
+            begin = i
         op = c if c == "=" else c + "=" if c in "+-*/%?" and nxt == "=" else None
         if c != "\n" and c.isspace():  # a comma stays in the word: `a,b` is one list, split where a cmdlet binds it
             end_word()
@@ -243,7 +252,7 @@ def _scan(text):
             i += 1
         elif c == "`":
             wrap = re.compile(r"\r?\n").match(text, i + 1)
-            if wrap and (fresh or closed == i):  # a line continuation
+            if wrap and (fresh or ended()):  # a line continuation
                 end_word()
                 i = wrap.end()
             else:  # in the middle of a word it takes one character, so a Windows line end still ends the command
@@ -267,19 +276,20 @@ def _scan(text):
             if nxt == '"':
                 _subexpressions(text[i + 2:end], blocks)
             add(text[i + 2:end].strip("\r\n"), quoted=fresh)
+            closed = end + 3 if begin == i else closed
             i = end + 3
         elif c == "'":
             end = _single_end(text, i)
             add(text[i + 1:end].replace("''", "'"), quoted=fresh)
+            closed = end + 1 if begin == i else closed
             i = end + 1
-            closed = i if fresh else closed
         elif c == '"':
             end = _double_end(text, i)
             body = text[i + 1:end]
             _subexpressions(body, blocks)
             add(re.sub(r"`(.)", r"\1", body.replace('""', '"')), quoted=fresh)
+            closed = end + 1 if begin == i else closed
             i = end + 1
-            closed = i if fresh else closed
         elif c == "$" and nxt == "{":  # ${env:Path}: a variable's name in braces
             end = text.find("}", i)
             if end < 0:
@@ -289,6 +299,7 @@ def _scan(text):
         elif (c == "$" or c == "@") and nxt == "(" or c == "@" and nxt == "{":
             end = _closing(text, i + 1, nxt, ")" if nxt == "(" else "}")
             block(i + 2, end)
+            closed = end + 1 if begin == i else closed
             i = end + 1
         elif c == "(" and not fresh and STATIC.match(state["word"] + "()"):  # [IO.File]::Delete('x')
             end = _closing(text, i, "(", ")")
@@ -297,6 +308,7 @@ def _scan(text):
         elif c in "({":
             end = _closing(text, i, c, ")" if c == "(" else "}")
             block(i + 1, end)
+            closed = end + 1 if begin == i else closed
             i = end + 1
         elif c in ")}":
             raise Unreadable("unopened bracket")

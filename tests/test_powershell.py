@@ -39,6 +39,18 @@ class Reader(unittest.TestCase):
     def runs(self, command):
         return pwsh.simple_commands(command)
 
+    def test_a_backtick_joins_the_next_line_only_where_a_word_has_ended(self):
+        """Behind a closed quote or bracket or a member it does. In the middle of a word it takes one character, so a
+        Windows line end still ends the command there (checked with PowerShell's own parser, 7 and 5.1)."""
+        for end in ("\r\n", "\n"):
+            for word in ("'a'", '"a"', "$(a)", "(a)", "@(a)", "'a','b'", "a,'b'", "a,$(b)", "-m:'b'", "$x.y", "$x[0]", "$x.y()",
+                         "(a).b", "'a'.b", "@'\nq\n'@"):
+                with self.subTest(word=word, end=end):
+                    self.assertTrue(shell.matches(r"^git push .*--force$", "git push %s`%s  --force" % (word, end), "PowerShell"))
+        for word in ("a", "$x", "a,b", "a$(b)", "$(a)b", "a'b'", "'a'b", "--m='b'", "$x/y", "-Force"):
+            with self.subTest(word=word):
+                self.assertIn("git push", shell.commands_of("echo %s`\r\ngit push" % word, "PowerShell"))
+
     def test_each_disguise_is_read_through(self):
         for command in (
                 "git push --force",
