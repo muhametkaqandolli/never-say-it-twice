@@ -38,6 +38,13 @@ class OwnCode(unittest.TestCase):
             pattern = next(x for x in read(".githooks", "pre-commit").splitlines() if x.startswith(name + "'"))
             self.assertIn(pattern[len(name):], read("check"))
 
+    def test_the_plugin_names_no_version(self):
+        """Claude Code skips an update while the version stays the same. With none, each commit on main is one."""
+        import json
+        market = json.loads(read(".claude-plugin", "marketplace.json"))
+        for where in [json.loads(read("solution", ".claude-plugin", "plugin.json"))] + market["plugins"]:
+            self.assertNotIn("version", where)
+
     def test_every_link_in_the_docs_leads_to_a_file(self):
         pages = ["README.md"] + ["docs/" + f for f in os.listdir(os.path.join(ROOT, "docs")) if f.endswith(".md")]
         for page in pages:
