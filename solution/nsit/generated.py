@@ -12,7 +12,7 @@ import os
 import re
 import time
 
-from . import shell
+from . import rules as R, shell
 from .state import _path, _safe
 from .util import atomic_write, below, ensure_gitignore, git, read_text, today
 
@@ -172,13 +172,12 @@ def rule_args(made, source, command):
 
 def covered(index, made):
     """A kept rule already scoped to this file says how it is made."""
-    return any(made in ((rec.get("scope") or {}).get("paths") or []) and (rec.get("source") or {}).get("kind") == "command"
-               for rec in index.active())
+    return any(R.of_command(rec) and made in R.scope_paths(rec) for rec in index.active())
 
 
 def says(index, command):
     """True when a rule kept for a generated file already tells sessions to run this command."""
-    return any((rec.get("source") or {}).get("kind") == "command" and "`%s`" % command in rec["text"]
+    return any(R.of_command(rec) and "`%s`" % command in str(rec.get("text"))
                for rec in index.active())
 
 

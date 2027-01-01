@@ -11,9 +11,9 @@ import shlex
 import time
 import unittest
 
-from tests.helpers import Project
+from tests.helpers import RECORDS, Project
 
-from nsit import generated as G
+from nsit import generated as G, rules as R
 
 FILES = {
     "CLAUDE.md": "# shop\n\nA small shop front.\n",
@@ -215,6 +215,36 @@ class Offered(unittest.TestCase):
         stop = self.p.hook("Stop", stop_hook_active=False)
         self.assertEqual((stop or {}).get("decision"), "block", "the person's rule was left as it was")
         self.assertIn("d1", stop["reason"])
+
+
+class OddRecords(unittest.TestCase):
+    """A record comes with the repo. One with an odd source or place must not stop the hooks for the others."""
+
+    def setUp(self):
+        self.p = Project(claude_md="# Demo\n\nSmall app.\n")
+        self.addCleanup(self.p.cleanup)
+
+    def test_the_prompt_is_still_drafted_and_the_turn_still_held(self):
+        odd = [dict(source=s, scope={}) for s in ("CLAUDE.md", ["CLAUDE.md"], 7, True)]
+        odd += [dict(source={"kind": "command"}, scope=s) for s in ("docs", ["docs"], {"paths": "docs"}, {"paths": {"a": 1}}, {"paths": [["a"]]})]
+        for n, more in enumerate(odd):
+            for status in ("active", "retired"):
+                with self.subTest(status=status, **more):
+                    self.p.write(RECORDS + "/other.json", json.dumps(dict(more, text="Use pnpm.", status=status, place="inline")))
+                    sid = "%s%d" % (status, n)
+                    self.p.hook("SessionStart", session_id=sid, source="startup")
+                    out = self.p.hook("UserPromptSubmit", session_id=sid, prompt="never edit legacy%d/ because it is frozen" % n)
+                    self.assertIn("nsit keep", json.dumps(out or {}))
+                    out = self.p.hook("Stop", session_id=sid)
+                    self.assertEqual((out or {}).get("decision"), "block")
+
+    def test_a_rule_can_still_be_offered_and_kept(self):
+        for source, scope in (("CLAUDE.md", {}), ({"kind": "command"}, "docs"), ({"kind": "command"}, {"paths": "docs"})):
+            index = type("Index", (), {"active": lambda self: [dict(source=source, scope=scope, status="active")]})()
+            with self.subTest(source=source, scope=scope):
+                self.assertFalse(G.covered(index, "config/settings.json"))
+                self.assertFalse(G.says(index, "npm run gen"))
+                self.assertIsNone(R.made_file(index.active()[0]))
 
 
 if __name__ == "__main__":
