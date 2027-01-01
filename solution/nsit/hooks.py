@@ -12,7 +12,7 @@ import re
 import sys
 
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
+from .util import STATE_DIR, below, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
 
 
 class _Lazy:
@@ -254,7 +254,7 @@ def user_prompt_submit(data, root):
     drafts = []
     if not found["correction"]:  # a correction is counted with `nsit break`, as before
         from .util import person
-        found_drafts = draft.find(prompt, root)
+        found_drafts = draft.find(prompt, root, here=below(root, os.environ.get("CLAUDE_PROJECT_DIR")))
         if found_drafts:
             candidates = list(_candidates(root, files, index))
             for d in found_drafts:
@@ -386,7 +386,7 @@ def rules_before(data, root):
     reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
     files = P.Files(root)
     moment = triggers.for_tool(root, files, sid, tool, tool_input)
-    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input)
+    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input, below(root, data.get("cwd")))
     if not (moment or notes or holds):
         return out
     redactor = Redactor(root)
@@ -628,7 +628,7 @@ def main(argv, stdin=None, stdout=None):
     # A short hash of the id survives it and still tells sessions apart.
     data["session_id"] = session_key(data.get("session_id"))
     try:
-        root = project_root(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or None)
+        root = project_root()
         out = fn(data, root)
     except Exception as e:  # never break the session
         print("never-say-it-twice: the %s hook failed: %s" % (event, e), file=sys.stderr)
