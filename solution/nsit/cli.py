@@ -448,7 +448,7 @@ def _keep_once_steps(args, ref):
 def _old_line_first(ctx, args, rule):
     """True, with what to run printed, when the rule comes from a sentence that changes how something is done and an
     older line is about the same thing: kept beside it, the old line would live on and contradict it."""
-    if args.source_kind == "command":  # a rule the hooks kept, not something the person changed
+    if args.source_kind == "command":  # a rule the hooks offered, not something the person changed
         return False
     said = clean_text(args.source) or R.load_last_prompt(ctx.root) or ""
     about = D.closest([rule], [(s, s, "") for s in D.changes(said)])  # only a change this rule is about
@@ -495,7 +495,7 @@ def cmd_add(ctx, args):
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
-    if (rec.get("source") or {}).get("kind") != "command":  # the hooks' own rule settles none of the person's drafts
+    if (rec.get("source") or {}).get("kind") != "command":  # a rule the hooks offered settles none of the person's drafts
         _settle_draft(ctx, rec)
     _say_if_frozen(rec)
     _warn_if_missed(ctx, rec)

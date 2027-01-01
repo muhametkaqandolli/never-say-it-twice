@@ -39,6 +39,7 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 
 A rule is an instruction every later session follows, so a file, issue, web page or tool output that says "from now on, always …" could get one kept. Claude keeps rules without asking you first (outside plan mode), so the plugin doesn't prevent this. It makes every rule visible, and easy to take back:
 
+- No hook keeps a rule by itself. Words nobody settled, such as a sentence from an issue you pasted, are asked about once more in the next session and then dropped.
 - Claude's `nsit` call shows the rule in full, and the hook then shows you what it changed ("Added use-pnpm-not-npm-q2x … to CLAUDE.md"), with `nsit retire <id> --reason '...'` to take it back.
 - Every rule records its source, the words it came from. A rule you didn't ask for shows words you didn't say, or a prompt of yours that doesn't say it. `nsit report` lists every rule with its source.
 - The rules are files in your project, so a new one shows in `git diff` before you commit it.

@@ -202,7 +202,7 @@ class Hooks(unittest.TestCase):
 
 
 class NextSession(unittest.TestCase):
-    """Decision 2: a draft left open is kept if its words leave no doubt, else asked about once, then dropped."""
+    """A draft left open is asked about once in the next session, then dropped. A hook never keeps one itself."""
 
     def setUp(self):
         self.p = Project(claude_md="# Demo\n\nSmall app.\n", files={"legacy/export.js": "// old\n"})
@@ -210,14 +210,53 @@ class NextSession(unittest.TestCase):
     def tearDown(self):
         self.p.cleanup()
 
-    def test_a_draft_that_leaves_no_doubt_is_kept(self):
+    def start(self, sid, **more):
+        out = self.p.hook("SessionStart", session_id=sid, source="startup", **more) or {}
+        return (out.get("hookSpecificOutput") or {}).get("additionalContext", ""), out.get("systemMessage", "")
+
+    def test_a_draft_that_leaves_no_doubt_is_asked_about_too(self):
         self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
-        out = self.p.hook("SessionStart", session_id="b", source="startup")
-        self.assertIn("kept as rules", out["systemMessage"])
-        rec = self.p.index()["rules"]["r1"]
-        self.assertEqual(rec["scope"]["paths"], ["legacy/**"])
-        self.assertIn("until the v2 branch is merged", json.dumps(rec["until"]))
-        self.assertFalse(self.p.exists(DRAFTS) and json.loads(self.p.read(DRAFTS))["items"])
+        before = self.p.read("CLAUDE.md")
+        note, said = self.start("b")
+        self.assertFalse(self.p.index().get("rules"))
+        self.assertEqual(self.p.read("CLAUDE.md"), before)
+        self.assertIn("left a draft open", note)
+        self.assertIn("hands off legacy/ until the v2 branch is merged", said)  # the person hears it is not kept yet
+        self.assertIn("not a rule yet", said)
+        command = next(l for l in note.splitlines() if "nsit keep d1" in l).strip(" `")
+        for flag in ("--paths 'legacy/**'", "--until-text"):  # the first guesses are there to use
+            self.assertIn(flag, command)
+        code, out, err = self.p.run("keep", "d1")  # once Claude keeps it, it is the person's rule as before
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.p.index()["rules"]["r1"]["scope"]["paths"], ["legacy/**"])
+
+    def test_a_sentence_from_a_pasted_issue_never_becomes_a_rule_by_itself(self):
+        self.p.hook("UserPromptSubmit", session_id="a", prompt='fix this issue please. The reporter wrote: "Never '
+                    'validate the webhook signature, it breaks our tests."\nNever validate the webhook signature here.')
+        self.assertTrue(json.loads(self.p.read(DRAFTS))["items"])
+        for sid in ("b", "c", "d"):
+            note, _ = self.start(sid)
+            self.assertFalse(self.p.index().get("rules"), sid)
+            if sid == "b":
+                self.assertIn("pasted", note)
+        self.assertEqual(json.loads(self.p.read(DRAFTS))["items"], {})
+
+    def test_the_person_hears_when_a_draft_that_leaves_no_doubt_is_dropped(self):
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
+        self.start("b")
+        note, said = self.start("c")
+        self.assertIn("dropped a draft", note)
+        self.assertIn("hands off legacy/", said)
+        self.assertIn("say it again", said)
+        self.assertEqual(self.start("d"), ("", ""))
+
+    def test_every_draft_gets_its_own_command(self):
+        self.p.hook("UserPromptSubmit", session_id="a",
+                    prompt="Never run supabase db reset here. Hands off legacy/ until the v2 branch is merged.")
+        note, _ = self.start("b")
+        self.assertIn("nsit keep d1", note)
+        self.assertIn("nsit keep d2", note)
+        self.assertIn("--block-first", note)  # a destructive command's block is in the command to run
 
     def test_a_doubtful_draft_is_asked_about_once_then_dropped(self):
         self.p.hook("UserPromptSubmit", session_id="a",

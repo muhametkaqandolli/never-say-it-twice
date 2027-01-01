@@ -42,11 +42,11 @@ class OneWalk(unittest.TestCase):
         self.p.run("add", "--rule", "Never run npm install", "--why", "it breaks the lock file")
         self.assertOnce(self.listed(lambda: self.p.hook("SessionStart", source="startup")))
 
-    def test_a_session_start_that_keeps_a_draft_does_too(self):
+    def test_a_session_start_that_asks_about_a_draft_does_too(self):
         self.p.hook("UserPromptSubmit", session_id="one", prompt=RULE_PROMPT)
         out = []
         seen = self.listed(lambda: out.append(self.p.hook("SessionStart", session_id="two", source="startup")))
-        self.assertIn("kept as rules from an earlier session", out[0]["systemMessage"])
+        self.assertIn("left a draft open", out[0]["hookSpecificOutput"]["additionalContext"])
         self.assertOnce(seen)
 
     def test_a_prompt_and_a_command_do_too(self):
