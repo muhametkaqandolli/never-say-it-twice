@@ -10,7 +10,7 @@ Everything the plugin keeps is inside your project.
 
 | Path | What it holds | Commit it? |
 |---|---|---|
-| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link. A `CLAUDE.md` that `--file` creates next to an `AGENTS.md` starts by importing it | yes |
+| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link. One that links to a file outside the project is left alone, and the rule goes to `.claude/rules/never-say-it-twice/`. A `CLAUDE.md` that `--file` creates next to an `AGENTS.md` starts by importing it | yes |
 | `.claude/rules/never-say-it-twice/<id>.md` | folder rules, with `paths:`. In a project that has an `AGENTS.md` and no `CLAUDE.md`, project-wide rules too, without `paths:`, so every session loads them: a new `CLAUDE.md` would stop Claude Code reading the `AGENTS.md` | yes |
 | `.claude/never-say-it-twice/store/<id>.md` | task and moment rules | yes |
 | `.claude/never-say-it-twice/records/<id>.json` | one file per rule: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`). There is no shared index, so rules kept on two branches merge without a conflict | yes |
@@ -79,7 +79,9 @@ Stop holds at most once per turn: on the second Stop, Claude Code tells the hook
 
 ## The `nsit` command
 
-Claude runs these. You can too, from the project folder. `nsit --dry-run <command> ...` shows a change without writing it.
+Claude runs these. You can too, from anywhere in the project. `nsit --dry-run <command> ...` shows a change without writing it.
+
+The project is the git repository around the folder you are in, for `nsit` and the hooks alike: a session started in `packages/api` uses the rules at the top of the repository. In a subfolder, `--paths 'src/**'` means the files there when only that folder has a `src/`. When the top has one too, `nsit` asks which: `./src/**` is the one in this folder. Outside git, the project is the folder itself. `--project <folder>` names another one.
 
 | Command | What it does |
 |---|---|

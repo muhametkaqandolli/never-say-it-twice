@@ -26,6 +26,7 @@ Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 s
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 
@@ -41,7 +42,8 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
+from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person,
+                   project_root, real_rel, split_commas)
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -93,6 +95,74 @@ def _list_arg(values):
             if part and part not in out:
                 out.append(part)
     return out
+
+
+def _paths_from_here(args):
+    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths."""
+    if args.project:
+        return
+    root = project_root()
+    here = below(root, os.getcwd())
+    if here and args.func is cmd_add and args.rule and not (args.paths or args.words or args.on or args.project_wide):
+        # "Don't touch `legacy/`" with no --paths blocks the folder its words name: here too, when that is the one.
+        named = _named_from_here(root, here, args.rule)
+        if named and args.file:
+            raise Fail("--file is for a rule on the whole project, and this one is for %s. Leave --file out, or name the "
+                       "files from the project folder in --rule" % ", ".join(named))
+        args.paths = named or args.paths
+        return
+    if here and getattr(args, "paths", None):
+        out = []
+        for path in _list_arg(args.paths):
+            each = expand_braces(path)
+            found = [_path_from(root, here, p) for p in each]
+            out += [path] if found == each else found
+        args.paths = [",".join(out)]
+
+
+def _named_from_here(root, here, rule):
+    """The files a rule that leaves files alone names, as project paths, or [] when none of them is meant from here:
+    the block then reads the rule's words itself. All of them, because it reads only these paths once there are any."""
+    out, mine = [], False
+    for word in (FZ.leaves_alone(rule) or [[]])[0]:
+        word = word.replace("\\", "/")
+        if not FZ.pathlike(word):
+            continue
+        if word.startswith("./"):
+            first = re.split(r"[/*]", word[2:])[0]
+            if os.path.exists(os.path.join(root, first)) and not os.path.exists(os.path.join(root, here, first)):
+                word = word[2:]  # only the project folder has it
+        path = _path_from(root, here, word, "in --rule,") if "/" in word else "**/" + word  # a bare file name is that file anywhere
+        if "/" in word and path != word:
+            mine = True
+        elif "/" in word and not os.path.exists(os.path.join(root, path.split("*")[0])):
+            continue
+        out.append(path)
+    return out if mine else []
+
+
+def _path_from(root, here, path, flag="--paths"):
+    """A path typed in the subfolder here, as a project path. One that only the project folder has, or neither, stays
+    as it is: the plugin's own commands name project paths, and `**/*.ts` is for the whole project."""
+    path = path.replace("\\", "/")
+    if os.path.isabs(path) or path.startswith(("/", "~")):
+        return path
+    there = posixpath.normpath(posixpath.join(here, path)) + ("/" if path.endswith("/") else "")
+    if re.match(r"\.\.?(?:/|$)", path):
+        return path if there.startswith("../") else there
+    plain = re.split(r"[*?\[]", path)[0]  # the part before a wildcard, whole folders only
+    plain = plain if plain == path else plain.rpartition("/")[0]
+    if not plain:
+        return path
+    for name in (plain, plain.split("/")[0]):  # a file that is not there yet goes by its first folder
+        mine, top = (os.path.exists(os.path.join(root, d, name)) for d in (here, ""))
+        if mine and top:
+            up = "../" * (here.count("/") + 1)
+            raise Fail("%s is in this folder and in the project folder. Say which one: %s './%s' for %s, or '%s%s' for %s"
+                       % (name, flag, path, there, up, path, path))
+        if mine or top:
+            return there if mine else path
+    return path
 
 
 def _tool_triggers(values):
@@ -262,6 +332,16 @@ class Ctx:
         rec.update(cleaned)
         return rec
 
+    def in_project(self, path):
+        """A file someone named, as a path from the project. Refused when it is really outside, after links."""
+        path = path.replace("\\", "/")
+        rel = real_rel(self.root, path)
+        if rel is None:
+            raise Fail("%s is outside this project; give a file inside it, like CLAUDE.md" % path)
+        if path.startswith("/") or re.match(r"^[A-Za-z]:", path):  # grep printed the whole path
+            return rel
+        return path[2:] if path.startswith("./") else path
+
     def resolve(self, ref, allow_line=True):
         """A rule id, or FILE:LINE. Returns (record or None, (path, first line, last line) or None): any line of a
         wrapped item stands for the whole item."""
@@ -280,14 +360,7 @@ class Ctx:
         if not (allow_line and m):
             raise Fail("expected a rule id like no-db-reset-k4f (from `nsit list`) or FILE:LINE like CLAUDE.md:12, "
                        "got %r" % ref)
-        path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
-        if path.startswith("/") or re.match(r"^[A-Za-z]:", path):  # grep printed the whole path
-            from .own import under
-            if not under(self.root, path):
-                raise Fail("%s is outside this project; give FILE:LINE inside it, like CLAUDE.md:12" % path)
-            path = os.path.relpath(os.path.realpath(path), os.path.realpath(self.root)).replace("\\", "/")
-        if path.startswith("./"):
-            path = path[2:]
+        path, lineno = self.in_project(m.group(1)), int(m.group(2))
         lines = self.files.read(path).splitlines()
         if not self.files.exists(path) or not 1 <= lineno <= len(lines):
             raise Fail("%s has no line %d" % (path, lineno), EXIT_NOT_FOUND)
@@ -491,7 +564,7 @@ def cmd_add(ctx, args):
         if _old_line_first(ctx, args, rule):
             return EXIT_SIMILAR
     rec = ctx.clean_record(_new_from_args(ctx, args))
-    ctx.changes += P.place(ctx.files, rec, target=args.file)
+    ctx.changes += P.place(ctx.files, rec, target=ctx.in_project(args.file) if args.file else None)
     if rec["place"] == "inline":
         n = len(ctx.files.read(rec["file"]).splitlines())
         if n > T.LONG:
@@ -1038,8 +1111,7 @@ def cmd_update(ctx, args):
     m = REF_LINE.match(ref)
     rec = None
     if m and not R.ID_RE.fullmatch(ref):
-        path, lineno = m.group(1).replace("\\", "/"), int(m.group(2))
-        path = path[2:] if path.startswith("./") else path
+        path, lineno = ctx.in_project(m.group(1)), int(m.group(2))
         text = ctx.files.read(path)
         lines, nl = P._split(text)
         i = _line_with(lines, lineno - 1, old) if ctx.files.exists(path) else None
@@ -1391,7 +1463,7 @@ def _rule_flags(p, replace=False):
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="nsit", description="Keep project rules with why, who, when, source and scope.")
-    ap.add_argument("--project", help="project folder (default: $CLAUDE_PROJECT_DIR, then the git top level)")
+    ap.add_argument("--project", help="project folder (default: the git top level)")
     ap.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the change without writing it")
     sub = ap.add_subparsers(dest="command")
 
@@ -1528,11 +1600,15 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
+        _paths_from_here(args)
         readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures, cmd_drafts) or (
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:
             return args.func(Ctx(args), args)
         root = project_root(getattr(args, "project", None))
+        if real_rel(root, STATE_DIR + "/.state") is None:  # before the lock, which is a file in there
+            raise Fail("%s is outside this project once links are followed, so nsit keeps nothing there. Nothing was "
+                       "changed." % STATE_DIR)
         with locked(root):
             return args.func(Ctx(args), args)
     except Fail as e:

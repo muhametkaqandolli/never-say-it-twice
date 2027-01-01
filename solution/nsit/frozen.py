@@ -78,7 +78,7 @@ def _scope_words(globs):
     return words
 
 
-def _pathlike(word):
+def pathlike(word):
     return ("/" in word.strip("/.") or word.endswith("/") or word.startswith("./")
             or re.fullmatch(r"[\w@.-]+\.[A-Za-z]\w{0,4}", word) is not None)
 
@@ -88,7 +88,7 @@ def _names_only_files(said, known):
     words = WORD.findall(said.replace("`", " ").replace('"', " ").replace("'s", " "))
     for w in words:
         low = w.lower()
-        if not (low in PLAIN or low in known or _pathlike(w) or all(p in known | PLAIN for p in _split_words(w)) and _split_words(w)):
+        if not (low in PLAIN or low in known or pathlike(w) or all(p in known | PLAIN for p in _split_words(w)) and _split_words(w)):
             return None
     return words
 
@@ -162,7 +162,7 @@ def _globs(rec, root, named):
     for w in named:
         w = w.replace("\\", "/")
         w = w[2:] if w.startswith("./") else w
-        if _pathlike(w) and ".." not in w and (os.path.exists(os.path.join(root, w.split("*")[0])) if "/" in w else True):
+        if pathlike(w) and ".." not in w and (os.path.exists(os.path.join(root, w.split("*")[0])) if "/" in w else True):
             found.append(w)
     return found
 

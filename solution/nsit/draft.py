@@ -298,8 +298,9 @@ def _folders(root, most=1500):
     return found
 
 
-def guess_paths(sentence, root):
-    """The folders or files the sentence names that exist in the project, as globs: `legacy/` -> `legacy/**`."""
+def guess_paths(sentence, root, here=""):
+    """The folders or files the sentence names that exist in the project, as globs: `legacy/` -> `legacy/**`.
+    In a session that started in a subfolder (here), one there comes first."""
     out = []
     s = bare(sentence)
     for word in PATH_WORD.findall(s):
@@ -309,6 +310,8 @@ def guess_paths(sentence, root):
         if re.search(r"\b(?:go|goes|live|lives|belong|belongs|moved?|put|through|via|into|to)\b\W+(?:\w+\W+){0,2}"
                      + re.escape(word.strip("`'\".,")), s, re.I):
             continue  # "release notes live in docs/RELEASES.md": where things go, not where the rule applies
+        if here and os.path.exists(os.path.join(root, here, w)):
+            w = here + "/" + w
         full = os.path.join(root, *w.split("/"))
         if os.path.isdir(full):
             out.append(w + "/**")
@@ -450,7 +453,7 @@ def limits_the_task(s, after, task):
                 and not re.search(r",\s*(?:[\w'-]+\s+){3,}", s))
 
 
-def find(prompt, root=None, most=3):
+def find(prompt, root=None, most=3, here=""):
     """[{"words", "why", "until", "paths", "on", "sure"}] for each sentence of the prompt that states a rule."""
     text = prompt or ""
     if text.lstrip().startswith("/"):
@@ -481,7 +484,7 @@ def find(prompt, root=None, most=3):
             "block": guess_block(bare(s), why, after),
             "relayed": relayed_by(s),
             "until": until,
-            "paths": guess_paths(s, root) if root else [],
+            "paths": guess_paths(s, root, here) if root else [],
             "on": guess_on(s),
             "sure": leaves_no_doubt(s),
         })

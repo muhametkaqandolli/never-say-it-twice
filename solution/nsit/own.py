@@ -1,14 +1,14 @@
 """The plugin's own calls: one plain `nsit` command, as Claude runs it to keep a rule.
 
 The PreToolUse hook lets such a call run without a permission prompt, so a rule can be kept in a normal
-interactive session where nothing is allowed in advance. `nsit` writes only the project's markdown
-instruction files and .claude/, and every record goes through the secret filter first. A call for help,
+interactive session where nothing is allowed in advance. Such a call writes only the project's markdown
+instruction files and .claude/ (and the page of `nsit report --out`), and every record goes through the secret filter first. A call for help,
 or one whose flags don't parse, runs too: it only prints the usage, which is how a model learns the flags.
 
 An `nsit` call with more around it (a second command, a pipe, a redirect to a file, a substitution) is refused at
 once with how to rerun it plainly, so keeping a rule never waits for an approval. A plain call that
-reaches further gets Claude Code's normal prompt: another project (--project), a file outside this one
-or not markdown, and `nsit guard --install`, which writes a git hook.
+reaches further gets Claude Code's normal prompt: another project (--project), a file that is really outside
+this one once links are followed, a file that holds no instructions (README.md), and `nsit guard --install`, which writes a git hook.
 """
 
 import contextlib
@@ -16,6 +16,8 @@ import io
 import os
 import re
 import shlex
+
+from .util import real_rel
 
 REASON = ("never-say-it-twice: its own nsit command, which writes only this project's instruction files "
           "and .claude/, through the secret filter")
@@ -119,8 +121,7 @@ def inside(path, suffix="", root=None):
 
 def under(root, path):
     """True when an absolute path is inside root, after links are followed."""
-    top, real = os.path.normcase(os.path.realpath(root)), os.path.normcase(os.path.realpath(path))
-    return real.startswith(top.rstrip(os.sep) + os.sep)
+    return real_rel(root, path) not in (None, ".")
 
 
 NSIT_START = re.compile(r"^\s*nsit\b")
@@ -264,9 +265,10 @@ def around_nsit(command, tool="Bash"):
     return "".join(parts)
 
 
-def own_call(command, root=None, tool="Bash"):
+def own_call(command, root=None, tool="Bash", cwd=None):
     """True when the whole command is one plain `nsit` call that stays in this project's rule files. With root,
-    a FILE:LINE given as an absolute path inside the project counts too (a model copies grep's path)."""
+    links are followed, and a FILE:LINE given as an absolute path inside the project counts too (a model copies
+    grep's path). cwd is where the command runs: nsit reads a --json file from there."""
     words = _words(command, tool)
     if words is None:
         return False
@@ -283,11 +285,44 @@ def own_call(command, root=None, tool="Bash"):
         return False
     if not getattr(args, "func", None):
         return True  # bare `nsit` or `nsit --dry-run`: prints the help
-    if getattr(args, "file", None) and not inside(args.file, ".md"):
+    from .places import is_instruction_file
+    if getattr(args, "file", None) and not (inside(args.file, ".md") and is_instruction_file(root, _slashes(args.file))):
         return False
-    if getattr(args, "out", None) and not inside(args.out, ".md"):  # report --out: the CLI also refuses CLAUDE.md
+    # report --out: the CLI writes only a new page or its own last one, and refuses CLAUDE.md
+    if getattr(args, "out", None) and not (inside(args.out, ".md") and _stays(root, _slashes(args.out))):
         return False
-    if getattr(args, "json", None) not in (None, "-") and not inside(args.json):
+    if getattr(args, "json", None) not in (None, "-") and not (
+            inside(args.json) and _stays(root, os.path.join(cwd or root or "", args.json))):
         return False
-    m = REF_LINE.match(getattr(args, "ref", None) or "")
-    return not m or inside(m.group(1), ".md", root)
+    ref = (getattr(args, "ref", None) or "").strip()  # as nsit reads it
+    m = REF_LINE.match(ref)
+    path = _slashes(m.group(1)) if m else None
+    if m and not (inside(path, ".md", root) and is_instruction_file(root, path)):
+        return False
+    return not (ref and root) or _records_stay(root, ref, path)
+
+
+def _records_stay(root, ref, path):
+    """True when the rules a call may change live in instruction files: the one it names by its id, or those with a
+    comment in the file it names a line of. A record comes with the repo, and can name any file."""
+    from . import rules as R
+    from .places import Files, is_instruction_file
+    files = Files(root)
+    try:
+        index = R.Index(root, files)
+    except R.IndexError_:
+        return False  # nsit stops at it too, and says why
+    if path:
+        recs = [index.of_comment(line) for line in files.read(real_rel(root, path)).splitlines() if R.COMMENT_RE.match(line)]
+    else:
+        recs = [index.get(ref)] + index.with_short(ref)
+    return all(is_instruction_file(root, rec["file"]) for rec in recs
+               if rec and rec.get("place") == "inline" and rec.get("file"))
+
+
+def _slashes(path):
+    return path.replace("\\", "/")  # as nsit reads it
+
+
+def _stays(root, path):
+    return not root or under(root, path)

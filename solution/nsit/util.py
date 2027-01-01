@@ -56,16 +56,40 @@ def git(args, cwd, timeout=5):
 
 
 def project_root(explicit=None):
-    """The project folder: --project, then $CLAUDE_PROJECT_DIR, then the git top level, then cwd."""
+    """The project folder: --project as given, else the top of the git repository around the folder we are in, or that
+    folder outside git. A hook is told where the session started ($CLAUDE_PROJECT_DIR), which may be a subfolder, and
+    the Bash tool, where `nsit` runs, is not: both go up to the same top, so a rule kept by one is found by the other."""
     if explicit:
         return os.path.abspath(explicit)
     env = os.environ.get("CLAUDE_PROJECT_DIR")
-    if env and os.path.isdir(env):
-        return os.path.abspath(env)
-    top = git(["rev-parse", "--show-toplevel"], os.getcwd())
-    if top and os.path.isdir(top):
-        return os.path.abspath(top)
-    return os.getcwd()
+    return _repo_top(os.path.abspath(env if env and os.path.isdir(env) else os.getcwd()))
+
+
+def _home():
+    return os.path.expanduser("~")
+
+
+def _repo_top(folder):
+    """The nearest folder upwards that holds a git repository or worktree, else the folder itself. The path keeps its
+    spelling (git would follow links), as the paths of a session's calls are spelled that way too. A home folder kept
+    in git is not the project of everything below it."""
+    top = folder
+    while not (os.path.isfile(os.path.join(top, ".git")) or os.path.isfile(os.path.join(top, ".git", "HEAD"))):
+        if os.path.dirname(top) == top:
+            return folder
+        top = os.path.dirname(top)
+    at_home = os.path.normcase(os.path.realpath(top)) == os.path.normcase(os.path.realpath(_home()))
+    return folder if at_home else top
+
+
+def below(root, folder):
+    """The folder as a project-relative path ("packages/api"), or "" for the project folder itself and any outside."""
+    if not folder:
+        return ""
+    top, real = os.path.realpath(root), os.path.realpath(folder)
+    if not os.path.normcase(real).startswith(os.path.normcase(top).rstrip(os.sep) + os.sep):
+        return ""
+    return os.path.relpath(real, top).replace(os.sep, "/")
 
 
 def person(root):
@@ -76,6 +100,25 @@ def person(root):
 def rel(root, path):
     """A project-relative path with forward slashes."""
     return os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
+
+
+class Outside(ValueError):
+    """A path that is really outside the project: nsit writes nothing there."""
+
+
+def real_rel(root, path):
+    """Where a path really is, after links are followed, relative to the project ("." for the project itself), or
+    None when that is outside it. A relative path is taken from the project; the file need not exist."""
+    try:
+        top, real = os.path.realpath(root), os.path.realpath(os.path.join(root, path))
+        if not os.path.exists(real):  # Windows follows a link to a missing file, but not the links in that file's own path
+            real = os.path.realpath(real)
+    except (OSError, ValueError):  # a zero byte, or links that go round in a circle
+        return None
+    a, b = os.path.normcase(top), os.path.normcase(real)
+    if a != b and not b.startswith(a.rstrip(os.sep) + os.sep):
+        return None
+    return os.path.relpath(real, top).replace(os.sep, "/")
 
 
 def through_link(root, relpath):
