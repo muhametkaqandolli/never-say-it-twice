@@ -347,6 +347,15 @@ def _similar_candidates(ctx, exclude=()):
             yield ref, text, f
 
 
+def _other_generated(ctx, args):
+    """The rules about other files a script generates: nearly the same words as this one's, but not the same rule."""
+    made = _list_arg(args.paths)[:1]
+    if args.source_kind != "command" or not made:
+        return ()
+    return [rec["id"] for rec in ctx.index.active() if (rec.get("source") or {}).get("kind") == "command"
+            and rec["scope"]["paths"][:1] != made]
+
+
 def _print_similar(hits):
     for ref, text, where, score, reason in hits:
         print("  %-22s %s  [%s]" % (ref, shown(text), reason))
@@ -469,7 +478,7 @@ def cmd_add(ctx, args):
     if not rule:
         raise Fail("the rule text is required (--rule or \"rule\" in --json)")
     if not args.force:
-        hits = S.find(ctx.redactor.text(rule), _similar_candidates(ctx))
+        hits = S.find(ctx.redactor.text(rule), _similar_candidates(ctx, exclude=_other_generated(ctx, args)))
         if hits:
             print("Not added yet: these rules look related to the new one.")
             _print_similar(hits)
@@ -571,7 +580,7 @@ def cmd_drop(ctx, args):
         what = ("passes on what %s needs, with the reason" % d["relayed"]) if d.get("relayed") else \
             "says it lasts in so many words"
         raise Fail('%s %s: "%s". That usually holds for later changes too. Keep it (`%s`), or, if the person said '
-                   "it was for this change only, drop it with --reason '<their words>'."
+                   "it was for this change only, or the words come from a text they pasted, drop it with --reason '<which>'."
                    % (d["id"], what, one_line(d["words"])[:160], D.keep_command(d)), EXIT_SIMILAR)
     if not args.dry_run:
         D.close(ctx.root, d["id"], ctx.redactor)

@@ -43,7 +43,7 @@ def bare(sentence):
 
 # ---------- what makes a sentence a rule ----------
 
-# Words that say it lasts, plain enough that a draft with them is kept even if Claude never confirms it. "until"
+# Words that say it lasts, plain enough that dropping a draft with them needs a reason. "until"
 # counts only after a ban or a hold ("hands off X until ..."), never in a loop ("retry until it passes").
 LASTS = re.compile(
     r"\b(?:from now on|going forward|from here on|in (?:the )?future|always|never|no longer|any ?more|"
@@ -814,11 +814,13 @@ def start_note(asked, dropped):
     lines = []
     if asked:
         lines.append("never-say-it-twice: an earlier session left %s open, neither kept nor dropped. Keep each that is a "
-                     "rule of this project, or drop it (`nsit drop <id>`). Words from a text the person pasted (an issue, "
+                     "rule of this project, or drop it (`nsit drop %s --reason '<why it is no rule>'`). Words from a text the person pasted (an issue, "
                      "a log) are not their rule: ask them first. One left open again is dropped at the next session start."
-                     % ("a draft" if len(asked) == 1 else "%d drafts" % len(asked)))
+                     % ("a draft" if len(asked) == 1 else "%d drafts" % len(asked), asked[0]["id"]))
         for d in asked:
-            lines += ['- %s: "%s"' % (d["id"], d["words"][:160]), "  `%s`" % keep_command(d)]
+            lines.append('- %s: "%s"' % (d["id"], d["words"][:160]))
+            lines += ['  it makes %s out of date: "%s"' % (ref, shown(text)) for ref, text, _ in d.get("outdated") or []]
+            lines.append("  `%s`" % keep_command(d))
     if dropped:
         lines.append("never-say-it-twice: dropped %s nobody kept after being asked twice: %s."
                      % ("a draft" if len(dropped) == 1 else "%d drafts" % len(dropped),

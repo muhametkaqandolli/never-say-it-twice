@@ -175,6 +175,12 @@ def covered(index, made):
                for rec in index.active())
 
 
+def says(index, command):
+    """True when a rule kept for a generated file already tells sessions to run this command."""
+    return any((rec.get("source") or {}).get("kind") == "command" and "`%s`" % command in rec["text"]
+               for rec in index.active())
+
+
 def note(command, files, tool="Bash"):
     """What Claude is told: [(the file that changed, its likely source)], with the command that keeps each rule."""
     quote = "''" if tool == "PowerShell" else "'\\''"

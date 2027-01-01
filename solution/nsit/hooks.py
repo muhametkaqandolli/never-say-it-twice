@@ -91,7 +91,7 @@ def session_start(data, root):
             sess = state.session(root, sid)
             sess["judged"] = {"keys": kept, "revision": index.revision, "asked": False}
             state.save_session(root, sid, sess, redactor)
-    left = _drafts_left(root, sid, redactor)
+    left = _drafts_left(root, sid, redactor, files, index)
     if left:
         notes.append(left[0])
         if left[1]:
@@ -108,7 +108,7 @@ def session_start(data, root):
     return out
 
 
-def _drafts_left(root, sid, redactor):
+def _drafts_left(root, sid, redactor, files, index):
     """A draft an earlier session left open is asked about once more, and dropped when it is left open again. Nothing
     is kept here, however sure its words sound: they may come from an issue the person pasted. Returns (note for
     Claude, message for the person), the message for drafts whose words say they last."""
@@ -122,6 +122,9 @@ def _drafts_left(root, sid, redactor):
             for d in dropped:
                 draft.close(root, d["id"], redactor)
     if asked:
+        candidates = list(_candidates(root, files, index))
+        for d in asked:  # looked up again: the lines have moved or changed since the prompt
+            d["outdated"] = draft.outdated(d["words"], candidates)
         draft.mark_asked(root, [d["id"] for d in asked], sid, redactor)
     return redactor.text(draft.start_note(asked, dropped)), redactor.text(draft.start_message(asked, dropped))
 
@@ -485,7 +488,8 @@ def stop(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     revision = index.revision
-    found = failures.pairs(sess, revision)
+    found = [(f, fixes) for f, fixes in failures.pairs(sess, revision)
+             if not any(generated.says(index, fix) for fix in fixes)]  # that rule is the failure's lesson
     if found:
         failures.mark_asked(sess)
     asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)

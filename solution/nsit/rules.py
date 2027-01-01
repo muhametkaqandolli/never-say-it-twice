@@ -267,9 +267,15 @@ class Index:
 
     @property
     def revision(self):
-        """Changes whenever a record does, so a hook can tell whether anything was kept since a moment."""
+        """Changes whenever a record does, so a hook can tell whether anything was kept since a moment. A rule the
+        hooks offered for a generated file is left out as long as it stands as it was added: it answers nothing the
+        person said, and no failure."""
         h = hashlib.sha1()
         for rid in sorted(self._raw):
+            rec = self.rules.get(rid) or {}
+            if (rec.get("source") or {}).get("kind") == "command" and rec.get("status") == "active" \
+                    and not rec.get("breaks") and not rec.get("enforce"):
+                continue
             h.update(("%s\0%s\0" % (rid, self._raw[rid])).encode("utf-8"))
         return h.hexdigest()[:12]
 

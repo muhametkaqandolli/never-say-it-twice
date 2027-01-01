@@ -77,6 +77,41 @@ class Offered(unittest.TestCase):
         code, said, err = self.p.run(*shlex.split(self.offer(out))[1:])
         self.assertEqual(code, 0, said + err)
 
+    def test_every_offered_call_keeps_its_rule(self):
+        out = self.bash("npm run tokens", writes=["theme/tokens.json", "src/a.js"])
+        calls = [l.strip(" `") for l in context(out).splitlines() if "nsit add" in l]
+        self.assertEqual(len(calls), 2)
+        for call in calls + [self.offer(self.bash("npm run tokens", writes=["src/b.js"], call="t2", sid="s2"))]:
+            code, said, err = self.p.run(*shlex.split(call)[1:])
+            self.assertEqual(code, 0, said + err)
+        self.assertEqual(len(self.p.index()["rules"]), 3)
+        code, said, err = self.p.run(*shlex.split(calls[0])[1:])  # the same file twice is still refused
+        self.assertEqual(code, 3, said + err)
+
+    def failed(self, command, error):
+        self.p.hook("PostToolUseFailure", tool_name="Bash", tool_input={"command": command}, error=error)
+
+    def ran(self, command):
+        self.p.hook("PostToolUse", tool_name="Bash", tool_input={"command": command}, tool_response={"stdout": "ok"})
+
+    def test_a_failure_is_still_asked_about_after_it(self):
+        self.failed("npm test", "Exit code 127\nsh: vitest: command not found")
+        self.ran("npx vitest run")
+        self.keep(self.bash("npm run tokens", writes=["theme/tokens.json"]))
+        stop = self.p.hook("Stop", stop_hook_active=False)
+        self.assertIn("npx vitest run", (stop or {}).get("reason", ""))
+
+    def test_the_failure_its_own_command_fixed_is_settled_by_it(self):
+        self.failed("npm run token", 'Exit code 1\nnpm error Missing script: "token"')
+        self.keep(self.bash("npm run tokens", writes=["theme/tokens.json"]))
+        self.assertIsNone(self.p.hook("Stop", stop_hook_active=False))
+
+    def test_a_correction_is_still_asked_about_after_it(self):
+        self.p.hook("UserPromptSubmit", prompt="I told you not to write colours inline, you did it again")
+        self.keep(self.bash("npm run tokens", writes=["theme/tokens.json"]))
+        stop = self.p.hook("Stop", stop_hook_active=False)
+        self.assertEqual((stop or {}).get("decision"), "block")
+
     def test_a_file_edited_by_hand_during_the_tests_is_not_kept(self):
         before = self.p.kept_text()
         out = self.bash("npm test", writes=["src/a.js"])

@@ -250,6 +250,32 @@ class NextSession(unittest.TestCase):
         self.assertIn("say it again", said)
         self.assertEqual(self.start("d"), ("", ""))
 
+    def test_the_drop_it_names_works(self):
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
+        note, _ = self.start("b")
+        self.assertIn("`nsit drop d1 --reason", note)
+        code, out, err = self.p.run("drop", "d1")
+        self.assertIn("pasted", out + err)  # a reason that is no "keep it after all"
+        code, out, err = self.p.run("drop", "d1", "--reason", "from the issue they pasted")
+        self.assertEqual(code, 0, out + err)
+
+    def test_the_line_it_replaces_is_looked_up_again(self):
+        self.p.write("CLAUDE.md", "# Demo\n\n- Indent with tabs.\n")
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="tabs are done for good, we're on 2-space indent now")
+        self.p.write("CLAUDE.md", "# Demo\n\n- Never deploy on a Friday.\n- Keep the API small.\n- Indent with tabs.\n")
+        note, _ = self.start("b")
+        self.assertIn("nsit replace CLAUDE.md:5 --draft d1", note)
+        self.assertIn('"Indent with tabs."', note)  # which line, so Claude can see it is the right one
+        self.assertNotIn("CLAUDE.md:3", note)
+
+    def test_an_old_line_gone_since_leaves_a_plain_keep(self):
+        self.p.write("CLAUDE.md", "# Demo\n\n- Indent with tabs.\n")
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="tabs are done for good, we're on 2-space indent now")
+        self.p.write("CLAUDE.md", "# Demo\n\n- Never deploy on a Friday.\n")
+        note, _ = self.start("b")
+        self.assertIn("nsit keep d1", note)
+        self.assertNotIn("nsit replace", note)
+
     def test_every_draft_gets_its_own_command(self):
         self.p.hook("UserPromptSubmit", session_id="a",
                     prompt="Never run supabase db reset here. Hands off legacy/ until the v2 branch is merged.")
