@@ -109,9 +109,9 @@ def session_start(data, root):
 
 
 def _drafts_left(root, sid, redactor, files, index):
-    """A draft an earlier session left open is asked about once more, and dropped when it is left open again. Nothing
-    is kept here, however sure its words sound: they may come from an issue the person pasted. Returns (note for
-    Claude, message for the person), the message for drafts whose words say they last."""
+    """A draft an earlier session left open is asked about once more, and dropped when a session that had a turn left it
+    open again. Nothing is kept here, however sure its words sound: they may come from an issue the person pasted.
+    Returns (note for Claude, message for the person), the message for drafts whose words say they last."""
     waiting = [d for d in draft.open_drafts(root) if d.get("session") != sid and d.get("asked_in") != sid]
     if not waiting:
         return None
@@ -481,6 +481,7 @@ def stop(data, root):
     """Jobs 1, 2, 4 and 5: hold the turn open once if a rule-like prompt, a failure and its fix, or a stale or
     untidy instruction reported at session start was left as it was."""
     sid = data.get("session_id")
+    draft.had_a_turn(root, sid, Redactor)
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
     mine = (pending or {}).get("drafts") or []

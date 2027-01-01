@@ -236,6 +236,7 @@ class NextSession(unittest.TestCase):
         self.assertTrue(json.loads(self.p.read(DRAFTS))["items"])
         for sid in ("b", "c", "d"):
             note, _ = self.start(sid)
+            self.p.hook("Stop", session_id=sid)
             self.assertFalse(self.p.index().get("rules"), sid)
             if sid == "b":
                 self.assertIn("pasted", note)
@@ -244,11 +245,29 @@ class NextSession(unittest.TestCase):
     def test_the_person_hears_when_a_draft_that_leaves_no_doubt_is_dropped(self):
         self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
         self.start("b")
+        self.p.hook("Stop", session_id="b")
         note, said = self.start("c")
         self.assertIn("dropped a draft", note)
         self.assertIn("hands off legacy/", said)
         self.assertIn("say it again", said)
         self.assertEqual(self.start("d"), ("", ""))
+
+    def test_a_session_without_a_turn_does_not_use_up_the_question(self):
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
+        for sid in ("b", "c"):  # opened and closed: nobody could answer
+            note, said = self.start(sid)
+            self.assertIn("nsit keep d1", note, sid)
+            self.assertIn("not a rule yet", said, sid)
+            self.p.hook("SessionEnd", session_id=sid, reason="prompt_input_exit")
+        self.start("d")
+        self.p.hook("Stop", session_id="d")
+        self.assertIn("dropped a draft", self.start("e")[0])
+
+    def test_a_turn_in_another_session_does_not_use_it_up_either(self):
+        self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
+        self.start("b")
+        self.p.hook("Stop", session_id="a")  # still open beside b, and never asked about it at its start
+        self.assertIn("nsit keep d1", self.start("c")[0])
 
     def test_the_drop_it_names_works(self):
         self.p.hook("UserPromptSubmit", session_id="a", prompt="hands off legacy/ until the v2 branch is merged")
@@ -294,6 +313,10 @@ class NextSession(unittest.TestCase):
         self.assertIn("nsit keep d1", note)
         again = self.p.hook("SessionStart", session_id="b", source="resume")  # the same session: not asked twice
         self.assertNotIn("left a draft open", json.dumps(again or {}))
+        for _ in range(2):  # two turns are still one time asked
+            self.p.hook("Stop", session_id="b")
+        again = self.p.hook("SessionStart", session_id="b", source="resume")
+        self.assertNotIn("draft", json.dumps(again or {}))
         out = self.p.hook("SessionStart", session_id="c", source="startup")
         self.assertIn("dropped a draft", out["hookSpecificOutput"]["additionalContext"])
         self.assertEqual(json.loads(self.p.read(DRAFTS))["items"], {})

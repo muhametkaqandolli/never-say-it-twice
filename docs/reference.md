@@ -67,7 +67,7 @@ If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and
 
 | Event | What it does |
 |---|---|
-| SessionStart | converts a project kept with the old shared index; asks again about drafts an earlier session left open, and drops those left open twice; retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
+| SessionStart | converts a project kept with the old shared index; asks again about drafts an earlier session left open, and drops those that a session with at least one turn left open again; retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
 | SessionEnd | deletes the session's last prompt |
 | UserPromptSubmit | saves a rule-like prompt as a draft and asks Claude to keep or drop it; when the prompt changes how something is done, the old lines it may replace; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | holds the first use of a path or script that an instruction names and that moved or was deleted; lets the plugin's own plain `nsit` call run without a prompt, and refuses one chained to other commands; blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |

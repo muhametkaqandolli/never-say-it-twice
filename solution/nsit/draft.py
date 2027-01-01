@@ -698,17 +698,32 @@ def close(root, did, redactor):
 
 
 def mark_asked(root, drafts, session_id, redactor):
-    """Remember that these were asked about, with the old lines they name as they are now."""
+    """Remember which session was asked about these, with the old lines they name as they are now. It counts as asked
+    once that session had a turn (`had_a_turn`): one that is opened and closed could answer nothing."""
     from .util import locked
     with locked(root):
         data = load(root)
         for d in drafts:
             rec = data["items"].get(d["id"])
             if rec is not None:
-                rec["asked"] = int(rec.get("asked") or 0) + 1
                 rec["asked_in"] = session_id
                 rec["outdated"] = [list(hit) for hit in d.get("outdated") or []]
         _save(root, data, redactor)
+
+
+def had_a_turn(root, session_id, redactor_of):
+    """Count the drafts this session was asked about at its start, now that it had a turn to answer."""
+    from .util import locked
+
+    def waiting(data):
+        return [d for d in data["items"].values() if d.get("asked_in") == session_id and not d.get("asked")]
+    if not waiting(load(root)):  # nearly always: no lock and no write
+        return
+    with locked(root):
+        data = load(root)
+        for d in waiting(data):
+            d["asked"] = 1
+        _save(root, data, redactor_of(root))
 
 
 _WORDS = re.compile(r"[a-z][a-z0-9_.-]{2,}")
