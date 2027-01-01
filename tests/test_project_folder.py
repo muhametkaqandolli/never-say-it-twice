@@ -164,7 +164,7 @@ class Folder(unittest.TestCase):
         self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
         code, out = self.nsit("add", "--rule", "Leave src/ alone", "--why", "x", "--force")
         self.assertEqual(code, 2, out)
-        self.assertIn("--paths './src/'", out)
+        self.assertIn("in --rule, './src/'", out)  # not --paths: that would be all the rule covers
         code, out = self.nsit("add", "--rule", "Leave docs/ alone", "--why", "x", "--force")  # only at the top: as before
         self.assertEqual(code, 0, out)
         self.assertIn([], self.paths())
@@ -177,9 +177,18 @@ class Folder(unittest.TestCase):
                 ("legacy/ or package.json", ("packages/api/legacy/old.js", "packages/api/package.json", "packages/web/package.json")),
                 ("`legacy/**`", ("packages/api/legacy/old.js",)),
                 ("legacy/new.js", ("packages/api/legacy/new.js",)),
+                ("./docs/", ("docs/guide.md",)),  # only at the top, so that is the one
+                ("legacy/ or ./docs/", ("packages/api/legacy/old.js", "docs/guide.md")),
+                ("./packages/api/legacy/", ("packages/api/legacy/old.js",)),
+                ("./tsconfig*.json", ("packages/api/tsconfig.json",)),  # not the one in packages/web
+                ("legacy/ or ./tsconfig*.json", ("packages/api/legacy/old.js", "packages/api/tsconfig.json")),
+                ("./generated/", ("packages/api/generated/a.js",)),  # nowhere yet
+                ("./legacy/new.js", ("packages/api/legacy/new.js",)),
+                ("legacy/ or ./src/", ("packages/api/legacy/old.js", "packages/api/src/db.js")),
                 ("./src/ or ../../src/", ("packages/api/src/db.js", "src/top.js"))):
             with self.subTest(said):
-                self.p = Project(claude_md="# Monorepo\n", files=dict(FILES, **{"packages/web/package.json": "{}\n"}))
+                self.p = Project(claude_md="# Monorepo\n", files=dict(FILES, **{"packages/web/package.json": "{}\n", "packages/web/tsconfig.json": "{}\n",
+                                                                                "packages/api/tsconfig.json": "{}\n"}))
                 self.addCleanup(self.p.cleanup)
                 self.api = self.p.path("packages/api")
                 code, out = self.nsit("add", "--rule", "Don't touch " + said, "--why", "x", "--force")
@@ -187,8 +196,9 @@ class Folder(unittest.TestCase):
                 for path in blocked:
                     edit = {"file_path": self.p.path(path), "old_string": "1", "new_string": "2"}
                     self.assertEqual(self.before("Edit", sid=path, **edit).get("permissionDecision"), "deny", path)
-                edit["file_path"] = self.p.path("packages/web/src/page.js")
-                self.assertNotEqual(self.before("Edit", sid="web", **edit).get("permissionDecision"), "deny")
+                for path in ("packages/web/src/page.js", "packages/web/tsconfig.json"):
+                    edit["file_path"] = self.p.path(path)
+                    self.assertNotEqual(self.before("Edit", sid=path, **edit).get("permissionDecision"), "deny", path)
 
     def test_the_chosen_file_is_not_dropped_in_silence(self):
         code, out = self.nsit("add", "--rule", "Don't touch legacy/", "--why", "x", "--file", "CLAUDE.md")

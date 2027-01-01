@@ -127,7 +127,11 @@ def _named_from_here(root, here, rule):
         word = word.replace("\\", "/")
         if not FZ.pathlike(word):
             continue
-        path = _path_from(root, here, word) if "/" in word else "**/" + word  # a bare file name is that file anywhere
+        if word.startswith("./"):
+            first = re.split(r"[/*]", word[2:])[0]
+            if os.path.exists(os.path.join(root, first)) and not os.path.exists(os.path.join(root, here, first)):
+                word = word[2:]  # only the project folder has it
+        path = _path_from(root, here, word, "in --rule,") if "/" in word else "**/" + word  # a bare file name is that file anywhere
         if "/" in word and path != word:
             mine = True
         elif "/" in word and not os.path.exists(os.path.join(root, path.split("*")[0])):
@@ -136,7 +140,7 @@ def _named_from_here(root, here, rule):
     return out if mine else []
 
 
-def _path_from(root, here, path):
+def _path_from(root, here, path, flag="--paths"):
     """A path typed in the subfolder here, as a project path. One that only the project folder has, or neither, stays
     as it is: the plugin's own commands name project paths, and `**/*.ts` is for the whole project."""
     path = path.replace("\\", "/")
@@ -153,8 +157,8 @@ def _path_from(root, here, path):
         mine, top = (os.path.exists(os.path.join(root, d, name)) for d in (here, ""))
         if mine and top:
             up = "../" * (here.count("/") + 1)
-            raise Fail("%s is in this folder and in the project folder. Say which one: --paths './%s' for %s, or '%s%s' for %s"
-                       % (name, path, there, up, path, path))
+            raise Fail("%s is in this folder and in the project folder. Say which one: %s './%s' for %s, or '%s%s' for %s"
+                       % (name, flag, path, there, up, path, path))
         if mine or top:
             return there if mine else path
     return path
