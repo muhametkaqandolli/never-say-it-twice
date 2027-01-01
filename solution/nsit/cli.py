@@ -26,6 +26,7 @@ Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 s
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 
@@ -41,7 +42,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
+from .util import RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -93,6 +94,74 @@ def _list_arg(values):
             if part and part not in out:
                 out.append(part)
     return out
+
+
+def _paths_from_here(args):
+    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths."""
+    if args.project:
+        return
+    root = project_root()
+    here = below(root, os.getcwd())
+    if here and args.func is cmd_add and args.rule and not (args.paths or args.words or args.on or args.project_wide):
+        # "Don't touch `legacy/`" with no --paths blocks the folder its words name: here too, when that is the one.
+        named = _named_from_here(root, here, args.rule)
+        if named and args.file:
+            raise Fail("--file is for a rule on the whole project, and this one is for %s. Leave --file out, or name the "
+                       "files from the project folder in --rule" % ", ".join(named))
+        args.paths = named or args.paths
+        return
+    if here and getattr(args, "paths", None):
+        out = []
+        for path in _list_arg(args.paths):
+            each = expand_braces(path)
+            found = [_path_from(root, here, p) for p in each]
+            out += [path] if found == each else found
+        args.paths = [",".join(out)]
+
+
+def _named_from_here(root, here, rule):
+    """The files a rule that leaves files alone names, as project paths, or [] when none of them is meant from here:
+    the block then reads the rule's words itself. All of them, because it reads only these paths once there are any."""
+    out, mine = [], False
+    for word in (FZ.leaves_alone(rule) or [[]])[0]:
+        word = word.replace("\\", "/")
+        if not FZ.pathlike(word):
+            continue
+        if word.startswith("./"):
+            first = re.split(r"[/*]", word[2:])[0]
+            if os.path.exists(os.path.join(root, first)) and not os.path.exists(os.path.join(root, here, first)):
+                word = word[2:]  # only the project folder has it
+        path = _path_from(root, here, word, "in --rule,") if "/" in word else "**/" + word  # a bare file name is that file anywhere
+        if "/" in word and path != word:
+            mine = True
+        elif "/" in word and not os.path.exists(os.path.join(root, path.split("*")[0])):
+            continue
+        out.append(path)
+    return out if mine else []
+
+
+def _path_from(root, here, path, flag="--paths"):
+    """A path typed in the subfolder here, as a project path. One that only the project folder has, or neither, stays
+    as it is: the plugin's own commands name project paths, and `**/*.ts` is for the whole project."""
+    path = path.replace("\\", "/")
+    if os.path.isabs(path) or path.startswith(("/", "~")):
+        return path
+    there = posixpath.normpath(posixpath.join(here, path)) + ("/" if path.endswith("/") else "")
+    if re.match(r"\.\.?(?:/|$)", path):
+        return path if there.startswith("../") else there
+    plain = re.split(r"[*?\[]", path)[0]  # the part before a wildcard, whole folders only
+    plain = plain if plain == path else plain.rpartition("/")[0]
+    if not plain:
+        return path
+    for name in (plain, plain.split("/")[0]):  # a file that is not there yet goes by its first folder
+        mine, top = (os.path.exists(os.path.join(root, d, name)) for d in (here, ""))
+        if mine and top:
+            up = "../" * (here.count("/") + 1)
+            raise Fail("%s is in this folder and in the project folder. Say which one: %s './%s' for %s, or '%s%s' for %s"
+                       % (name, flag, path, there, up, path, path))
+        if mine or top:
+            return there if mine else path
+    return path
 
 
 def _tool_triggers(values):
@@ -1383,7 +1452,7 @@ def _rule_flags(p, replace=False):
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="nsit", description="Keep project rules with why, who, when, source and scope.")
-    ap.add_argument("--project", help="project folder (default: $CLAUDE_PROJECT_DIR, then the git top level)")
+    ap.add_argument("--project", help="project folder (default: the git top level)")
     ap.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the change without writing it")
     sub = ap.add_subparsers(dest="command")
 
@@ -1520,6 +1589,7 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
+        _paths_from_here(args)
         readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures, cmd_drafts) or (
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:

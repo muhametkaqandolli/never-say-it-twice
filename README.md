@@ -82,7 +82,7 @@ Each rule has its own file and an id like `no-db-reset-k4f`, so two people can k
 
 ## Commands you might run
 
-Claude runs `nsit`, and you can too, from the project folder:
+Claude runs `nsit`, and you can too, from anywhere in the project:
 
 | Command | What it does |
 |---|---|
