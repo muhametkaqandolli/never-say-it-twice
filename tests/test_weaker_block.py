@@ -125,6 +125,16 @@ class Weakening(Case):
             self.assertIsNone(self.call("nsit break r1 --correction && git status", permission_mode=mode)[0])
         self.assertEqual(self.call("nsit retire r1 --reason 'x' && git status")[0], "deny")
 
+    def test_a_call_inside_another_command(self):
+        for mode in ("default", "bypassPermissions"):
+            for tool, command in (("PowerShell", 'git status "$(nsit retire r1 --reason x)"'),
+                                  ("Bash", 'git status "$(nsit retire r1 --reason x)"'),
+                                  ("Bash", 'git status "$(nsit retire r1 --reason $(date))"'),
+                                  ("Bash", "git log; bash -c 'git status \"$(nsit retire r1 --reason $(date))\"'"),
+                                  ("Bash", "find . -exec sh -c 'echo $(nsit retire r1 --reason x)' \\;"),
+                                  ("Bash", "echo 'a' # don't\ngit status \"$(nsit retire r1 --reason $(date))\" 'b'")):
+                self.asks(command, tool=tool, permission_mode=mode)
+
     def test_text_that_only_mentions_it(self):
         for command in ("git commit -m 'nsit retire r1 --reason x'", "echo 'nsit retire r1'", "grep -rn 'nsit retire' docs",
                         "sed -i 's/old/run `nsit retire r1 --reason x`/' docs/a.md",

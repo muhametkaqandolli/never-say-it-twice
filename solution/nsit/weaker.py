@@ -29,6 +29,7 @@ KEEP = ("add", "keep", "why", "adopt", "restore")
 # Another form of the call: bash -c "nsit ...", npx nsit, python3 -m nsit, a path to it. Only a program that runs it.
 OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*)?(?:\S*[/\\])?nsit(?:\.ps1)?\s+(?P<args>.*)", re.S | re.I)
 OPTIONS = re.compile(r"(?:--p[a-z]*(?:=\S+|\s+\S+)\s+)*")
+TAKES_TEXT = ("cd", "echo", "gh", "git", "grep", "printf", "rg", "sed")
 MAYBE = "It may take the block off a rule (this form of the call can't be checked first)."
 NO_ANSWER = ("If nobody is there to answer, the rule keeps blocking: don't look for another way, do the task the way the "
              "rule says and tell the person what it held back.")
@@ -117,16 +118,26 @@ def _after(ctx, args, cwd):
     return True
 
 
+def _only_text(command, tool):
+    """True when nsit is only named in single quotes, for programs that take them as text:
+    sed 's/x/`nsit retire r1`/'. Anything less sure counts as a call."""
+    if own.NOT_QUOTES.search(own.unquoted(command, tool)):  # a quote in a comment or a heredoc opens nothing
+        return False
+    rest = own.QUOTED[tool].sub(lambda m: "x" if m.group(0)[0] in "$'" else m.group(0), own._as_read(command, tool))
+    programs = shell.commands_of(rest, tool)
+    return bool(programs) and "nsit" not in rest.lower() and all(p.split(" ", 1)[0] in TAKES_TEXT for p in programs)
+
+
 def _other_form(command, tool):
     """True when a command that is not one plain `nsit` call runs one that may weaken a rule."""
     parts = shell.commands_of(command, tool)
     if parts is None:  # it can't be read
         return own.runs_nsit(command, tool) and re.search(r"\bnsit\b.*\b(?:%s)\b" % "|".join(VERBS), command, re.S) is not None
-    # What a program only gets as text (sed 's/x/`nsit retire r1`/') is listed too, but the shell doesn't run it.
-    for one in [h for part in parts for h in shell.handed_on([part])]:
-        for said in shell.commands_of(one, tool) or []:
-            if said in parts:
-                parts.remove(said)
+    if _only_text(command, tool):
+        for one in [h for part in parts for h in shell.handed_on([part])]:
+            for said in shell.commands_of(one, tool) or []:
+                if said in parts:
+                    parts.remove(said)
     for part in parts:
         m = OTHER_FORM.match(part)
         said = OPTIONS.sub("", m.group("args"), count=1).split(None, 1) if m else []

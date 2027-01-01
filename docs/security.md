@@ -40,6 +40,8 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 
   Before it asks, the hook works out what the call would do without writing anything. A call that leaves every block as it is runs without a prompt, as before: a new rule, a reason, a counted break, new words for the same block, the fix the plugin suggests when git shows that the files moved, and retiring a rule that only reminds so far. In a run with nobody to answer, Claude Code refuses the call and the rule keeps blocking.
 
+  An `nsit` call inside another command (`bash -c '...'`, `$(...)`) can't be worked out first, so it asks whenever it may weaken a rule.
+
   This covers `nsit` calls. Claude can still change the record files or the hooks' settings with an edit or a shell command, and that goes through Claude Code's normal permission flow.
 - **Everything else goes through Claude Code's normal permission flow,** including `nsit guard --install`, which writes a git hook: it waits for you, because a git hook runs code on every commit. The rules don't need it, since the hooks already block a broken rule. The plugin approves no other call. A call a rule blocks stays blocked, and deny or ask rules in the project's own settings still win over the plugin's approval.
 
