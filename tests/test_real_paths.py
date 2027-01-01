@@ -233,6 +233,23 @@ class TheCli(Base):
         out = self.p.hook("PreToolUse", tool_name="Bash", tool_input={"command": "npm install x"})
         self.assertEqual(out["hookSpecificOutput"]["permissionDecision"], "deny")
 
+    def test_a_record_with_an_odd_old_id_does_not_switch_off_the_blocks(self):
+        self.p.run("add", "--force", "--rule", "Don't touch docs/", "--why", "x")
+        self.p.run(*ADD)
+        folder = self.p.path(RECORDS)
+        for name in os.listdir(folder):
+            with open(os.path.join(folder, name), encoding="utf-8") as f:
+                rec = json.load(f)
+            if "pnpm" in rec["text"]:
+                break
+        for was in (7, ["r1"], {"r1": 1}, True, "", None):
+            with self.subTest(was=was):
+                with open(os.path.join(folder, name), "w", encoding="utf-8") as f:
+                    json.dump(dict(rec, was=was, place="store"), f)
+                out = self.p.hook("PreToolUse", tool_name="Edit", session_id=str(was), tool_input={
+                    "file_path": self.p.path("docs/notes.md"), "old_string": "a", "new_string": "b"})
+                self.assertEqual(((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision"), "deny")
+
     def test_an_old_index_is_not_converted_through_a_link(self):
         state = ".claude/never-say-it-twice"
         old = json.dumps(OLD_INDEX)

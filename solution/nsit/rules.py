@@ -204,7 +204,7 @@ def _own_place(rec):
     if not folder:
         rec["place"] = "inline" if rec.get("file") else rec.get("place")
         return
-    ids = [i for i in (rec["id"], rec.get("was")) if i and ID_RE.fullmatch(str(i))]
+    ids = [i for i in (rec["id"], rec.get("was")) if isinstance(i, str) and ID_RE.fullmatch(i)]
     named = r"%s/(?:%s)(?:-[a-z0-9-]+)?\.md" % (re.escape(folder), "|".join(map(re.escape, ids)))
     if not re.fullmatch(named, str(rec.get("file"))):
         rec["file"] = "%s/%s.md" % (folder, rec["id"])
