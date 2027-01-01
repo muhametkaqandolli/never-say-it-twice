@@ -488,8 +488,11 @@ def stop(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     revision = index.revision
-    found = [(f, fixes) for f, fixes in failures.pairs(sess, revision)
-             if not any(generated.says(index, fix) for fix in fixes)]  # that rule is the failure's lesson
+    found = []
+    for f, fixes in failures.pairs(sess, revision):
+        other = [fix for fix in fixes if not generated.says(index, fix)]
+        if other or not fixes:  # else a rule for a generated file already holds the one fix
+            found.append((f, other))
     if found:
         failures.mark_asked(sess)
     asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)
