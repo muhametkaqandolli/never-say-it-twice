@@ -14,7 +14,8 @@ import json
 import os
 import re
 
-from .util import PLACEHOLDER, STATE_DIR, atomic_write, clean_text, one_line, read_text, sentence
+from .util import (PLACEHOLDER, RULES_DIR, STATE_DIR, atomic_write, clean_text, one_line, read_text, real_rel,
+                   sentence)
 
 RECORDS = STATE_DIR + "/records"
 OLD_INDEX = STATE_DIR + "/index.json"
@@ -196,6 +197,19 @@ def order(rec):
     return (rec.get("when") or "", int(rid[1:]) if OLD_ID.fullmatch(rid) else 0, rid)
 
 
+def _own_place(rec):
+    """Put right a record that says its rule lives where nsit never puts one: a record comes with the repo, and nsit
+    deletes and rewrites the file it names. A folder, task or moment rule has a file of its own, named by its id."""
+    folder = {"rules": RULES_DIR, "store": STATE_DIR + "/store"}.get(str(rec.get("place")))
+    if not folder:
+        rec["place"] = "inline" if rec.get("file") else rec.get("place")
+        return
+    ids = [i for i in (rec["id"], rec.get("was")) if i and ID_RE.fullmatch(str(i))]
+    named = r"%s/(?:%s)(?:-[a-z0-9-]+)?\.md" % (re.escape(folder), "|".join(map(re.escape, ids)))
+    if not re.fullmatch(named, str(rec.get("file"))):
+        rec["file"] = "%s/%s.md" % (folder, rec["id"])
+
+
 def _dump(rec):
     return json.dumps(rec, indent=2, ensure_ascii=False) + "\n"
 
@@ -232,6 +246,12 @@ class Index:
             rec["id"] = rid  # the file name is the id
             self._raw[rid] = raw
             recs.append(rec)
+        if not self.converted and not convertible(root):  # its blocks still hold
+            old = _parse(OLD_INDEX, files.read(OLD_INDEX) or "{}").get("rules")
+            recs += [dict(rec, id=rid) for rid, rec in (old if isinstance(old, dict) else {}).items()
+                     if isinstance(rec, dict) and ID_RE.fullmatch(rid) and rid not in self._raw]
+        for rec in recs:
+            _own_place(rec)
         self.rules = {rec["id"]: rec for rec in sorted(recs, key=order)}
 
     def new_id(self, text=""):
@@ -286,10 +306,15 @@ class Index:
         G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern
 
 
+def convertible(root):
+    """False when converting would write outside the project, through a link."""
+    return None not in (real_rel(root, OLD_INDEX), real_rel(root, RECORDS), real_rel(root, STATE_DIR + "/.state"))
+
+
 def convert_once(root):
     """Convert an old shared index if there is one. The note is kept for the person, so the next hook shows it
     whichever command or hook converted. Returns the note, or None."""
-    if not os.path.isfile(os.path.join(root, *OLD_INDEX.split("/"))):
+    if not os.path.isfile(os.path.join(root, *OLD_INDEX.split("/"))) or not convertible(root):
         return None
     note = convert(root)
     if note:

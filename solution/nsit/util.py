@@ -78,6 +78,23 @@ def rel(root, path):
     return os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
 
 
+class Outside(ValueError):
+    """A path that is really outside the project: nsit writes nothing there."""
+
+
+def real_rel(root, path):
+    """Where a path really is, after links are followed, relative to the project ("." for the project itself), or
+    None when that is outside it. A relative path is taken from the project; the file need not exist."""
+    try:
+        top, real = os.path.realpath(root), os.path.realpath(os.path.join(root, path))
+    except (OSError, ValueError):  # a zero byte, or links that go round in a circle
+        return None
+    a, b = os.path.normcase(top), os.path.normcase(real)
+    if a != b and not b.startswith(a.rstrip(os.sep) + os.sep):
+        return None
+    return os.path.relpath(real, top).replace(os.sep, "/")
+
+
 def through_link(root, relpath):
     """The file a project path really is: CLAUDE.md -> AGENTS.md gives AGENTS.md. Only a link that stays
     inside the project is followed, so a write never lands in a file another project shares."""
