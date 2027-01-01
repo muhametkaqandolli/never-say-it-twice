@@ -115,6 +115,27 @@ class TheCli(Base):
         self.assertTrue(os.path.islink(self.p.path("CLAUDE.md")))
         self.untouched()
 
+    def test_a_claude_md_linked_to_a_missing_file_outside_is_left_alone_too(self):
+        os.unlink(self.p.path("CLAUDE.md"))
+        os.makedirs(self.p.path(".claude"), exist_ok=True)
+        for rel in ("CLAUDE.md", ".claude/CLAUDE.md"):  # shared by a team, and not on this machine yet
+            with self.subTest(rel):
+                link_file(self.p.path(rel), os.path.join(self.out, "missing.md"))
+                code, out, err = self.p.run(*ADD)
+                self.assertEqual(code, 0, out + err)
+                self.assertIn("to .claude/rules/never-say-it-twice/", out)
+                self.assertTrue(os.path.islink(self.p.path(rel)))
+                self.untouched()
+                self.refused(*ADD, "--file", rel)
+                os.unlink(self.p.path(rel))
+
+    def test_a_claude_md_linked_to_a_missing_file_in_the_project_gets_the_rule(self):
+        os.unlink(self.p.path("CLAUDE.md"))
+        link_file(self.p.path("CLAUDE.md"), self.p.path("docs/missing.md"))
+        code, out, err = self.p.run(*ADD)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("Use pnpm", self.p.read("CLAUDE.md"))
+
     def test_a_record_that_names_a_file_outside_changes_nothing_there(self):
         self.linked()
         self.assertEqual(self.p.run(*ADD, "--paths", "src/**")[0], 0)

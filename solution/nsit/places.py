@@ -265,8 +265,9 @@ def claude_md_target(files):
     one would switch off an AGENTS.md: Claude Code reads those, in subfolders too, only while the project has no
     CLAUDE.md."""
     for cand in ("CLAUDE.md", ".claude/CLAUDE.md"):
-        if files.exists(cand):
-            return cand if files.inside(cand) else None
+        outside = not files.inside(cand)
+        if files.exists(cand) or outside and os.path.islink(os.path.join(files.root, cand)):  # its target may be missing here
+            return None if outside else cand
     return None if any(os.path.basename(f) == "AGENTS.md" for f in _claude_mds(files.root)) else "CLAUDE.md"
 
 
