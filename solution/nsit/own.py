@@ -21,7 +21,7 @@ REASON = ("never-say-it-twice: its own nsit command, which writes only this proj
           "and .claude/, through the secret filter")
 
 # Outside quotes, these make the shell do more than run one program with fixed arguments.
-UNQUOTED = set(";&|<>()$`{}~#\n\r")
+UNQUOTED = set(";&|<>()$`{}~#*?[\n\r")  # * ? [ become file names, so the call is not what it says
 # Inside double quotes, these still substitute.
 IN_DOUBLE = set("$`")
 DRIVE = re.compile(r"^[A-Za-z]:")
@@ -188,7 +188,7 @@ QUOTED = {"Bash": re.compile(r"""\\.|\$?'(?:(?<=\$')(?:[^'\\]|\\.)*|[^']*)'|"(?:
 
 CHAINED = ("never-say-it-twice: nothing in this command ran. Run the nsit command on its own: one call with "
            "no &&, ;, pipe, redirect to a file or heredoc (2>&1 is fine), and each value in single quotes (no $(...) or backticks inside "
-           "double quotes). Then it runs without a permission prompt, which nobody may be there to answer. "
+           "double quotes, no * ? [ outside quotes). Then it runs without a permission prompt, which nobody may be there to answer. "
            "Run the rest as a separate command.")
 
 

@@ -25,7 +25,7 @@ None. The plugin calls no model, and `plugin.json` declares no network hosts (`"
 ## Permissions
 
 - **Claude's own `nsit` calls run without a permission prompt.** In a normal session nothing is allowed in advance, so every rule Claude keeps would otherwise wait for an approval. The PreToolUse hook allows a call only when the whole command is one plain `nsit` call:
-  - no second command, pipe, redirect to a file, `$(…)` or backticks outside single quotes (a trailing `2>&1` is fine);
+  - no second command, pipe, redirect to a file, `$(…)` or backticks outside single quotes, and no `*`, `?` or `[` outside quotes, which the shell swaps for file names (a trailing `2>&1` is fine);
   - no `--project`;
   - any file it names is a markdown file inside the project, given relative or as a full path.
 

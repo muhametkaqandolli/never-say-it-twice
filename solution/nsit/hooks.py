@@ -334,7 +334,7 @@ def pre_tool_use(data, root):
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     asked = weaker.ask(command, root, data["tool_name"], data.get("cwd")) \
-        if command and "nsit" in command and spec.get("permissionDecision") != "deny" else None
+        if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny" else None
     if asked:
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
         out = dict(out or {}, hookSpecificOutput=spec)

@@ -109,20 +109,26 @@ class Weakening(Case):
     def test_another_form_of_the_call(self):
         for command in ("bash -c \"nsit retire r1 --reason x\"", "npx nsit retire r1 --reason x",
                         "/opt/x/nsit retire r1 --reason x", "python3 -m nsit enforce r1 --pattern zzz",
-                        "env A=1 nsit replace r1 --rule y"):
+                        "env A=1 nsit replace r1 --rule y", "eval 'nsit retire r1 --reason x'",
+                        "NSIT retire r1 --reason x",
+                        "bash -c 'echo $(nsit retire r1 --reason x)'"):
             self.asks(command)
         self.asks("nsit --project . retire r1 --reason x")
 
     def test_chained_where_chaining_is_not_refused(self):
         for mode in ("bypassPermissions", "plan"):
             self.asks("nsit retire r1 --reason 'x' && git status", permission_mode=mode)
+            self.asks("echo \"$(nsit retire r1 --reason x)\"", permission_mode=mode)
+            self.asks("echo `nsit retire r1 --reason x`; echo 'run `nsit retire r1 --reason x`'", permission_mode=mode)
             self.asks("git status; nsit --dry-run list; nsit break r1 --pattern zzz", permission_mode=mode)
             self.assertIsNone(self.call("nsit list && git status", permission_mode=mode)[0])
             self.assertIsNone(self.call("nsit break r1 --correction && git status", permission_mode=mode)[0])
         self.assertEqual(self.call("nsit retire r1 --reason 'x' && git status")[0], "deny")
 
     def test_text_that_only_mentions_it(self):
-        for command in ("git commit -m 'nsit retire r1 --reason x'", "echo 'nsit retire r1'", "grep -rn 'nsit retire' docs"):
+        for command in ("git commit -m 'nsit retire r1 --reason x'", "echo 'nsit retire r1'", "grep -rn 'nsit retire' docs",
+                        "sed -i 's/old/run `nsit retire r1 --reason x`/' docs/a.md",
+                        "gh api x -f body='Run $(nsit retire r1 --reason x)'"):
             self.assertIsNone(self.call(command)[0], command)
 
     def test_asking_changes_nothing(self):
@@ -131,6 +137,23 @@ class Weakening(Case):
         self.asks("nsit replace r1 --rule 'Anything goes' --pattern 'zzz'")
         self.assertEqual(snapshot(self.p.root), before)
         self.assertEqual(self.call(BLOCKED)[0], "deny")
+
+    def test_words_the_secret_filter_takes_for_a_token(self):
+        # The filter remembers a token it found, and would cut the same text out of the pattern of a rule kept before.
+        for command in (["why", "r1", "use token push.*--force"],
+                        ["break", "r1", "--correction", "--what", "use token push.*--force"],
+                        ["add", "--rule", "Deploy with token push.*--force", "--why", "x", "--force"]):
+            self.nsit(*command)
+            self.assertEqual(self.call(BLOCKED)[0], "deny", command)
+            self.assertEqual(self.p.index()["rules"]["r1"]["enforce"]["pattern"], "git push.*--force")
+
+    def test_a_name_the_shell_fills_in(self):
+        rid = self.p.real("r1")
+        self.p.write(rid, "")
+        for ref in (rid[:-1] + "*", rid[:-1] + "?", rid[:-1] + "[a-z0-9]", '"%s"*' % rid[:-1]):
+            self.assertEqual(self.call("nsit retire %s --reason x" % ref)[0], "deny", ref)  # not one plain call
+            self.asks("nsit retire %s --reason x" % ref, permission_mode="bypassPermissions")
+        self.runs("nsit add --rule 'Use *.ts' --why 'x?' --paths 'src/[ab]/**'")
 
     def test_a_secret_is_not_shown(self):
         secret = "gh" + "p_" + "a1B2c3D4" * 5

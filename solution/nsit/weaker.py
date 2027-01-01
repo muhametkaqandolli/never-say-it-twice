@@ -24,8 +24,10 @@ from .redact import Redactor
 from .util import one_line, project_root
 
 VERBS = ("retire", "replace", "enforce", "break", "move", "update")
+# These only keep something. They are looked at too, because the secret filter may cut a rule's words as they are saved.
+KEEP = ("add", "keep", "why", "adopt", "restore")
 # Another form of the call: bash -c "nsit ...", npx nsit, python3 -m nsit, a path to it. Only a program that runs it.
-OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*)?(?:\S*[/\\])?nsit(?:\.ps1)?\s+(?P<args>.*)", re.S)
+OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*)?(?:\S*[/\\])?nsit(?:\.ps1)?\s+(?P<args>.*)", re.S | re.I)
 OPTIONS = re.compile(r"(?:--p[a-z]*(?:=\S+|\s+\S+)\s+)*")
 MAYBE = "It may take the block off a rule (this form of the call can't be checked first)."
 NO_ANSWER = ("If nobody is there to answer, the rule keeps blocking: don't look for another way, do the task the way the "
@@ -47,12 +49,12 @@ def block(rec, root):
             "until": (until.get("kind"), until.get("value"), until.get("text")) if until else None}
 
 
-def _now(index, rid):
+def _now(rules, rid):
     """The rule as it goes on: itself, or the one that replaced it."""
-    rec, seen = index.get(rid), set()
+    rec, seen = rules.get(rid), set()
     while rec and rec.get("status") == "superseded" and rec["id"] not in seen:
         seen.add(rec["id"])
-        rec = index.get(rec.get("superseded_by"))
+        rec = rules.get(rec.get("superseded_by"))
     return rec if rec and rec.get("status") == "active" else None
 
 
@@ -120,6 +122,11 @@ def _other_form(command, tool):
     parts = shell.commands_of(command, tool)
     if parts is None:  # it can't be read
         return own.runs_nsit(command, tool) and re.search(r"\bnsit\b.*\b(?:%s)\b" % "|".join(VERBS), command, re.S) is not None
+    # What a program only gets as text (sed 's/x/`nsit retire r1`/') is listed too, but the shell doesn't run it.
+    for one in [h for part in parts for h in shell.handed_on([part])]:
+        for said in shell.commands_of(one, tool) or []:
+            if said in parts:
+                parts.remove(said)
     for part in parts:
         m = OTHER_FORM.match(part)
         said = OPTIONS.sub("", m.group("args"), count=1).split(None, 1) if m else []
@@ -140,7 +147,7 @@ def ask(command, root, tool="Bash", cwd=None):
     if words is None:
         return _reason(root, [MAYBE]) if _other_form(command, tool) and _blocks(root) else None
     args = _parsed(words[1:])
-    if args is None or args.dry_run or args.command not in VERBS:
+    if args is None or args.dry_run or args.command not in VERBS + KEEP:
         return None
     cwd = cwd or root
     if args.project:
@@ -155,10 +162,11 @@ def ask(command, root, tool="Bash", cwd=None):
         if not _after(ctx, args, cwd):
             return None
     except Exception:  # what it would do can't be told, so it is not let through unseen
-        return _reason(root, [MAYBE])
+        return _reason(root, [MAYBE]) if args.command in VERBS else None
+    saved = ctx.index.as_saved()
     said = []
     for rid, (text, was) in before.items():
-        how = _weaker(was, _now(ctx.index, rid), root, followed)
+        how = _weaker(was, _now(saved, rid), root, followed)
         if how:
             said.append('Rule %s: "%s" %s' % (rid, one_line(text)[:200], how))
     return _reason(root, said) if said else None
