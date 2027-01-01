@@ -79,7 +79,9 @@ Stop holds at most once per turn: on the second Stop, Claude Code tells the hook
 
 ## The `nsit` command
 
-Claude runs these. You can too, from the project folder. `nsit --dry-run <command> ...` shows a change without writing it.
+Claude runs these. You can too, from anywhere in the project. `nsit --dry-run <command> ...` shows a change without writing it.
+
+The project is the git repository around the folder you are in, for `nsit` and the hooks alike: a session started in `packages/api` uses the rules at the top of the repository. In a subfolder, `--paths 'src/**'` means the files there when that folder has a `src/`. Outside git, the project is the folder itself. `--project <folder>` names another one.
 
 | Command | What it does |
 |---|---|

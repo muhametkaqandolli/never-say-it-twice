@@ -26,6 +26,7 @@ Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 s
 import argparse
 import json
 import os
+import posixpath
 import re
 import sys
 
@@ -41,7 +42,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
+from .util import RULES_DIR, STATE_DIR, below, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -93,6 +94,23 @@ def _list_arg(values):
             if part and part not in out:
                 out.append(part)
     return out
+
+
+def _paths_from_here(args):
+    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths. One
+    that names nothing there stays as it is: the project's own path, or a pattern for the whole project."""
+    if not getattr(args, "paths", None) or args.project:
+        return
+    root = project_root()
+    here = below(root, os.getcwd())
+    out = []
+    for path in _list_arg(args.paths):
+        start = re.split(r"[*?\[{]", path.replace("\\", "/"))[0]
+        start = start if start == path else start.rpartition("/")[0]
+        if here and start.strip("./") and not os.path.isabs(path) and os.path.exists(start):
+            path = posixpath.normpath(posixpath.join(here, path.replace("\\", "/"))) + ("/" if path.endswith("/") else "")
+        out.append(path)
+    args.paths = [",".join(out)]
 
 
 def _tool_triggers(values):
@@ -1383,7 +1401,7 @@ def _rule_flags(p, replace=False):
 
 def build_parser():
     ap = argparse.ArgumentParser(prog="nsit", description="Keep project rules with why, who, when, source and scope.")
-    ap.add_argument("--project", help="project folder (default: $CLAUDE_PROJECT_DIR, then the git top level)")
+    ap.add_argument("--project", help="project folder (default: the git top level)")
     ap.add_argument("--dry-run", dest="dry_run", action="store_true", help="show the change without writing it")
     sub = ap.add_subparsers(dest="command")
 
@@ -1520,6 +1538,7 @@ def main(argv=None):
         return EXIT_USAGE
     try:
         _merge_json(args)
+        _paths_from_here(args)
         readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures, cmd_drafts) or (
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:

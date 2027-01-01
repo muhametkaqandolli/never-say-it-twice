@@ -17,6 +17,7 @@ state, so rules that never matter can be found later.
 
 import fnmatch
 import os
+import posixpath
 import re
 
 from . import ending
@@ -146,14 +147,20 @@ def _rel(path, root):
     return p.replace(os.sep, "/")
 
 
-def _paths_in(tool, tool_input, root):
-    """The project paths a call works with: a file tool's path, a search's folder, or paths named in a command."""
+def _from(here, path):
+    """A path named in a subfolder, from the project folder."""
+    return posixpath.normpath(posixpath.join(here, path)) if here and not path.startswith("/") and not os.path.isabs(path) else path
+
+
+def _paths_in(tool, tool_input, root, here=""):
+    """The project paths a call works with: a file tool's path, a search's folder, or paths named in a command.
+    here is the folder a search or a command runs in, when that is a subfolder of the project."""
     ti = tool_input if isinstance(tool_input, dict) else {}
     if tool in WRITE_TOOLS or tool == "Read":
         p = subject(tool, ti, root)
         return [p] if p else []
     if tool in ("Glob", "Grep", "LS"):
-        return [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
+        return [_from(here, _rel(v, root)) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
     if tool in SHELL_TOOLS:
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command, tool):
@@ -163,8 +170,8 @@ def _paths_in(tool, tool_input, root):
         named = re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)
         # A bare folder name is a path too (`grep -rn ... src`), when the project has that folder.
         named += [t for t in re.findall(r"(?<![\w/.=-])([A-Za-z_][\w.-]*)(?![\w/=-])", command)
-                  if t not in named and os.path.isdir(os.path.join(root, t))]
-        return [_rel(t, root) for t in named]
+                  if t not in named and os.path.isdir(os.path.join(root, here, t))]
+        return [_from(here, _rel(t, root)) for t in named]
     return []
 
 
@@ -198,14 +205,14 @@ def _covers(path, pattern, strict):
     return any(b and (looked == b or looked.startswith(b + "/") or b.startswith(looked + "/")) for b in bases)
 
 
-def for_folder(root, files, sid, tool, tool_input):
+def for_folder(root, files, sid, tool, tool_input, here=""):
     """Folder rules for the paths this call works with, not yet shown this session: (notes, holds).
 
     Claude Code loads a `paths:` rule by itself when the Read tool opens a matching file, but not when
     Claude looks with a shell command or writes a new file without reading first. So looking at the
     folder brings the rule up as a note, and writing there first holds the write once with the rule.
     """
-    paths = [p for p in _paths_in(tool, tool_input, root) if p and not os.path.isabs(p) and not p.startswith("..")]
+    paths = [p for p in _paths_in(tool, tool_input, root, here) if p and not os.path.isabs(p) and not p.startswith("..")]
     if not paths:
         return [], []
     shown = _shown(root, sid)
