@@ -289,7 +289,8 @@ def retire_ended(root, redactor, files, index):
     nsit can't write waits, so it doesn't stop the others."""
     done = []
     for rec in list(index.active()):
-        if not checkable(rec) or (rec.get("file") and not files.writable(rec["file"])):
+        if not checkable(rec) or not all(files.writable(f) for f in (
+                rec.get("file"), R.record_path(rec["id"]), P.ARCHIVE) if f):
             continue
         evidence = ended(root, rec)
         if evidence and not only_here(root, rec):

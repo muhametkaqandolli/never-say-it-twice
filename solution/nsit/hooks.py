@@ -331,7 +331,7 @@ def pre_tool_use(data, root):
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
     if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
-            and own.own_call(command, root, data["tool_name"]):
+            and own.own_call(command, root, data["tool_name"], data.get("cwd")):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     if command and spec.get("permissionDecision") != "deny":
