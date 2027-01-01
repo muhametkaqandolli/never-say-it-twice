@@ -254,7 +254,7 @@ def user_prompt_submit(data, root):
     drafts = []
     if not found["correction"]:  # a correction is counted with `nsit break`, as before
         from .util import person
-        found_drafts = draft.find(prompt, root)
+        found_drafts = draft.find(prompt, root, here=below(root, os.environ.get("CLAUDE_PROJECT_DIR")))
         if found_drafts:
             candidates = list(_candidates(root, files, index))
             for d in found_drafts:

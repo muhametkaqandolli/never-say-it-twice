@@ -98,11 +98,15 @@ def _list_arg(values):
 
 def _paths_from_here(args):
     """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths."""
-    if not getattr(args, "paths", None) or args.project:
+    if args.project:
         return
     root = project_root()
     here = below(root, os.getcwd())
-    if here:
+    if here and args.func is cmd_add and args.rule and not (args.paths or args.words or args.on or args.project_wide):
+        # "Don't touch `legacy/`" with no --paths blocks the folder its words name: here too, when that is the one.
+        named = [w for w in (FZ.leaves_alone(args.rule) or [[]])[0] if "/" in w and os.path.exists(os.path.join(root, here, w))]
+        args.paths = [",".join(named)] if named else args.paths
+    if here and getattr(args, "paths", None):
         out = []
         for path in _list_arg(args.paths):
             each = expand_braces(path)
@@ -127,10 +131,8 @@ def _path_from(root, here, path):
     for name in (plain, plain.split("/")[0]):  # a file that is not there yet goes by its first folder
         mine, top = (os.path.exists(os.path.join(root, d, name)) for d in (here, ""))
         if mine and top:
-            if name != plain:
-                continue
             up = "../" * (here.count("/") + 1)
-            raise Fail("%s is in this folder and in the project folder. Say which one: './%s' for %s, or '%s%s' for %s"
+            raise Fail("%s is in this folder and in the project folder. Say which one: --paths './%s' for %s, or '%s%s' for %s"
                        % (name, path, there, up, path, path))
         if mine or top:
             return there if mine else path

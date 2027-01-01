@@ -149,11 +149,36 @@ class Folder(unittest.TestCase):
 
     def test_a_folder_that_is_here_and_at_the_top_is_asked_about(self):
         # The plugin's own ready-made commands name project paths, and a person in a subfolder means the files there.
-        code, out = self.nsit("add", "--rule", "Keep it short", "--why", "x", "--paths", "src/**")
-        self.assertEqual(code, 2, out)
+        for typed in ("src/new.js", "src/new/**", "{legacy,src}/**", "src/**"):  # also for what is not there yet
+            code, out = self.nsit("add", "--rule", "Keep it short", "--why", "x", "--paths", typed)
+            self.assertEqual(code, 2, typed + ": " + out)
         self.assertEqual(self.paths(), [])
         self.assertIn("'./src/**' for packages/api/src/**", out)
         self.assertIn("'../../src/**' for src/**", out)
+
+    def test_a_rule_whose_words_name_a_folder_here_blocks_there(self):
+        edit = {"file_path": os.path.join(self.api, "legacy", "old.js"), "old_string": "1", "new_string": "2"}
+        code, out = self.nsit("add", "--rule", "Don't touch `legacy/`", "--why", "v2 replaces it")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.paths(), [["packages/api/legacy/"]])
+        self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
+        code, out = self.nsit("add", "--rule", "Leave src/ alone", "--why", "x", "--force")
+        self.assertEqual(code, 2, out)
+        self.assertIn("--paths './src/'", out)
+        code, out = self.nsit("add", "--rule", "Leave docs/ alone", "--why", "x", "--force")  # only at the top: as before
+        self.assertEqual(code, 0, out)
+        self.assertIn([], self.paths())
+        edit["file_path"] = self.p.path("docs/guide.md")
+        self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
+
+    def test_a_folder_the_person_names_is_the_one_where_the_session_started(self):
+        for start, paths in ((self.api, "'packages/api/src/**'"), (self.p.root, "'src/**'")):
+            out = self.hook("UserPromptSubmit", session_id=paths, start=start, cwd=self.api,
+                            prompt="hands off src/ until the v2 branch is merged")
+            self.assertIn("--paths " + paths, out["hookSpecificOutput"]["additionalContext"])
+        code, out = self.nsit("keep", "d1", "--rule", "Leave src/ alone", "--paths", "packages/api/src/**")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.paths(), [["packages/api/src/**"]])
 
     def test_paths_given_from_the_top_stay(self):
         for paths in ("packages/api/legacy/**", "docs/guide.md", "**/*.ts", "new/**"):
