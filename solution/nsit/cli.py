@@ -42,7 +42,7 @@ from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import RULES_DIR, STATE_DIR, below, clean_text, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
+from .util import RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person, project_root, split_commas
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -97,20 +97,44 @@ def _list_arg(values):
 
 
 def _paths_from_here(args):
-    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths. One
-    that names nothing there stays as it is: the project's own path, or a pattern for the whole project."""
+    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths."""
     if not getattr(args, "paths", None) or args.project:
         return
     root = project_root()
     here = below(root, os.getcwd())
-    out = []
-    for path in _list_arg(args.paths):
-        start = re.split(r"[*?\[{]", path.replace("\\", "/"))[0]
-        start = start if start == path else start.rpartition("/")[0]
-        if here and start.strip("./") and not os.path.isabs(path) and os.path.exists(start):
-            path = posixpath.normpath(posixpath.join(here, path.replace("\\", "/"))) + ("/" if path.endswith("/") else "")
-        out.append(path)
-    args.paths = [",".join(out)]
+    if here:
+        out = []
+        for path in _list_arg(args.paths):
+            each = expand_braces(path)
+            found = [_path_from(root, here, p) for p in each]
+            out += [path] if found == each else found
+        args.paths = [",".join(out)]
+
+
+def _path_from(root, here, path):
+    """A path typed in the subfolder here, as a project path. One that only the project folder has, or neither, stays
+    as it is: the plugin's own commands name project paths, and `**/*.ts` is for the whole project."""
+    path = path.replace("\\", "/")
+    if os.path.isabs(path) or path.startswith(("/", "~")):
+        return path
+    there = posixpath.normpath(posixpath.join(here, path)) + ("/" if path.endswith("/") else "")
+    if re.match(r"\.\.?(?:/|$)", path):
+        return path if there.startswith("../") else there
+    plain = re.split(r"[*?\[]", path)[0]  # the part before a wildcard, whole folders only
+    plain = plain if plain == path else plain.rpartition("/")[0]
+    if not plain:
+        return path
+    for name in (plain, plain.split("/")[0]):  # a file that is not there yet goes by its first folder
+        mine, top = (os.path.exists(os.path.join(root, d, name)) for d in (here, ""))
+        if mine and top:
+            if name != plain:
+                continue
+            up = "../" * (here.count("/") + 1)
+            raise Fail("%s is in this folder and in the project folder. Say which one: './%s' for %s, or '%s%s' for %s"
+                       % (name, path, there, up, path, path))
+        if mine or top:
+            return there if mine else path
+    return path
 
 
 def _tool_triggers(values):

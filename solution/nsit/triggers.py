@@ -147,9 +147,11 @@ def _rel(path, root):
     return p.replace(os.sep, "/")
 
 
-def _from(here, path):
-    """A path named in a subfolder, from the project folder."""
-    return posixpath.normpath(posixpath.join(here, path)) if here and not path.startswith("/") and not os.path.isabs(path) else path
+def _both(here, paths):
+    """Each path as a project path, and as one from the subfolder the call runs in. Which one is meant isn't always
+    plain (`cd .. && cat x`, `git show HEAD:x`, a whole path), and these calls only bring up a note."""
+    return paths + [posixpath.normpath(posixpath.join(here, p)) for p in paths if here and p and not p.startswith("/")
+                    and not os.path.isabs(p)]
 
 
 def _paths_in(tool, tool_input, root, here=""):
@@ -160,7 +162,8 @@ def _paths_in(tool, tool_input, root, here=""):
         p = subject(tool, ti, root)
         return [p] if p else []
     if tool in ("Glob", "Grep", "LS"):
-        return [_from(here, _rel(v, root)) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v]
+        return _both(here, [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob"))
+                            if isinstance(v, str) and v])
     if tool in SHELL_TOOLS:
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command, tool):
@@ -170,8 +173,8 @@ def _paths_in(tool, tool_input, root, here=""):
         named = re.findall(r"[\w.@~+*-]*/[\w.@~+*/-]*", command)
         # A bare folder name is a path too (`grep -rn ... src`), when the project has that folder.
         named += [t for t in re.findall(r"(?<![\w/.=-])([A-Za-z_][\w.-]*)(?![\w/=-])", command)
-                  if t not in named and os.path.isdir(os.path.join(root, here, t))]
-        return [_from(here, _rel(t, root)) for t in named]
+                  if t not in named and any(os.path.isdir(os.path.join(root, d, t)) for d in ("", here))]
+        return _both(here, [_rel(t, root) for t in named])
     return []
 
 

@@ -126,7 +126,8 @@ def written(root, data):
     if not listed:
         return None
     tool = data.get("tool_name") or "Bash"
-    named = {p for p, _ in shell.writes(command, tool, below(root, data.get("cwd")))}  # project-relative, normalised
+    # project-relative and normalised; cwd may be the folder before the command or the one it moved to
+    named = {p for base in {"", below(root, data.get("cwd"))} for p, _ in shell.writes(command, tool, base)}
     changed, earlier = [], []
     for rel in [p for p in listed.split("\0") if p]:
         try:

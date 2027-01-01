@@ -122,12 +122,38 @@ class Folder(unittest.TestCase):
 
     def test_paths_given_from_the_subfolder_cover_its_files(self):
         code, out = self.nsit("add", "--rule", "Leave the old exports alone", "--why", "v2 replaces them",
-                              "--paths", "legacy/**,src/**")
+                              "--paths", "legacy/**,./src/**")
         self.assertEqual(code, 0, out)
         self.assertEqual(self.paths(), [["packages/api/legacy/**", "packages/api/src/**"]])
         self.assertIn("packages/api/legacy/**", out)
         edit = {"file_path": os.path.join(self.api, "legacy", "old.js"), "old_string": "1", "new_string": "2"}
         self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
+
+    def test_every_way_to_name_a_path_from_the_subfolder(self):
+        for typed, kept in (
+                ("legacy/new.js", ["packages/api/legacy/new.js"]),  # its folder is there, the file not yet
+                ("legacy/new/**", ["packages/api/legacy/new/**"]),
+                ("{legacy,packages}/**", ["packages/api/legacy/**", "packages/**"]),
+                ("legacy/*.{js,ts}", ["packages/api/legacy/*.js", "packages/api/legacy/*.ts"]),
+                ("**/*.{js,ts}", ["**/*.{js,ts}"]),
+                ("./**", ["packages/api/**"]), (".", ["packages/api"]), ("./src/**", ["packages/api/src/**"]),
+                ("../web/src/**", ["packages/web/src/**"]), ("../../src/**", ["src/**"]),
+                ("src/db.js", ["packages/api/src/db.js"]), ("src/top.js", ["src/top.js"])):  # only one of the two src/ has it
+            with self.subTest(typed):
+                p = Project(claude_md="# Monorepo\n", files=FILES)
+                self.addCleanup(p.cleanup)
+                self.p, self.api = p, p.path("packages/api")
+                code, out = self.nsit("add", "--rule", "Keep it short", "--why", "x", "--paths", typed)
+                self.assertEqual(code, 0, out)
+                self.assertEqual(self.paths(), [kept])
+
+    def test_a_folder_that_is_here_and_at_the_top_is_asked_about(self):
+        # The plugin's own ready-made commands name project paths, and a person in a subfolder means the files there.
+        code, out = self.nsit("add", "--rule", "Keep it short", "--why", "x", "--paths", "src/**")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(self.paths(), [])
+        self.assertIn("'./src/**' for packages/api/src/**", out)
+        self.assertIn("'../../src/**' for src/**", out)
 
     def test_paths_given_from_the_top_stay(self):
         for paths in ("packages/api/legacy/**", "docs/guide.md", "**/*.ts", "new/**"):
@@ -149,7 +175,20 @@ class Folder(unittest.TestCase):
                 note = self.before("Bash", sid="n%d" % n, command=command).get("additionalContext", "")
                 self.assertIn("v1 app", note)
         self.assertEqual(self.before("Bash", sid="other", cwd=self.p.path("packages/web"), command="cat legacy/old.js"), {})
+        folder = os.path.join(self.api, "legacy")
+        for n, start in enumerate((self.api, self.p.root)):  # a whole path, also after Claude moved to the subfolder
+            for tool in ("Grep", "Glob"):
+                note = self.before(tool, sid="%s%d" % (tool, n), start=start, cwd=self.api, pattern="x", path=folder)
+                self.assertIn("v1 app", note.get("additionalContext", ""))
         self.assertIn("v1 app", self.before("Grep", sid="grep", pattern="x", path="legacy").get("additionalContext", ""))
+
+    def test_a_command_that_names_project_paths_still_brings_a_rule_up(self):
+        self.nsit("add", "--rule", "The guide is for new people", "--why", "x", "--paths", "docs/**", at=self.p.root)
+        for n, command in enumerate(("cd ../.. && cat docs/guide.md", "cd ../.. && grep -rn x docs",
+                                     "git show HEAD:docs/guide.md")):
+            with self.subTest(command):
+                note = self.before("Bash", sid="n%d" % n, start=self.p.root, cwd=self.api, command=command)
+                self.assertIn("new people", note.get("additionalContext", ""))
 
 
 if __name__ == "__main__":
