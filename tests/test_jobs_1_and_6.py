@@ -159,7 +159,7 @@ class BlockJob6(unittest.TestCase):
         self.assertEqual(self.p.index()["rules"]["r2"].get("blocked", 0), 0)
 
     def test_no_rule_blocks_the_call_that_takes_it_back(self):
-        # The README's Security section promises this: even a rule that matches every call can be retired.
+        # docs/security.md promises this: even a rule that matches every call can be retired, once the person agrees.
         for tool in ("Bash", "*"):
             with self.subTest(tool=tool):
                 code, out, err = self.p.run("add", "--force", "--rule", "Never run anything", "--why", "a bad rule",
@@ -167,8 +167,9 @@ class BlockJob6(unittest.TestCase):
                 self.assertEqual(code, 0, out + err)
                 rid = out.split()[1]
                 self.assertEqual(self.bash("ls")["hookSpecificOutput"]["permissionDecision"], "deny")
-                for own in ("nsit retire %s --reason 'too broad'" % rid, "nsit list", "nsit show %s" % rid):
-                    self.assertEqual(self.bash(own)["hookSpecificOutput"]["permissionDecision"], "allow", own)
+                for own, says in (("nsit retire %s --reason 'too broad'" % rid, "ask"), ("nsit list", "allow"),
+                                  ("nsit show %s" % rid, "allow")):
+                    self.assertEqual(self.bash(own)["hookSpecificOutput"]["permissionDecision"], says, own)
                 code, out, err = self.p.run("retire", rid, "--reason", "too broad")
                 self.assertEqual(code, 0, out + err)
                 self.assertIsNone(self.bash("ls"))

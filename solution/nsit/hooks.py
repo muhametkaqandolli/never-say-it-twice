@@ -28,9 +28,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, draft, ending, enforce, failures, generated, moved, own, stale, state, tidy, triggers = (
+capture, draft, ending, enforce, failures, generated, moved, own, stale, state, tidy, triggers, weaker = (
     _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "own", "stale", "state",
-                       "tidy", "triggers"))
+                       "tidy", "triggers", "weaker"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 
@@ -318,6 +318,9 @@ def pre_tool_use(data, root):
 
     An `nsit` call chained to other commands would need a prompt that nobody may answer (an unattended run),
     so it is refused at once with how to rerun it plainly. A rule never depends on an approval.
+
+    The one thing that does is taking a block away: a call that weakens a rule that blocks asks the person, in every
+    mode. With nobody to answer, Claude Code refuses it and the block holds.
     """
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") in SHELL_TOOLS else None
     mode = data.get("permission_mode")
@@ -330,7 +333,12 @@ def pre_tool_use(data, root):
         return held
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
-    if command and mode != "plan" and spec.get("permissionDecision") != "deny" \
+    asked = weaker.ask(command, root, data["tool_name"], data.get("cwd")) \
+        if command and "nsit" in command and spec.get("permissionDecision") != "deny" else None
+    if asked:
+        spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
+        out = dict(out or {}, hookSpecificOutput=spec)
+    elif command and mode != "plan" and spec.get("permissionDecision") != "deny" \
             and own.own_call(command, root, data["tool_name"]):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)

@@ -59,4 +59,6 @@ A secret is cut out and the rest is kept, because refusing the whole write would
 
 The plugin has to work without you clicking for each rule, so a hook lets one plain `nsit` call through. Anything chained to it is refused, and `nsit guard --install` still asks you, because it adds a git hook.
 
+A call that weakens a rule that already blocks asks you too. Otherwise Claude could retire the rule and then run what it blocked. Keeping a rule never waits for you, and only taking a block away does, so a run with nobody there keeps its blocks.
+
 The price: a rule is written before you approve it. You see each one, and `nsit retire` takes it back.
