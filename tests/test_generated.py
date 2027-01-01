@@ -5,6 +5,7 @@ failed and nothing was kept; the next session edited both files by hand and neve
 """
 
 import json
+import json
 import os
 import shlex
 import time
@@ -85,6 +86,9 @@ class Offered(unittest.TestCase):
             code, said, err = self.p.run(*shlex.split(call)[1:])
             self.assertEqual(code, 0, said + err)
         self.assertEqual(len(self.p.index()["rules"]), 3)
+        start = self.p.hook("SessionStart", session_id="s3", source="startup")  # nor is one a duplicate of the other
+        self.assertNotIn("nsit retire", json.dumps(start or {}))
+        self.assertIn("No duplicates", self.p.run("check")[1])
         code, said, err = self.p.run(*shlex.split(calls[0])[1:])  # the same file twice is still refused
         self.assertEqual(code, 3, said + err)
 

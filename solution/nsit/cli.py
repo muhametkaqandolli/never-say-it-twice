@@ -352,8 +352,7 @@ def _other_generated(ctx, args):
     made = _list_arg(args.paths)[:1]
     if args.source_kind != "command" or not made:
         return ()
-    return [rec["id"] for rec in ctx.index.active() if (rec.get("source") or {}).get("kind") == "command"
-            and rec["scope"]["paths"][:1] != made]
+    return [rec["id"] for rec in ctx.index.active() if R.made_file(rec) not in (None, made[0])]
 
 
 def _print_similar(hits):

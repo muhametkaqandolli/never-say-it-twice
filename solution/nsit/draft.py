@@ -694,14 +694,17 @@ def close(root, did, redactor):
     return rec
 
 
-def mark_asked(root, dids, session_id, redactor):
+def mark_asked(root, drafts, session_id, redactor):
+    """Remember that these were asked about, with the old lines they name as they are now."""
     from .util import locked
     with locked(root):
         data = load(root)
-        for did in dids:
-            if did in data["items"]:
-                data["items"][did]["asked"] = int(data["items"][did].get("asked") or 0) + 1
-                data["items"][did]["asked_in"] = session_id
+        for d in drafts:
+            rec = data["items"].get(d["id"])
+            if rec is not None:
+                rec["asked"] = int(rec.get("asked") or 0) + 1
+                rec["asked_in"] = session_id
+                rec["outdated"] = [list(hit) for hit in d.get("outdated") or []]
         _save(root, data, redactor)
 
 

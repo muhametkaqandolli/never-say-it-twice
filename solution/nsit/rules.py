@@ -292,6 +292,14 @@ class Index:
         G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern
 
 
+def made_file(rec):
+    """The file a generated-file rule is about, or None for any other rule. Two such rules about different files say
+    nearly the same words, and both are needed."""
+    if ((rec or {}).get("source") or {}).get("kind") != "command":
+        return None
+    return ((rec.get("scope") or {}).get("paths") or [None])[0]
+
+
 def convert_once(root):
     """Convert an old shared index if there is one. The note is kept for the person, so the next hook shows it
     whichever command or hook converted. Returns the note, or None."""

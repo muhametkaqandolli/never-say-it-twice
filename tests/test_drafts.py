@@ -267,6 +267,7 @@ class NextSession(unittest.TestCase):
         self.assertIn("nsit replace CLAUDE.md:5 --draft d1", note)
         self.assertIn('"Indent with tabs."', note)  # which line, so Claude can see it is the right one
         self.assertNotIn("CLAUDE.md:3", note)
+        self.assertNotIn("CLAUDE.md:3", self.p.run("drafts")[1])
 
     def test_an_old_line_gone_since_leaves_a_plain_keep(self):
         self.p.write("CLAUDE.md", "# Demo\n\n- Indent with tabs.\n")

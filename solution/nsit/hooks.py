@@ -125,7 +125,7 @@ def _drafts_left(root, sid, redactor, files, index):
         candidates = list(_candidates(root, files, index))
         for d in asked:  # looked up again: the lines have moved or changed since the prompt
             d["outdated"] = draft.outdated(d["words"], candidates)
-        draft.mark_asked(root, [d["id"] for d in asked], sid, redactor)
+        draft.mark_asked(root, asked, sid, redactor)
     return redactor.text(draft.start_note(asked, dropped)), redactor.text(draft.start_message(asked, dropped))
 
 
