@@ -111,6 +111,8 @@ def real_rel(root, path):
     None when that is outside it. A relative path is taken from the project; the file need not exist."""
     try:
         top, real = os.path.realpath(root), os.path.realpath(os.path.join(root, path))
+        if not os.path.exists(real):  # Windows follows a link to a missing file, but not the links in that file's own path
+            real = os.path.realpath(real)
     except (OSError, ValueError):  # a zero byte, or links that go round in a circle
         return None
     a, b = os.path.normcase(top), os.path.normcase(real)

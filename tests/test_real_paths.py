@@ -12,6 +12,7 @@ import unittest
 from tests.helpers import RECORDS, Project
 
 from nsit import own
+from nsit.util import real_rel
 
 LINES = "# Shared\n\n- Use tabs for indentation.\n- Dates are stored in UTC.\n"
 
@@ -135,6 +136,24 @@ class TheCli(Base):
         code, out, err = self.p.run(*ADD)
         self.assertEqual(code, 0, out + err)
         self.assertIn("Use pnpm", self.p.read("CLAUDE.md"))
+
+    def test_a_missing_target_is_judged_by_where_its_folder_really_is(self):
+        # Windows leaves the path of a missing target as it is spelled: behind another link, or a short name (RUNNER~1).
+        alias = os.path.join(tempfile.mkdtemp(prefix="nsit-alias-"), "project")
+        self.addCleanup(shutil.rmtree, os.path.dirname(alias), True)
+        link_folder(alias, self.p.root)
+        self.addCleanup((os.rmdir if os.name == "nt" else os.unlink), alias)
+        self.linked()
+        os.unlink(self.p.path("CLAUDE.md"))
+        link_file(self.p.path("CLAUDE.md"), os.path.join(alias, "docs", "missing.md"))
+        self.assertEqual(real_rel(self.p.root, "CLAUDE.md"), "docs/missing.md")
+        os.unlink(self.p.path("CLAUDE.md"))
+        link_file(self.p.path("CLAUDE.md"), self.p.path("linked/missing.md"))
+        self.assertIsNone(real_rel(self.p.root, "CLAUDE.md"))
+        code, out, err = self.p.run(*ADD)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("to .claude/rules/never-say-it-twice/", out)
+        self.untouched()
 
     def test_a_record_that_names_a_file_outside_changes_nothing_there(self):
         self.linked()
