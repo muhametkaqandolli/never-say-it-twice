@@ -171,6 +171,36 @@ class Folder(unittest.TestCase):
         edit["file_path"] = self.p.path("docs/guide.md")
         self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
 
+    def test_a_rule_that_names_files_here_and_elsewhere_blocks_them_all(self):
+        for said, blocked in (
+                ("legacy/ or docs/", ("packages/api/legacy/old.js", "docs/guide.md")),
+                ("legacy/ or package.json", ("packages/api/legacy/old.js", "packages/api/package.json", "packages/web/package.json")),
+                ("`legacy/**`", ("packages/api/legacy/old.js",)),
+                ("legacy/new.js", ("packages/api/legacy/new.js",)),
+                ("./src/ or ../../src/", ("packages/api/src/db.js", "src/top.js"))):
+            with self.subTest(said):
+                self.p = Project(claude_md="# Monorepo\n", files=dict(FILES, **{"packages/web/package.json": "{}\n"}))
+                self.addCleanup(self.p.cleanup)
+                self.api = self.p.path("packages/api")
+                code, out = self.nsit("add", "--rule", "Don't touch " + said, "--why", "x", "--force")
+                self.assertEqual(code, 0, out)
+                for path in blocked:
+                    edit = {"file_path": self.p.path(path), "old_string": "1", "new_string": "2"}
+                    self.assertEqual(self.before("Edit", sid=path, **edit).get("permissionDecision"), "deny", path)
+                edit["file_path"] = self.p.path("packages/web/src/page.js")
+                self.assertNotEqual(self.before("Edit", sid="web", **edit).get("permissionDecision"), "deny")
+
+    def test_the_chosen_file_is_not_dropped_in_silence(self):
+        code, out = self.nsit("add", "--rule", "Don't touch legacy/", "--why", "x", "--file", "CLAUDE.md")
+        self.assertEqual(code, 2, out)
+        self.assertIn("packages/api/legacy/", out)
+        self.assertEqual(self.paths(), [])
+        code, out = self.nsit("add", "--rule", "Don't touch packages/api/legacy/", "--why", "x", "--file", "CLAUDE.md")
+        self.assertEqual(code, 0, out)  # what the refusal says to do
+        self.assertIn("to CLAUDE.md", out)
+        edit = {"file_path": os.path.join(self.api, "legacy", "old.js"), "old_string": "1", "new_string": "2"}
+        self.assertEqual(self.before("Edit", **edit).get("permissionDecision"), "deny")
+
     def test_a_folder_the_person_names_is_the_one_where_the_session_started(self):
         for start, paths in ((self.api, "'packages/api/src/**'"), (self.p.root, "'src/**'")):
             out = self.hook("UserPromptSubmit", session_id=paths, start=start, cwd=self.api,

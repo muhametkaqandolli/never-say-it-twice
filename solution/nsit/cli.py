@@ -104,8 +104,12 @@ def _paths_from_here(args):
     here = below(root, os.getcwd())
     if here and args.func is cmd_add and args.rule and not (args.paths or args.words or args.on or args.project_wide):
         # "Don't touch `legacy/`" with no --paths blocks the folder its words name: here too, when that is the one.
-        named = [w for w in (FZ.leaves_alone(args.rule) or [[]])[0] if "/" in w and os.path.exists(os.path.join(root, here, w))]
-        args.paths = [",".join(named)] if named else args.paths
+        named = _named_from_here(root, here, args.rule)
+        if named and args.file:
+            raise Fail("--file is for a rule on the whole project, and this one is for %s. Leave --file out, or name the "
+                       "files from the project folder in --rule" % ", ".join(named))
+        args.paths = named or args.paths
+        return
     if here and getattr(args, "paths", None):
         out = []
         for path in _list_arg(args.paths):
@@ -113,6 +117,23 @@ def _paths_from_here(args):
             found = [_path_from(root, here, p) for p in each]
             out += [path] if found == each else found
         args.paths = [",".join(out)]
+
+
+def _named_from_here(root, here, rule):
+    """The files a rule that leaves files alone names, as project paths, or [] when none of them is meant from here:
+    the block then reads the rule's words itself. All of them, because it reads only these paths once there are any."""
+    out, mine = [], False
+    for word in (FZ.leaves_alone(rule) or [[]])[0]:
+        word = word.replace("\\", "/")
+        if not FZ.pathlike(word):
+            continue
+        path = _path_from(root, here, word) if "/" in word else "**/" + word  # a bare file name is that file anywhere
+        if "/" in word and path != word:
+            mine = True
+        elif "/" in word and not os.path.exists(os.path.join(root, path.split("*")[0])):
+            continue
+        out.append(path)
+    return out if mine else []
 
 
 def _path_from(root, here, path):
