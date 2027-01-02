@@ -98,6 +98,7 @@ class Outside(ValueError):
 
 
 GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+ADDRESS = re.compile(r"[A-Za-z][\w+.-]+://")  # s3://bucket, and not C://shop, which Windows opens as C:\shop
 
 
 def native(path):
@@ -140,7 +141,7 @@ def project_path(root, path, base=None):
 def project_text(root, path):
     """What a rule's pattern or glob is matched against: the project-relative path, or the value as it came when it is
     outside or no path of this machine (`s3://bucket/x`). `src/` keeps its slash: a pattern may ask for it."""
-    found = project_path(root, path) if "://" not in path else None
+    found = project_path(root, path) if not ADDRESS.match(path) else None
     if found in (None, "."):
         return path.replace(os.sep, "/")
     return found + "/" if path.endswith(("/", os.sep)) else found

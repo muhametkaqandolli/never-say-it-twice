@@ -76,6 +76,10 @@ class OnePathCheck(unittest.TestCase):
             self.assertIsNone(util.project_path(self.root, path))
             self.assertIsNone(util.real_rel(self.root, path))
 
+    def test_a_colon_and_two_slashes_make_no_address(self):
+        top = self.root.replace(os.sep, "/")
+        self.same(top + "/x://../" + FILE if os.name != "nt" else top.replace(":/", "://", 1) + "/" + FILE)
+
     @unittest.skipUnless(os.name == "nt", "only Windows has drive letters")
     def test_the_drive_as_git_bash_spells_it(self):
         drive, rest = os.path.splitdrive(self.root)
