@@ -45,7 +45,7 @@ from . import rules as R
 from . import similar as S
 from .redact import Redactor
 from .shell import SHELL_TOOLS
-from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, is_repo, now_iso, one_line, one_walk, shown, person,
+from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person,
                    project_root, real_rel, rel, split_commas)
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
@@ -173,7 +173,7 @@ def _path_from(root, here, path, flag="--paths"):
 def _to_its_repo(args, root):
     """In a plain folder that holds repositories, keep a rule on the files of one of them there: a session started in it
     finds the rule, its team can share it, and git can tell when its end comes. The hooks check it from here too."""
-    if args.func not in (cmd_add, cmd_keep) or args.project or args.file or is_repo(root):
+    if args.func not in (cmd_add, cmd_keep) or args.project or args.file:
         return
     paths = _list_arg(args.paths)
     if not paths and args.func is cmd_keep and not (args.words or args.on):
