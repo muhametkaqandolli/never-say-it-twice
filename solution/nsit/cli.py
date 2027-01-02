@@ -97,12 +97,14 @@ def _list_arg(values):
     return out
 
 
-def _paths_from_here(args):
-    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths."""
-    if args.project:
-        return
-    root = project_root()
-    here = below(root, os.getcwd())
+def _paths_from_here(args, root=None, cwd=None):
+    """--paths typed in a subfolder (`legacy/**` in packages/api) mean the files there: make them project paths.
+    A hook that looks at a call before it runs gives the project and the folder it will run in."""
+    if root is None:
+        if args.project:
+            return
+        root = project_root()
+    here = below(root, cwd or os.getcwd())
     if here and args.func is cmd_add and args.rule and not (args.paths or args.words or args.on or args.project_wide):
         # "Don't touch `legacy/`" with no --paths blocks the folder its words name: here too, when that is the one.
         named = _named_from_here(root, here, args.rule)

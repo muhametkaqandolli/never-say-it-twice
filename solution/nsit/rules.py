@@ -227,6 +227,10 @@ def _parse(where, raw):
     return data
 
 
+def _pattern_parts(part):
+    return {k: v for k, v in part.items() if k != "since"} if isinstance(part, dict) else part
+
+
 class Index:
     """Every rule's record, read from the records folder each time."""
 
@@ -299,11 +303,19 @@ class Index:
             h.update(("%s\0%s\0" % (rid, self._raw[rid])).encode("utf-8"))
         return h.hexdigest()[:12]
 
+    def as_saved(self):
+        """Every rule as the last save wrote it, after the secret filter: {id: record}."""
+        return {rid: dict(_parse(record_path(rid), raw), id=rid) for rid, raw in self._raw.items()}
+
     def save(self, redactor):
         """Write each record that changed, and only those: a record nobody touched stays as it is in git."""
         clean = {}
         for rid, rec in self.rules.items():
             clean[rid] = redactor.obj(rec)
+            was = json.loads(self._raw[rid]) if rid in self._raw else {}
+            for key in ("enforce", "scope"):  # what it blocks, and where
+                if was.get(key) and _pattern_parts(was[key]) == _pattern_parts(rec.get(key)):
+                    clean[rid][key] = redactor.kept(rec[key])
             text = _dump(clean[rid])
             if self._raw.get(rid) != text:
                 self.files.write(record_path(rid), text)

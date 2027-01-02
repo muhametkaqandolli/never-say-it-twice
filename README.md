@@ -99,7 +99,7 @@ Claude runs `nsit`, and you can too, from anywhere in the project:
 
 - **Secrets stay out.** Everything the plugin writes passes a filter first. Values from `.env`, known token shapes, a password said in words or passed in a command, and long random-looking strings become `[secret removed]`.
 - **It stays in your project.** It calls no model and no network.
-- **You see every rule.** Claude keeps rules without asking you first, so its plain `nsit` calls run without a permission prompt. Each call shows the rule in full, the hook then tells you what changed, and `nsit retire` takes the rule back. An `nsit` call chained to another command is refused.
+- **You see every rule.** Claude keeps rules without asking you first, so its plain `nsit` calls run without a permission prompt. Each call shows the rule in full, the hook then tells you what changed, and `nsit retire` takes the rule back. Once a rule blocks, a call that weakens it asks you first. An `nsit` call chained to another command is refused.
 - **A failing hook never stops your work.** It lets the call through.
 
 [Security](docs/security.md) has the details, and where they stop.

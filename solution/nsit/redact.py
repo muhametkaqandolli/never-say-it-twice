@@ -268,6 +268,7 @@ class Redactor:
     def __init__(self, root=None, extra_values=None):
         values, parts = _env(root) if root else (set(), set())
         self.values = sorted(values | set(extra_values or ()), key=len, reverse=True)
+        self.parts = set(parts)
         self.alone = set(parts)  # removed only where they stand alone: .env parts, and what was recognised so far
         self.hits = 0
 
@@ -354,6 +355,15 @@ class Redactor:
         known = len(self.alone)
         out = self._obj(value, True)
         return self._obj(out, True) if len(self.alone) > known else out  # what was learned late may stand early
+
+    def kept(self, value):
+        """Redact something kept before, without what was recognised since: `use token push.*--force` in one rule's
+        words must not cut `push.*--force` out of another rule's pattern, which then blocks nothing."""
+        known, self.alone = self.alone, set(self.parts)
+        try:
+            return self.obj(value)
+        finally:
+            self.alone = known
 
     def _obj(self, value, prose):
         if isinstance(value, str):
