@@ -41,7 +41,9 @@ def repo_of(root, path, known=None):
     top, passed = path, []
     while os.path.normcase(top).startswith(start):
         if top not in known and is_repo(top):
-            known[top] = top if real_rel(root, top) not in (None, ".") and not _own_worktree(root, top) else None
+            # Spelled as the project folder is: /c/x/api and C:\x\api are one.
+            known[top] = os.path.join(root, os.path.relpath(top, root)) \
+                if real_rel(root, top) not in (None, ".") and not _own_worktree(root, top) else None
         if top in known:
             break
         passed.append(top)
@@ -116,15 +118,17 @@ def _into(root, paths):
     tops, out = set(), []
     for path in paths:
         plain = path.replace("\\", "/")
-        plain = plain[2:] if plain.startswith("./") else plain
         fixed = re.split(r"[*?\[]", plain)[0]  # the part before a wildcard, whole folders only
         fixed = fixed if fixed == plain else fixed.rpartition("/")[0]
-        top = repo_of(root, _full(root, fixed)) if fixed and not os.path.isabs(plain) and ".." not in plain.split("/") else None
+        full = _full(root, fixed)
+        top = repo_of(root, full) if fixed and ".." not in plain.split("/") else None
         if not top:
             return None
         tops.add(top)
-        out.append(plain.rstrip("/")[len(os.path.relpath(top, root)):].lstrip("/") + ("/" if plain.endswith("/") else ""))
-    return (tops.pop(), [p if p.strip("/") else "**" for p in out]) if len(tops) == 1 else None
+        there = os.path.relpath(full, top).replace(os.sep, "/")  # however it was written: ~/x/api/src, /c/x/api/src
+        rest = plain[len(fixed):] or ("/" if plain.endswith("/") else "")
+        out.append((there + rest) if there != "." else rest.lstrip("/"))
+    return (tops.pop(), [p or "**" for p in out]) if len(tops) == 1 else None
 
 
 def about(root, paths, until=None):

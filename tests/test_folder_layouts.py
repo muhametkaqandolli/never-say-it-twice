@@ -17,7 +17,7 @@ import unittest.mock
 from tests.helpers import git
 from tests.test_project_folder import started_in
 
-from nsit import cli, hooks, util
+from nsit import cli, hooks, nested, util
 from nsit import places as P
 from nsit import rules as R
 
@@ -290,6 +290,20 @@ class Layout(unittest.TestCase):
                 self.assertEqual(len(self.rules(self.api)), before + 1)
                 self.assertTrue(self.rules(self.api)[-1]["enforce"]["frozen"])
         self.assertEqual(self.rules(self.outer), [])
+
+    def test_every_spelling_of_a_path_is_read_as_one_in_the_repository(self):
+        whole = self.outer.replace(os.sep, "/")
+        spelled = ["~/api/%s", "././api/%s", "./api//%s", whole + "/api/%s"]
+        if os.name == "nt":
+            spelled.append("/" + whole[0].lower() + whole[2:] + "/api/%s")
+        with unittest.mock.patch.object(util, "_home", lambda: self.outer):
+            for n, form in enumerate(spelled):
+                for path, kept in (("legacy/", "legacy/"), ("legacy/old.js", "legacy/old.js"), ("src/*.js", "src/*.js"), ("**", "**")):
+                    with self.subTest(form % path):
+                        self.assertEqual(nested.about(self.outer, [form % path], "path-gone:" + form % "legacy"),
+                                         (self.api, [kept], "path-gone:legacy"))
+            self.keep("add", "--rule", "Don't touch ~/api/legacy/", "--why", "x")
+        self.assertEqual(self.edit("api/legacy/old.js").get("permissionDecision"), "deny")
 
     def test_a_repository_spelled_in_two_ways_is_one(self):
         self.keep("add", "--rule", "Never force-push", "--why", "x", "--pattern", "push.*--force", at=self.api)
