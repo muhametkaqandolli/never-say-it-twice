@@ -9,13 +9,15 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import tempfile
 import unittest
+import unittest.mock
 
 from tests.helpers import git
 from tests.test_project_folder import started_in
 
-from nsit import cli, hooks
+from nsit import cli, hooks, util
 from nsit import places as P
 from nsit import rules as R
 
@@ -271,6 +273,73 @@ class Layout(unittest.TestCase):
         self.assertIn("retired", out.get("systemMessage", ""))
         self.assertEqual(self.rules(self.api), [])
 
+    def test_a_rule_that_names_the_repositorys_folder_still_blocks(self):
+        for n, (rule, paths) in enumerate((("Don't touch the api folder", "api/**"), ("Leave the api legacy folder alone", "api/legacy/**"))):
+            with self.subTest(rule):
+                self.keep("add", "--rule", rule, "--why", "x", "--paths", paths, "--force")
+                for sid in ("a%d" % n, "a%d" % n):  # blocked each time, not held once
+                    self.assertEqual(self.edit("api/legacy/old.js", sid=sid).get("permissionDecision"), "deny")
+                for rec in self.rules(self.outer) + self.rules(self.api):
+                    self.nsit("--project", self.outer if rec in self.rules(self.outer) else self.api, "retire", rec["id"], "--reason", "x")
+
+    def test_a_rule_in_plain_words_is_kept_in_its_repository(self):
+        for rule in ("Don't touch the files in api/legacy/", "Don't edit anything in api/legacy/", "Don't touch api/legacy/ or api/vendor/"):
+            with self.subTest(rule):
+                before = len(self.rules(self.api))
+                self.keep("add", "--rule", rule, "--why", "x", "--force")
+                self.assertEqual(len(self.rules(self.api)), before + 1)
+                self.assertTrue(self.rules(self.api)[-1]["enforce"]["frozen"])
+        self.assertEqual(self.rules(self.outer), [])
+
+    def test_a_repository_spelled_in_two_ways_is_one(self):
+        self.keep("add", "--rule", "Never force-push", "--why", "x", "--pattern", "push.*--force", at=self.api)
+        whole = self.api.replace(os.sep, "/")
+        if os.name == "nt":
+            whole = "/" + whole[0].lower() + whole[2:]
+        out = self.before("Bash", cwd=self.api, command='cd "%s" && git push --force' % whole)
+        self.assertNotEqual(out.get("permissionDecision"), "deny")  # the first break only reminds
+        self.assertEqual(len(self.rules(self.api)[0]["breaks"]), 1)
+
+    def test_a_script_inside_the_command_is_read_too(self):
+        self.keep(*NO_PUSH, at=self.api)
+        for tool, command in (("Bash", "bash -c 'cd api && git push --force'"), ("Bash", "eval 'cd api && git push --force'"),
+                              ("Bash", 'echo "$(cd api && git push --force)"'), ("PowerShell", "cd api; git push --force"),
+                              ("PowerShell", "Set-Location api\\src; git push --force"), ("PowerShell", "pwsh -Command 'cd api; git push --force'")):
+            with self.subTest(command):
+                self.assertEqual(self.before(tool, command=command).get("permissionDecision"), "deny")
+        # A text that only speaks of it touches nothing there.
+        out = self.before("Bash", command='git commit -m "fix the api login" && git push --force')
+        self.assertNotEqual(out.get("permissionDecision"), "deny")
+
+    def test_a_home_path_is_read(self):
+        self.keep(*NO_PUSH, at=self.api)
+        with unittest.mock.patch.object(util, "_home", lambda: self.outer):
+            out = self.before("Bash", command="cd ~/api && git push --force")
+        self.assertEqual(out.get("permissionDecision"), "deny")
+
+    def test_a_call_one_repository_blocks_is_no_break_in_another(self):
+        self.keep(*NO_PUSH, at=self.api)
+        self.keep("add", "--rule", "Never force-push", "--why", "x", "--pattern", "push.*--force", at=self.web)
+        out = self.before("Bash", command="cd api && git push --force; ls web")
+        self.assertEqual(out.get("permissionDecision"), "deny")
+        self.assertFalse(self.rules(self.web)[0].get("breaks"))
+
+    def test_nothing_is_written_through_a_linked_state_folder(self):
+        away = os.path.realpath(tempfile.mkdtemp(prefix="nsit-away-"))
+        self.addCleanup(shutil.rmtree, away, True)
+        link = os.path.join(self.outer, ".claude")
+        try:
+            os.symlink(away, link, target_is_directory=True)
+        except OSError:
+            if os.name != "nt":
+                raise
+            subprocess.run(["cmd", "/c", "mklink", "/J", link, away], check=True, stdout=subprocess.DEVNULL)
+            self.addCleanup(os.rmdir, link)
+        code, out = self.nsit("add", "--rule", "Keep it short", "--why", "x", "--paths", "api/src/**")
+        self.assertEqual(code, 2, out)
+        self.assertEqual(os.listdir(away), [])
+        self.assertEqual(self.rules(self.api), [])
+
     # ---------- an nsit call is judged where it works ----------
 
     def test_weakening_a_block_of_the_repository_asks_first(self):
@@ -285,6 +354,16 @@ class Layout(unittest.TestCase):
         self.keep(*NO_PUSH, at=self.api)
         rid = self.rules(self.api)[0]["id"]
         for command in ("cd api && nsit retire %s --reason x" % rid, "bash -c 'cd api && nsit retire %s --reason x'" % rid):
+            with self.subTest(command):
+                self.assertEqual(self.before("Bash", mode="bypassPermissions", command=command).get("permissionDecision"), "ask")
+
+    def test_another_form_asks_for_a_repository_further_down_too(self):
+        deep = os.path.join(self.outer, "group", "core")
+        repo(deep, ["a.js"])
+        self.keep(*NO_PUSH, at=deep)
+        rid = self.rules(deep)[0]["id"]
+        for command in ("bash -c 'cd group/core && nsit retire %s --reason x'" % rid,
+                        "nsit --project 'group/core' retire %s --reason x; true" % rid):
             with self.subTest(command):
                 self.assertEqual(self.before("Bash", mode="bypassPermissions", command=command).get("permissionDecision"), "ask")
 

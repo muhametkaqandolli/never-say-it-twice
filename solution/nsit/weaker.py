@@ -193,7 +193,7 @@ def ask(command, root, tool="Bash", cwd=None):
     if words is None:
         if not _other_form(command, tool):
             return None
-        tops = [root, nsit_root(root, cwd)] + nested.inside(root) + list(nested.touched(root, tool, {"command": command}, cwd))
+        tops = [root, nsit_root(root, cwd)] + nested.inside(root) + list(nested.touched(root, tool, {"command": command}, cwd, whole=True))
         return _reason(root, [MAYBE]) if any(_blocks(top) for top in tops) else None
     args = _parsed(words[1:])
     if args is None or args.dry_run or args.command not in VERBS + KEEP:

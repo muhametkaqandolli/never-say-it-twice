@@ -175,17 +175,20 @@ def _to_its_repo(args, root):
     finds the rule, its team can share it, and git can tell when its end comes. The hooks check it from here too."""
     if args.func not in (cmd_add, cmd_keep) or args.project or args.file:
         return
-    paths = _list_arg(args.paths)
-    if not paths and args.func is cmd_keep and not (args.words or args.on):
-        paths = (D.get(root, (args.ref or "").strip()) or {}).get("paths") or []
-    if not paths and args.rule and not (args.words or args.on):
-        paths = [w.replace("\\", "/") for w in (FZ.leaves_alone(args.rule) or [[]])[0]]
+    paths, rule = _list_arg(args.paths), clean_text(args.rule) or ""
+    if args.func is cmd_keep:
+        draft = D.get(root, (args.ref or "").strip()) or {}
+        rule = draft.get("words") or "" if not rule or rule.startswith("<") else rule
+        paths = paths or ([] if args.words or args.on else draft.get("paths") or [])
+    if not paths and not (args.words or args.on):
+        paths = [w.replace("\\", "/") for w in (FZ.leaves_alone(rule) or [[]])[0] if FZ.pathlike(w.replace("\\", "/"))]
     # A pattern on paths is written for the paths from here, and can't be put into the ones from there.
     edits = [t for t in _tool_triggers(args.on) if t["tool"] not in SHELL_TOOLS]
     if edits or args.pattern and (args.tool or ("Edit" if args.content else "Bash")) not in SHELL_TOOLS:
         return
     found = nested.about(root, paths, args.until) if paths else None
-    if found:
+    # "Don't touch the api folder" blocks by its paths here. In there they no longer hold the word "api", and it wouldn't.
+    if found and (FZ.leaves_alone(rule, found[1]) or not FZ.leaves_alone(rule, paths)):
         args.project, paths, args.until = found
         args.paths, args.home = [",".join(paths)], root
 
@@ -1654,11 +1657,10 @@ def main(argv=None):
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:
             return args.func(Ctx(args), args)
-        root = project_root(getattr(args, "project", None))
-        if real_rel(root, STATE_DIR + "/.state") is None:  # before the lock, which is a file in there
+        root, home = project_root(getattr(args, "project", None)), getattr(args, "home", None)
+        if any(real_rel(r, STATE_DIR + "/.state") is None for r in (root, home or root)):  # before the locks, files in there
             raise Fail("%s is outside this project once links are followed, so nsit keeps nothing there. Nothing was "
                        "changed." % STATE_DIR)
-        home = getattr(args, "home", None)
         with locked(home) if home else contextlib.nullcontext():  # the drafts are there
             with locked(root):
                 return args.func(Ctx(args), args)

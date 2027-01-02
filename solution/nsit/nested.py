@@ -8,6 +8,7 @@ the project folder doesn't count, and neither does a worktree of the project its
 import os
 import re
 
+from . import util
 from .util import expand_braces, has_rules, is_repo, real_rel
 
 OPTION = re.compile(r"^-{1,2}[\w-]+=")
@@ -16,6 +17,7 @@ GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 
 def _full(folder, path):
     path = path.replace("\\", "/") if os.name == "nt" else path
+    path = util._home() + path[1:] if path == "~" or path.startswith("~/") else path
     if os.name == "nt":
         path = GIT_BASH_DRIVE.sub(r"\1:", path)
     return os.path.normpath(os.path.join(folder, path))
@@ -49,43 +51,61 @@ def repo_of(root, path, known=None):
     return found
 
 
-def _named(tool, tool_input, root, cwd):
+def _words(command, tool):
+    """The words of a command as they stand (a path may hold spaces), and then those of each command it runs, also in a
+    script it hands to a shell (`bash -c '...'`), without the texts it is given, such as a commit message."""
+    from .shell import commands_of, lines, split
+    text = lines(command.replace("\\", "/") if tool == "PowerShell" else command, {})
+    try:
+        yield split(text.replace("\n", " ; "))
+    except ValueError:  # an unclosed quote
+        yield re.findall(r"[^\s\"'`;|&()<>]+", text)
+    yield [word for one in commands_of(command, tool) or [] for word in one.split() + [";"]]
+
+
+def _named(tool, tool_input, root, cwd, whole=False):
     """The whole paths a call may mean: its file, its folder, the folder a command runs in and each word of it."""
-    from .shell import SHELL_TOOLS, lines, split
+    from .shell import SHELL_TOOLS
     given = [tool_input.get(k) for k in ("file_path", "notebook_path", "path", "pattern", "glob")]
     if tool not in SHELL_TOOLS:
         return [_full(cwd, p) for p in given if isinstance(p, str) and p]
-    from . import own
-    command = own.around_nsit(str(tool_input.get("command") or ""), tool)  # what an nsit call quotes names no folder
-    if own.only_nsit(command, tool):
-        return []
-    text = lines(command.replace("\\", "/") if tool == "PowerShell" else command, {})
-    try:
-        words = split(text.replace("\n", " ; "))
-    except ValueError:  # an unclosed quote
-        words = re.findall(r"[^\s\"'`;|&()<>]+", text)
-    out, here, before = [cwd], cwd, ""
-    for word in words:
-        word = OPTION.sub("", word)
-        if "\0" in word:  # a heredoc's stand-in
-            continue
-        full = _full(here, word)
-        out += [full] if here == root else [full, _full(root, word)]
-        if before in ("cd", "pushd", "Set-Location", "-C") and os.path.isdir(full):
-            here = full
-        before = word
+    command = str(tool_input.get("command") or "")
+    if not whole:
+        from . import own
+        command = own.around_nsit(command, tool)  # what an nsit call quotes names no folder
+        if own.only_nsit(command, tool):
+            return []
+    out = [cwd]
+    for words in _words(command, tool):
+        here, before = cwd, ""
+        for word in words:
+            word = OPTION.sub("", word)
+            if "\0" in word:  # a heredoc's stand-in
+                continue
+            full = _full(here, word)
+            out += [full] if here == root else [full, _full(root, word)]
+            if before.lower() in ("cd", "pushd", "set-location", "-c") and os.path.isdir(full):
+                here = full
+            before = word
     return out
 
 
-def touched(root, tool, tool_input, cwd=None):
-    """{repository: the paths in it that a call names}, for the repositories inside the project that have rules."""
-    known, out = {}, {}
-    for path in _named(tool, tool_input if isinstance(tool_input, dict) else {}, root, cwd or root):
+def touched(root, tool, tool_input, cwd=None, whole=False):
+    """{repository: the paths in it that a call names}, for the repositories inside the project that have rules. One
+    that is spelled in two ways (`/c/x/api` and `C:\\x\\api`, or a link to it) is one. whole: read the values of an nsit
+    call in the command too."""
+    known, tops, out = {}, {}, {}
+    for path in _named(tool, tool_input if isinstance(tool_input, dict) else {}, root, cwd or root, whole):
         top = repo_of(root, path, known)
-        if top and (top in out or has_rules(top)):
+        if top is None:
+            continue
+        if top not in tops:
+            real = os.path.normcase(os.path.realpath(top))
+            tops[top] = next((t for t in out if os.path.normcase(os.path.realpath(t)) == real), top if has_rules(top) else None)
+        if tops[top]:
             rel = os.path.relpath(path, top).replace(os.sep, "/")
-            if rel not in out.setdefault(top, []):
-                out[top].append(rel)
+            if rel not in out.setdefault(tops[top], []):
+                out[tops[top]].append(rel)
     return out
 
 

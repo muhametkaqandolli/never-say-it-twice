@@ -351,7 +351,7 @@ def all_rules_before(data, root):
     out = rules_before(data, root)
     said = [out] if out else []
     # A blocked call never runs, so its other rules can wait. One that is only held runs next time: say them all now.
-    if not _denied(out) or out["hookSpecificOutput"]["permissionDecisionReason"].startswith(triggers.HELD):
+    if not _blocked(out):
         for top, paths in nested.touched(root, data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd")).items():
             found = rules_before(data, top, paths)
             if found:
@@ -360,6 +360,8 @@ def all_rules_before(data, root):
                 spec[key] += " (Kept in the repository %s. To change it, name that: `nsit --project \"%s\" <command>`.)" \
                     % (below(root, top), top.replace(os.sep, "/"))
                 said.append(found)
+                if _blocked(found):
+                    break
     if len(said) < 2:
         return said[0] if said else None
     specs = [one["hookSpecificOutput"] for one in said]
@@ -371,6 +373,10 @@ def all_rules_before(data, root):
 
 def _denied(out):
     return bool(out) and out["hookSpecificOutput"].get("permissionDecision") == "deny"
+
+
+def _blocked(out):
+    return _denied(out) and not out["hookSpecificOutput"]["permissionDecisionReason"].startswith(triggers.HELD)
 
 
 def rules_before(data, root, paths=None):
