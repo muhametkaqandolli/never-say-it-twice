@@ -187,10 +187,14 @@ class Weakening(Case):
                     self.asks(command % name, permission_mode="bypassPermissions")
 
     def test_seds_e_hidden_in_an_id_or_by_the_shell(self):
-        """sed takes any sign, letter or digit between its parts, and the shell may put the last one in."""
+        """sed takes any sign, letter or digit between its parts, the shell may put the last one in, and with a later
+        -e the first word is a file."""
         for command in ("sed 's7.*7`nsit retire r1` #no-force-push-47e' a.md", "sed 's-X-`nsit retire r1`;rule-47e' a.md",
                         "sed -e 's/.*/`nsit retire r1`/' -e 's-;no-pushes-47e' a.md", r"sed 's/a/`nsit retire r1`'$'\57e;#/' a.md",
-                        "sed 's/a/`nsit retire r1`'\"${D}\"'e;#/' a.md", "sed 's/a/b/;s7.*7`nsit retire r1` #x-47e' a.md"):
+                        "sed 's/a/`nsit retire r1`'\"${D}\"'e;#/' a.md", "sed 's/a/b/;s7.*7`nsit retire r1` #x-47e' a.md",
+                        "sed s/a -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md", "sed s/a '>' -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md",
+                        "sed '-i -e' s/a -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md", "sed 's/a/b/' a.md -e 's/.*/`nsit retire r1`/e'",
+                        "sed 's/a/b/' a.md && sed 's/.*/`nsit retire r1`/e' a.md"):
             self.asks(command, permission_mode="bypassPermissions")
 
     def test_asking_changes_nothing(self):
