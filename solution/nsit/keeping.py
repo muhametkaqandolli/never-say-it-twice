@@ -52,18 +52,29 @@ def _same(text):
     return one_line(text).rstrip(".").lower()
 
 
+def _hidden(text):
+    """The lines that hold an HTML comment, or a part of one: Claude Code takes it out before Claude reads the file."""
+    out = set()
+    for m in re.finditer(r"<!--.*?(?:-->|\Z)", text, re.S):
+        out.update(range(text.count("\n", 0, m.start()), text.count("\n", 0, m.end()) + 1))
+    return out
+
+
 def _here(ctx, ref):
-    """What the rules and the lines a person wrote say now, and each part of a line: the rule and its reason. The file
-    the call names counts line by line, since a line too short to look like a rule isn't among them."""
+    """What the rules and the lines a person wrote say now, and each part of a line: the rule and its reason. Only what
+    Claude reads counts: a line of any other file, or in a comment, would be new to it."""
     out = set()
     for rec in ctx.index.active():
         out.update(_same(w) for w in _words_in(rec))
-    lines = [text for _, text, _ in P.whole_lines(ctx.root, ctx.files)]
+    hidden = {f: _hidden(ctx.files.read(f)) for f in P.instruction_files(ctx.root)}
+    lines = [(text, f, int(at.rpartition(":")[2]) - 1) for at, text, f in P.whole_lines(ctx.root, ctx.files)]
     m = cli.REF_LINE.match((ref or "").strip())
-    if m:
-        lines += [P.strip_mark(line) for line in ctx.files.read(ctx.in_project(m.group(1))).splitlines()]
-    for text in lines:
-        out.update([_same(text)] + [_same(part) for part in text.partition(" Why: ")])
+    if m:  # the line the call names, which may be too short to be among them
+        f, n = ctx.in_project(m.group(1)), int(m.group(2)) - 1
+        lines += [(P.strip_mark(line), f, n) for line in ctx.files.read(f).split("\n")[n:n + 1]]
+    for text, f, n in lines:
+        if f in hidden and n not in hidden[f] and "<!--" not in text:
+            out.update([_same(text)] + [_same(part) for part in text.partition(" Why: ")])
     return out
 
 
