@@ -154,11 +154,16 @@ def _when(root, ref, index):
     return b[1] if b else ""
 
 
+def _private(root, index, line):
+    """True when a line is one person's own rule: the project's rules are never changed because of it."""
+    return bool((index.get(line[0]) or {}).get("private")) or P.is_private(root, line[2])
+
+
 def _keep_first(root, index, a, b):
-    """Of two duplicates, the one to keep: a kept rule with a why, then a kept rule, then the longer line."""
+    """Of two duplicates, the one to keep: the project's, a kept rule with a why, then a kept rule, then the longer."""
     def weight(item):
         rec = index.get(item[0])
-        return (bool(rec and rec.get("why")), bool(rec), len(item[1]))
+        return (not _private(root, index, item), bool(rec and rec.get("why")), bool(rec), len(item[1]))
     return (a, b) if weight(a) >= weight(b) else (b, a)
 
 
@@ -230,8 +235,13 @@ def _contradiction(root, index, a, b, clash):
     evidence = '%s and %s disagree on the %s (%s / %s): "%s" / "%s" (%s)' % (
         a[0], b[0], family, _stance(pa, na), _stance(pb, nb), a[1][:100], b[1][:100], dates)
     right = [x for x, p, n in ((a, pa, na), (b, pb, nb)) if (p in used if p else bool(n) and not n & used)] if used else []
-    if len(right) == 1:
-        wrong = b if right[0] is a else a
+    mine = [x for x in (a, b) if _private(root, index, x)]
+    wrong = (b if right[0] is a else a) if len(right) == 1 else None
+    if len(mine) == 1 and wrong is not mine[0]:
+        evidence += "; %s is this person's own rule, the other one the project's" % mine[0][0]
+        fix = ("ask the person, and leave the project's rule as it is: " +
+               _retire(mine[0], "the project's rule says otherwise") + ", or `nsit replace` it with what holds for them")
+    elif wrong:
         evidence += "; %s, which agrees with %s" % (why, right[0][0])
         fix = _retire(wrong, "contradicted %s; %s" % (right[0][0], why))
     else:

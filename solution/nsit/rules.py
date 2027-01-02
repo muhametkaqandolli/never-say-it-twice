@@ -14,10 +14,11 @@ import json
 import os
 import re
 
-from .util import (PLACEHOLDER, RULES_DIR, STATE_DIR, atomic_write, clean_text, one_line, read_text, real_rel,
-                   sentence)
+from .util import (PLACEHOLDER, PRIVATE_RULES, PRIVATE_STATE, RULES_DIR, STATE_DIR, atomic_write, clean_text, one_line,
+                   read_text, real_rel, sentence)
 
 RECORDS = STATE_DIR + "/records"
+PRIVATE_RECORDS = PRIVATE_STATE + "/records"   # one person's own rules: git ignores them
 OLD_INDEX = STATE_DIR + "/index.json"
 OLD_INDEX_KEPT = STATE_DIR + "/index-before-rule-files"  # + .json, or -2.json when one is already there
 
@@ -187,8 +188,12 @@ def id_words(text, redactor=None):
     return "-".join(out) or "rule"
 
 
-def record_path(rid):
-    return "%s/%s.json" % (RECORDS, rid)
+def record_path(rid, private=False):
+    return "%s/%s.json" % (PRIVATE_RECORDS if private else RECORDS, rid)
+
+
+def path_of(rec):
+    return record_path(rec["id"], rec.get("private"))
 
 
 def order(rec):
@@ -200,7 +205,8 @@ def order(rec):
 def _own_place(rec):
     """Put right a record that says its rule lives where nsit never puts one: a record comes with the repo, and nsit
     deletes and rewrites the file it names. A folder, task or moment rule has a file of its own, named by its id."""
-    folder = {"rules": RULES_DIR, "store": STATE_DIR + "/store"}.get(str(rec.get("place")))
+    folder = {"rules": PRIVATE_RULES if rec.get("private") else RULES_DIR,
+              "store": (PRIVATE_STATE if rec.get("private") else STATE_DIR) + "/store"}.get(str(rec.get("place")))
     if not folder:
         rec["place"] = "inline" if rec.get("file") else rec.get("place")
         return
@@ -239,15 +245,18 @@ class Index:
         self.files = files
         self.converted = convert_once(root)
         self._raw, recs = {}, []
-        for name in files.listdir(RECORDS):
+        for private, name in [(p, n) for p in (False, True) for n in files.listdir(PRIVATE_RECORDS if p else RECORDS)]:
             rid = name[:-5]
-            if not name.endswith(".json") or not ID_RE.fullmatch(rid):
+            if not name.endswith(".json") or not ID_RE.fullmatch(rid) or rid in self._raw:  # the shared one counts
                 continue
-            raw = files.read(record_path(rid))
+            raw = files.read(record_path(rid, private))
             if not raw.strip():
                 continue
-            rec = _parse(record_path(rid), raw)
+            rec = _parse(record_path(rid, private), raw)
             rec["id"] = rid  # the file name is the id
+            rec.pop("private", None)  # the folder decides, as it is what git ignores
+            if private:
+                rec["private"] = True
             self._raw[rid] = raw
             recs.append(rec)
         if not self.converted and not convertible(root):  # its blocks still hold
@@ -265,7 +274,8 @@ class Index:
         taken = {short_id(r) for r in self.rules}
         for _ in range(200):
             rid = "%s-%s" % (words, "".join(_letter() for _ in range(3)))
-            if short_id(rid) not in taken and not self.files.exists(record_path(rid)) and redactor.text(rid) == rid:
+            if (short_id(rid) not in taken and redactor.text(rid) == rid and
+                    not any(self.files.exists(record_path(rid, private)) for private in (False, True))):
                 return rid
         raise IndexError_("no free id for %r" % words)
 
@@ -305,7 +315,7 @@ class Index:
 
     def as_saved(self):
         """Every rule as the last save wrote it, after the secret filter: {id: record}."""
-        return {rid: dict(_parse(record_path(rid), raw), id=rid) for rid, raw in self._raw.items()}
+        return {rid: dict(_parse(rid, raw), id=rid) for rid, raw in self._raw.items()}
 
     def save(self, redactor):
         """Write each record that changed, and only those: a record nobody touched stays as it is in git."""
@@ -318,7 +328,7 @@ class Index:
                     clean[rid][key] = redactor.kept(rec[key])
             text = _dump(clean[rid])
             if self._raw.get(rid) != text:
-                self.files.write(record_path(rid), text)
+                self.files.write(path_of(rec), text)
                 self._raw[rid] = text
         from . import guard as G  # here, as most hooks write no rule
         G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern

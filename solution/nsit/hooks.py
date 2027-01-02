@@ -51,11 +51,15 @@ def handler(event):
     return register
 
 
-def _candidates(root, files, index):
+def _candidates(root, files, index, private=False):
+    """What a new rule of the project may repeat or replace. One person's own rules are left out: a rule put in their
+    place would be private too, and the project would never get it. A correction may be about those as well."""
     for rec in index.active():
-        yield rec["id"], rec["text"], rec.get("file") or ""
+        if private or not rec.get("private"):
+            yield rec["id"], rec["text"], rec.get("file") or ""
     for ref, text, f in P.whole_lines(root, files):
-        yield ref, text, f
+        if private or not P.is_private(root, f):
+            yield ref, text, f
 
 
 @handler("SessionStart")
@@ -235,7 +239,8 @@ def user_prompt_submit(data, root):
         drafts = draft.save_found(root, found_drafts, person(root), sid, index.revision, redactor)
     related = []
     if found["strength"] or drafts:
-        related = [(ref, text, where) for ref, text, where, _, _ in S.find(about, _candidates(root, files, index), limit=3)]
+        related = [(ref, text, where) for ref, text, where, _, _ in S.find(
+            about, _candidates(root, files, index, private=bool(found["correction"])), limit=3)]
     if found["strength"] == "strong" or drafts:
         sess["pending"] = {"cue": found["cue"] or drafts[0]["words"][:80], "revision": index.revision,
                            "when": now_iso(),  # never the prompt itself

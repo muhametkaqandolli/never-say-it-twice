@@ -61,6 +61,13 @@ A store rule looks the same, with `triggers:` (`words: ["release"]` or `tools: [
 
 Session ids are stored as a short hash, never as given.
 
+**Private rules.** `nsit add --private` keeps a rule for you only. Its files have the same format, in folders with a `.gitignore` of their own that ignores everything in them:
+
+- `.claude/rules/never-say-it-twice/private/`: project-wide and folder rules;
+- `.claude/never-say-it-twice/private/`: the records (with `"private": true`), `store/` and `archive.md`.
+
+With `--file CLAUDE.local.md` the rule is a line in that file instead, and only its record is in there. What `nsit` keeps about any line in `CLAUDE.local.md` is private too, except for a rule kept there by an older version, which keeps its shared record: retire it and add it again. [Personal rules](personal-rules.md) says which rule wins and why.
+
 If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and the records stay on your machine. Rules in `CLAUDE.md` are still shared. In a project with only an `AGENTS.md`, `nsit add` says when git ignores a project-wide rule, and `--file AGENTS.md` shares it.
 
 ## Hooks
@@ -86,6 +93,7 @@ The project is the git repository around the folder you are in, for `nsit` and t
 | Command | What it does |
 |---|---|
 | `nsit add --rule '...' --why '...' [scope] [--until ...] [--pattern ...]` | keep a new rule; stops on related rules |
+| `nsit add --private --rule '...'` | keep a rule for you only, in folders git ignores. Works with every scope, and with `nsit keep`. What replaces a private rule is private too; a private rule can't replace a shared one |
 | `nsit replace <id or FILE:LINE> --rule '...'` | put a new rule in place of an old one. A rule reworded during a tidy-up keeps its who, when and source; a new decision takes its own prompt as the source |
 | `nsit retire <id or FILE:LINE> --reason '...'` | end a rule and archive it |
 | `nsit restore <id> [--reason '...']` | bring a retired rule back with its id, breaks, who, when and source. A `CLAUDE.md` rule goes back to its file, under the plugin's heading. Refused while its end is still met, and for a rule that was replaced |
@@ -97,7 +105,7 @@ The project is the git repository around the folder you are in, for `nsit` and t
 | `nsit guard [--install]` | write the commit check and list what it checks; `--install` adds the pre-commit hook |
 | `nsit adopt FILE:LINE` | give a line a person wrote an id |
 | `nsit list [--all]`, `nsit show <id>`, `nsit similar '...'` | look things up |
-| `nsit report [--all] [--out FILE.md]` | every rule as one markdown page, for a pull request or the team |
+| `nsit report [--all] [--out FILE.md]` | every shared rule as one markdown page, for a pull request or the team; private ones are left out |
 | `nsit check` | the session-start checks on demand: ended rules, stale lines, tidy findings, commands that keep failing |
 | `nsit failures [--repeated] [--all]` | the failed commands the hooks saved |
 | `nsit keep <draft> [--why '...'] [scope]` | make a draft the hook saved from your words a rule |

@@ -290,7 +290,7 @@ def retire_ended(root, redactor, files, index):
     done = []
     for rec in list(index.active()):
         if not checkable(rec) or not all(files.writable(f) for f in (
-                rec.get("file"), R.record_path(rec["id"]), P.ARCHIVE) if f):
+                rec.get("file"), R.path_of(rec), P.PRIVATE_ARCHIVE if rec.get("private") else P.ARCHIVE) if f):
             continue
         evidence = ended(root, rec)
         if evidence and not only_here(root, rec):
@@ -326,7 +326,8 @@ def retired_note(done):
              % ("a rule" if len(done) == 1 else "%d rules" % len(done), "its" if len(done) == 1 else "their")]
     for rec, evidence in done:
         parts.append('%s "%s" (kept until %s): %s.' % (rec["id"], rec["text"], _end_text(rec), evidence))
-    parts.append("It no longer applies, so don't follow it; it is in .claude/never-say-it-twice/archive.md with the date and the reason.")
+    parts.append("It no longer applies, so don't follow it; it is in %s with the date and the reason."
+                 % " and ".join(sorted({P.PRIVATE_ARCHIVE if rec.get("private") else P.ARCHIVE for rec, _ in done})))
     return " ".join(parts)
 
 

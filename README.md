@@ -76,6 +76,7 @@ Everything stays inside your project:
 - `CLAUDE.md`: project-wide rules.
 - `.claude/rules/never-say-it-twice/`: folder rules, one file each.
 - `.claude/never-say-it-twice/`: one record per rule (`records/<id>.json`), task and moment rules (`store/`), ended rules with when and why (`archive.md`), and the commit check (`guard.py`). Commit it with your code.
+- `private/`, in each of those two folders: rules for you only (`nsit add --private`). Git ignores them.
 - `.claude/never-say-it-twice/.state/`: this machine's session state. Its own `.gitignore` keeps it out of git.
 
 Each rule has its own file and an id like `no-db-reset-k4f`, so two people can keep rules on their own branches and merge without a conflict. [The reference](docs/reference.md) shows every file's format.

@@ -26,8 +26,9 @@ def render(rules=None):
 
 
 def refresh(files, rules, force=False):
-    """Rewrite the guard when it exists, when a rule has a pattern, or when asked. Returns True if written."""
-    has_pattern = any(r.get("status") == "active" and (r.get("enforce") or {}) for r in rules.values())
+    """Rewrite the guard when it exists, when a shared rule has a pattern, or when asked. Returns True if written."""
+    has_pattern = any(r.get("status") == "active" and (r.get("enforce") or {}) and not r.get("private")
+                      for r in rules.values())
     if not (force or has_pattern or files.exists(GUARD)):
         return False
     text = render(rules)
