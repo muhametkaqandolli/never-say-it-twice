@@ -24,6 +24,7 @@ Every write passes the secret filter first. Exit codes: 0 done, 2 bad input, 3 s
 """
 
 import argparse
+import contextlib
 import json
 import os
 import posixpath
@@ -36,14 +37,16 @@ from . import enforce as EN
 from . import frozen as FZ
 from . import failures as F
 from . import guard as G
+from . import nested
 from . import places as P
 from . import stale as ST
 from . import tidy as T
 from . import rules as R
 from . import similar as S
 from .redact import Redactor
-from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person,
-                   project_root, real_rel, split_commas)
+from .shell import SHELL_TOOLS
+from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, is_repo, now_iso, one_line, one_walk, shown, person,
+                   project_root, real_rel, rel, split_commas)
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -165,6 +168,26 @@ def _path_from(root, here, path, flag="--paths"):
         if mine or top:
             return there if mine else path
     return path
+
+
+def _to_its_repo(args, root):
+    """In a plain folder that holds repositories, keep a rule on the files of one of them there: a session started in it
+    finds the rule, its team can share it, and git can tell when its end comes. The hooks check it from here too."""
+    if args.func not in (cmd_add, cmd_keep) or args.project or args.file or is_repo(root):
+        return
+    paths = _list_arg(args.paths)
+    if not paths and args.func is cmd_keep and not (args.words or args.on):
+        paths = (D.get(root, (args.ref or "").strip()) or {}).get("paths") or []
+    if not paths and args.rule and not (args.words or args.on):
+        paths = [w.replace("\\", "/") for w in (FZ.leaves_alone(args.rule) or [[]])[0]]
+    # A pattern on paths is written for the paths from here, and can't be put into the ones from there.
+    edits = [t for t in _tool_triggers(args.on) if t["tool"] not in SHELL_TOOLS]
+    if edits or args.pattern and (args.tool or ("Edit" if args.content else "Bash")) not in SHELL_TOOLS:
+        return
+    found = nested.about(root, paths, args.until) if paths else None
+    if found:
+        args.project, paths, args.until = found
+        args.paths, args.home = [",".join(paths)], root
 
 
 def _tool_triggers(values):
@@ -301,6 +324,8 @@ class Ctx:
     def __init__(self, args):
         self.args = args
         self.root = project_root(getattr(args, "project", None))
+        # Where the session's prompt and drafts are: another folder when the rule goes to a repository inside it.
+        self.home = getattr(args, "home", None) or self.root
         self.files = P.Files(self.root)
         self.redactor = Redactor(self.root)
         self.index = R.Index(self.root, self.files)
@@ -356,6 +381,10 @@ class Ctx:
                     ref, ", ".join(r["id"] for r in same)), EXIT_NOT_FOUND)
             rec = rec or (same[0] if same else None)
             if not rec:
+                there = [top for top in nested.inside(self.root) if os.path.isfile(os.path.join(top, *R.record_path(ref).split("/")))]
+                if there:
+                    raise Fail('rule %s is kept in the repository %s: run `nsit --project "%s" ...`' % (
+                        ref, rel(self.root, there[0]), there[0].replace(os.sep, "/")), EXIT_NOT_FOUND)
                 raise Fail("no rule %s; `list --all` shows them" % ref, EXIT_NOT_FOUND)
             return rec, None
         m = REF_LINE.match(ref)
@@ -398,7 +427,7 @@ def _print_changes(ctx, head, rule=None):
     if not ctx.args.dry_run and any(not ch.path.startswith(R.RECORDS + "/") for ch in ctx.changes):
         from . import state
         said = head + (': "%s"' % one_line(rule["text"]) if rule else "")
-        state.announce(ctx.root, ctx.redactor.text(said), ctx.redactor)  # the hook shows it to the person
+        state.announce(ctx.home, ctx.redactor.text(said), ctx.redactor)  # the hook shows it to the person
     for ch in ctx.changes:
         if ch.path.startswith(R.RECORDS + "/"):
             continue
@@ -448,7 +477,7 @@ def _keeps_origin(ctx, args, base):
     if given:
         return False
     from . import capture
-    last = R.load_last_prompt(ctx.root) or ""
+    last = R.load_last_prompt(ctx.home) or ""
     return not capture.classify(last)["strength"]
 
 
@@ -474,6 +503,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
     until = R.parse_until(args.until, args.until_text) if (args.until or args.until_text) else None
     if until is not None:
         until = E.start(ctx.root, until)  # remembers where the code was; refuses an end that already came
+        _warn_if_no_git(ctx, until)
     if until is None and base is not None:
         until = base.get("until")
     why = args.why if args.why else (base.get("why") if base else "")
@@ -482,7 +512,7 @@ def _new_from_args(ctx, args, rid=None, base=None):
         if args.who and R.asked_by(base):  # who asked, put right
             who = _who(args, ctx.root)
     else:
-        who, when, source = _who(args, ctx.root), getattr(args, "when", None) or now_iso(), _source(args, ctx.root)
+        who, when, source = _who(args, ctx.root), getattr(args, "when", None) or now_iso(), _source(args, ctx.home)
     rec = R.new_record(
         rid or ctx.index.new_id(rule), rule, why, who, when, source,
         paths=paths, words=words, tools=tools, until=until,
@@ -502,6 +532,19 @@ def _new_from_args(ctx, args, rid=None, base=None):
     if not rec["why"]:
         ctx.notes.append("Note: no reason given. A rule with its why is followed better; add one with replace %s --why ..." % rec["id"])
     return rec
+
+
+def _warn_if_no_git(ctx, until):
+    """A branch or a tag ends a rule only where git can tell. Outside git the rule would stay for good, unsaid."""
+    if until["kind"] not in ("branch-merged", "tag") or git(["rev-parse", "--git-dir"], ctx.root) is not None:
+        return
+    inside = nested.with_ref(ctx.root, until["value"])
+    ctx.notes.append(
+        "Note: there is no git repository here, so nothing can tell when this rule ends (%s): it stays until someone "
+        "retires it. %s" % (until["text"], (
+            "`%s` is in the repository %s: if the rule is about that one, retire it here and add it again from that "
+            "folder." % (until["value"], " and ".join(inside))) if inside else
+            "Run `nsit retire` when the time comes, or give an end that can be checked here: a date or a path."))
 
 
 def _quoted(value, fallback):
@@ -533,7 +576,7 @@ def _old_line_first(ctx, args, rule):
     older line is about the same thing: kept beside it, the old line would live on and contradict it."""
     if args.source_kind == "command":  # a rule the hooks offered, not something the person changed
         return False
-    said = clean_text(args.source) or R.load_last_prompt(ctx.root) or ""
+    said = clean_text(args.source) or R.load_last_prompt(ctx.home) or ""
     about = D.closest([rule], [(s, s, "") for s in D.changes(said)])  # only a change this rule is about
     near = D.closest([rule] + [s for s, _, _ in about], ctx.candidates()) if about else []
     if not near:
@@ -577,7 +620,10 @@ def cmd_add(ctx, args):
                          "again with --file AGENTS.md." % rec["file"])
     ctx.index.put(rec)
     ctx.save()
-    _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
+    where = rec["file"]
+    if ctx.home != ctx.root:
+        where += " of %s, the repository it is about" % rel(ctx.home, ctx.root)
+    _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), where), rule=rec)
     if (rec.get("source") or {}).get("kind") != "command":  # a rule the hooks offered settles none of the person's drafts
         _settle_draft(ctx, rec)
     _say_if_frozen(rec)
@@ -591,14 +637,14 @@ def _settle_draft(ctx, rec, source=None):
     if ctx.args.dry_run:
         return
     text = source if source is not None else (rec.get("source") or {}).get("text") or ""
-    d = D.settled_by(ctx.root, ctx.redactor.text(text), rec.get("text"))
+    d = D.settled_by(ctx.home, ctx.redactor.text(text), rec.get("text"))
     if d is not None:
-        D.close(ctx.root, d["id"], ctx.redactor)
+        D.close(ctx.home, d["id"], ctx.redactor)
         print("This settles draft %s." % d["id"])
 
 
 def _open_draft(ctx, did):
-    d = D.get(ctx.root, (did or "").strip())
+    d = D.get(ctx.home, (did or "").strip())
     if d is None:
         raise Fail("no open draft %s; `nsit drafts` lists them" % did, EXIT_NOT_FOUND)
     return d
@@ -618,7 +664,7 @@ def _fill_from_draft(ctx, args, d):
     if not (args.until or args.until_text) and d.get("until"):
         args.until_text = d["until"]
     if not args.source:
-        last = R.load_last_prompt(ctx.root)  # the whole prompt while its session lasts, else the draft's sentence
+        last = R.load_last_prompt(ctx.home)  # the whole prompt while its session lasts, else the draft's sentence
         args.source = last if last and D.prompt_key(last) == d.get("key") else d["words"]
         args.source_kind = args.source_kind or "prompt"
     if not args.who and d.get("who") and d["who"] != person(ctx.root):
@@ -640,12 +686,12 @@ def cmd_keep(ctx, args):
     _fill_from_draft(ctx, args, d)
     code = cmd_add(ctx, args)
     if code == EXIT_OK and not args.dry_run:
-        D.close(ctx.root, d["id"], ctx.redactor)
+        D.close(ctx.home, d["id"], ctx.redactor)
     return code
 
 
 def cmd_drop(ctx, args):
-    d = D.get(ctx.root, args.ref)
+    d = D.get(ctx.home, args.ref)
     if d is None:
         raise Fail("no open draft %s; `nsit drafts` lists them" % args.ref, EXIT_NOT_FOUND)
     if (d.get("relayed") or d.get("sure")) and not clean_text(args.reason):
@@ -657,14 +703,14 @@ def cmd_drop(ctx, args):
                    "it was for this change only, or the words come from a text they pasted, drop it with --reason '<which>'."
                    % (d["id"], what, one_line(d["words"])[:160], D.keep_command(d)), EXIT_SIMILAR)
     if not args.dry_run:
-        D.close(ctx.root, d["id"], ctx.redactor)
+        D.close(ctx.home, d["id"], ctx.redactor)
     print('Dropped draft %s: "%s"%s' % (d["id"], one_line(d["words"])[:120],
                                        " (%s)" % clean_text(args.reason) if clean_text(args.reason) else ""))
     return EXIT_OK
 
 
 def cmd_drafts(ctx, args):
-    items = D.open_drafts(ctx.root)
+    items = D.open_drafts(ctx.home)
     if not items:
         print("No open drafts.")
         return EXIT_OK
@@ -711,7 +757,7 @@ def _warn_if_missed(ctx, rec):
     fid = (rec.get("source") or {}).get("failure")
     if not (e.get("pattern") and fid and (e.get("tool") or "Bash") in shell.SHELL_TOOLS + ("*",)):
         return
-    item = F.get(ctx.root, fid)
+    item = F.get(ctx.home, fid)
     try:
         missed = item and shell.matches(e["pattern"], item["command"], item.get("tool") or "Bash") is None
     except re.error:
@@ -792,7 +838,7 @@ def cmd_replace(ctx, args):
     _say_if_frozen(rec)
     if d is not None:
         if not ctx.args.dry_run:
-            D.close(ctx.root, d["id"], ctx.redactor)
+            D.close(ctx.home, d["id"], ctx.redactor)
         print("This settles draft %s." % d["id"])
     else:
         _settle_draft(ctx, rec)
@@ -929,7 +975,7 @@ def cmd_break(ctx, args):
             status += "\nThe pattern above is the command the rule names, and leaves its other forms alone."
     _print_changes(ctx, "Counted break %d of %s: %s" % (n, rec["id"], rec["text"]))
     print(status)
-    _settle_draft(ctx, rec, source=(R.load_last_prompt(ctx.root) or ""))
+    _settle_draft(ctx, rec, source=(R.load_last_prompt(ctx.home) or ""))
     if unused:
         print("%s keeps the reason it had: %s. If the new one is better: nsit why %s '<the reason, in their words>'"
               % (rec["id"], rec["why"].rstrip("."), rec["id"]))
@@ -1603,6 +1649,7 @@ def main(argv=None):
     try:
         _merge_json(args)
         _paths_from_here(args)
+        _to_its_repo(args, project_root(args.project))
         readonly = args.func in (cmd_list, cmd_show, cmd_similar, cmd_failures, cmd_drafts) or (
             args.func is cmd_report and not args.out)
         if readonly or args.dry_run:
@@ -1611,8 +1658,10 @@ def main(argv=None):
         if real_rel(root, STATE_DIR + "/.state") is None:  # before the lock, which is a file in there
             raise Fail("%s is outside this project once links are followed, so nsit keeps nothing there. Nothing was "
                        "changed." % STATE_DIR)
-        with locked(root):
-            return args.func(Ctx(args), args)
+        home = getattr(args, "home", None)
+        with locked(home) if home else contextlib.nullcontext():  # the drafts are there
+            with locked(root):
+                return args.func(Ctx(args), args)
     except Fail as e:
         print("nsit: %s" % e, file=sys.stderr)
         return e.code

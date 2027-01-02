@@ -16,12 +16,12 @@ import re
 from . import cli
 from . import enforce as EN
 from . import frozen as FZ
-from . import own, shell
+from . import nested, own, shell
 from . import places as P
 from . import rules as R
 from . import stale as ST
 from .redact import Redactor
-from .util import one_line, project_root
+from .util import nsit_root, one_line, project_root
 
 VERBS = ("retire", "replace", "enforce", "break", "move", "update")
 # These only keep something. They are looked at too, because the secret filter may cut a rule's words as they are saved.
@@ -103,8 +103,23 @@ def _parsed(words):
     return None if extra or not getattr(args, "func", None) else args
 
 
-def _after(ctx, args, cwd, named):
-    """Run the call as a dry run. False when it fails, as it then would for real. named: it has a --project."""
+def _where(args, root, cwd):
+    """The project folder a call without --project changes: `nsit add` may keep a rule in a repository inside it."""
+    args = copy.copy(args)
+    try:
+        if getattr(args, "json", None):
+            args.json = os.path.join(cwd, args.json) if args.json != "-" else None
+        cli._merge_json(args)
+        cli._paths_from_here(args, root, cwd)
+        cli._to_its_repo(args, root)
+    except (cli.Fail, OSError, ValueError):  # the dry run fails on it too
+        return root
+    return args.project or root
+
+
+def _after(ctx, args, cwd, named, top):
+    """Run the call as a dry run. False when it fails, as it then would for real. named: it has a --project. top: the
+    folder nsit would start from, which its paths are read from."""
     args.dry_run = True
     if getattr(args, "json", None):
         if args.json == "-":
@@ -115,7 +130,10 @@ def _after(ctx, args, cwd, named):
         with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
             cli._merge_json(args)
             if not named:
-                cli._paths_from_here(args, ctx.root, cwd)
+                args.project = None
+                cli._paths_from_here(args, top, cwd)
+                cli._to_its_repo(args, top)
+                ctx.home = getattr(args, "home", None) or ctx.root
             args.func(ctx, args)
     except (cli.Fail, R.IndexError_, ValueError):
         return False
@@ -173,13 +191,16 @@ def ask(command, root, tool="Bash", cwd=None):
     """Why the person should be asked about this command first, or None when it weakens no block."""
     words = own._words(command, tool)
     if words is None:
-        return _reason(root, [MAYBE]) if _other_form(command, tool) and _blocks(root) else None
+        if not _other_form(command, tool):
+            return None
+        tops = [root, nsit_root(root, cwd)] + nested.inside(root) + list(nested.touched(root, tool, {"command": command}, cwd))
+        return _reason(root, [MAYBE]) if any(_blocks(top) for top in tops) else None
     args = _parsed(words[1:])
     if args is None or args.dry_run or args.command not in VERBS + KEEP:
         return None
+    top = root = nsit_root(root, cwd)  # where nsit will work, which may be another repository than the session's
     cwd, named = cwd or root, bool(args.project)
-    if named:
-        root = args.project = project_root(os.path.join(cwd, args.project))
+    root = project_root(os.path.join(cwd, args.project)) if named else _where(args, top, cwd)
     before = copy.deepcopy(_blocks(root))
     if not before:
         return None
@@ -187,7 +208,7 @@ def ask(command, root, tool="Bash", cwd=None):
     ctx = cli.Ctx(args)
     try:
         followed = _followed(ctx, args)
-        if not _after(ctx, args, cwd, named):
+        if not _after(ctx, args, cwd, named, top):
             return None
     except Exception:  # what it would do can't be told, so it is not let through unseen
         return _reason(root, [MAYBE]) if args.command in VERBS else None
