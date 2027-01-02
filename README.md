@@ -21,7 +21,7 @@ It makes **no model calls and no network calls**: plain Python (standard library
 
 ## Install
 
-You need Claude Code, **Python 3.8 or newer** (`python3`, `python` or `py -3`) and **git**, on macOS, Linux or Windows. On Windows a rule holds in both the Bash and the PowerShell tool. There's nothing to install with pip. Without Python, the plugin says so when a session starts and blocks nothing.
+You need Claude Code 2.1.271 or newer, **Python 3.8 or newer** (`python3`, `python` or `py -3`) and **git**, on macOS, Linux or Windows. On Windows a rule holds in both the Bash and the PowerShell tool. There's nothing to install with pip. Without Python, the plugin says so when a session starts and blocks nothing.
 
 In Claude Code:
 
@@ -29,7 +29,7 @@ In Claude Code:
 /plugin install never-say-it-twice --marketplace muhametkaqandolli/never-say-it-twice
 ```
 
-Then start a new session; there's nothing to set up.
+Then start a new session; there's nothing you have to set up. One setting is yours to change, in `/config`: whether the plugin keeps a rule **at once** (the default), **asks for text you didn't type**, or **always asks**. In a run with nobody to answer, a rule that asks isn't kept.
 
 **To get updates,** turn on auto-update for `never-say-it-twice` once, under `/plugin`, **Marketplaces**: Claude Code leaves it off for most marketplaces. Or update by hand in a terminal, and then start a new session:
 
@@ -99,7 +99,7 @@ Claude runs `nsit`, and you can too, from anywhere in the project:
 
 - **Secrets stay out.** Everything the plugin writes passes a filter first. Values from `.env`, known token shapes, a password said in words or passed in a command, and long random-looking strings become `[secret removed]`.
 - **It stays in your project.** It calls no model and no network.
-- **You see every rule.** Claude keeps rules without asking you first, so its plain `nsit` calls run without a permission prompt. Each call shows the rule in full, the hook then tells you what changed, and `nsit retire` takes the rule back. Once a rule blocks, a call that weakens it asks you first. An `nsit` call chained to another command is refused.
+- **You see every rule.** By default Claude keeps rules without asking you first, so its plain `nsit` calls run without a permission prompt. Each call shows the rule in full, the hook then tells you what changed, and `nsit retire` takes the rule back. Once a rule blocks, a call that weakens it asks you first. An `nsit` call chained to another command is refused.
 - **A failing hook never stops your work.** It lets the call through.
 
 [Security](docs/security.md) has the details, and where they stop.
@@ -108,7 +108,7 @@ Claude runs `nsit`, and you can too, from anywhere in the project:
 
 - The word check misses some phrasings. Holding the turn at the end softens that, but doesn't remove it.
 - The first break of a rule that isn't destructive goes through, with a reminder. Blocking starts at the second.
-- Text Claude reads (a file, an issue, a web page) can get a rule kept. Every rule shows the words it came from, and `nsit retire` takes it back.
+- Text Claude reads (a file, an issue, a web page) can get a rule kept. Every rule shows the words it came from, and `nsit retire` takes it back. The `ask for text I did not type` setting asks you first.
 - A secret said in an unusual way can still slip past the filter.
 - A block is only as good as its pattern. A command inside a script file, or built while it runs, isn't caught.
 

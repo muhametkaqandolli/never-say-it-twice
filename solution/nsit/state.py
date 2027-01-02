@@ -55,6 +55,12 @@ def save_last_prompt(root, prompt, session_id, redactor):
                {"prompt": _short(redactor.text(prompt)), "when": now_iso(), "session_id": session_id}, redactor)
 
 
+def last_prompt(root, session_id):
+    """This session's last prompt, or "" when the saved one is another session's."""
+    data = read_json(_path(root, "last-prompt.json"))
+    return str(data.get("prompt") or "") if data.get("session_id") == session_id else ""
+
+
 ANNOUNCE = "announce.json"
 
 

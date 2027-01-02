@@ -7,5 +7,14 @@
   "license": "MIT",
   "network": {
     "hosts": []
+  },
+  "userConfig": {
+    "ask_before_keeping": {
+      "type": "string",
+      "title": "Ask before keeping a rule",
+      "description": "Keep a rule at once, ask you first when it has words you didn't type, or ask you every time. In a run with nobody to answer, a rule that asks is not kept.",
+      "options": ["at once", "ask for text I did not type", "always ask"],
+      "default": "at once"
+    }
   }
 }
