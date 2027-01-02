@@ -194,7 +194,7 @@ def record_path(rid):
 def order(rec):
     """Oldest first; rules from before rule files by their number."""
     rid = rec.get("id") or ""
-    return (rec.get("when") or "", int(rid[1:]) if OLD_ID.fullmatch(rid) else 0, rid)
+    return (str(rec.get("when") or ""), int(rid[1:]) if OLD_ID.fullmatch(rid) else 0, rid)
 
 
 def _own_place(rec):
@@ -217,7 +217,7 @@ def _dump(rec):
 def _parse(where, raw):
     try:
         data = json.loads(raw)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         if "<<<<<<<" in raw:
             raise IndexError_("%s has git conflict markers: two branches changed this rule. Keep one side, "
                               "then make sure it is valid JSON" % where)
@@ -232,26 +232,44 @@ def _pattern_parts(part):
 
 
 class Index:
-    """Every rule's record, read from the records folder each time."""
+    """Every rule's record, read from the records folder each time.
 
-    def __init__(self, root, files):
+    A record that can't be read stops `nsit`, which would write beside it. A hook passes skip_broken: it goes on with
+    the others, so their blocks hold, and finds what was wrong in broken."""
+
+    def __init__(self, root, files, skip_broken=False):
         self.root = root
         self.files = files
-        self.converted = convert_once(root)
+        self.broken = {}  # {the file: what is wrong with it}
+        skip = Exception if skip_broken else ()
+        self.converted = None
+        try:
+            self.converted = convert_once(root)
+        except skip as e:
+            self.broken[OLD_INDEX] = str(e)
         self._raw, recs = {}, []
         for name in files.listdir(RECORDS):
             rid = name[:-5]
             if not name.endswith(".json") or not ID_RE.fullmatch(rid):
                 continue
-            raw = files.read(record_path(rid))
-            if not raw.strip():
+            try:
+                raw = files.read(record_path(rid))
+                if not raw.strip():
+                    continue
+                rec = _parse(record_path(rid), raw)
+            except skip as e:
+                self.broken[record_path(rid)] = str(e)
                 continue
-            rec = _parse(record_path(rid), raw)
             rec["id"] = rid  # the file name is the id
             self._raw[rid] = raw
             recs.append(rec)
-        if not self.converted and not convertible(root):  # its blocks still hold
-            old = _parse(OLD_INDEX, files.read(OLD_INDEX) or "{}").get("rules")
+        if not self.converted and (self.broken.get(OLD_INDEX) or not convertible(root)):  # its blocks still hold
+            try:
+                old = _parse(OLD_INDEX, files.read(OLD_INDEX) or "{}").get("rules")
+            except skip as e:
+                old = self.broken[OLD_INDEX] = str(e)
+            if isinstance(old, dict):
+                self.broken.pop(OLD_INDEX, None)  # not converted, but read
             recs += [dict(rec, id=rid) for rid, rec in (old if isinstance(old, dict) else {}).items()
                      if isinstance(rec, dict) and ID_RE.fullmatch(rid) and rid not in self._raw]
         for rec in recs:
@@ -282,6 +300,12 @@ class Index:
         m = COMMENT_RE.match(line)
         same = self.with_short(m.group(1)) if m and not found else []
         return same[0] if len(same) == 1 else found
+
+    def drop(self, rec, error):
+        """Leave out a record that turned out not to be one, so it isn't used or written back."""
+        self.broken[record_path(rec["id"])] = "%s holds no rule record that nsit can use (%s: %s)" % (
+            record_path(rec["id"]), type(error).__name__, error)
+        self.rules.pop(rec["id"], None)
 
     def put(self, rec):
         self.rules[rec["id"]] = rec

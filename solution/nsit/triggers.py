@@ -70,7 +70,7 @@ def _live(root, rec):
 
 
 def _store_rules(root, files):
-    return [r for r in R.Index(root, files).active() if r.get("place") == "store"]
+    return [r for r in R.Index(root, files, skip_broken=True).active() if r.get("place") == "store"]
 
 
 def _shown(root, sid):
@@ -221,7 +221,7 @@ def for_folder(root, files, sid, tool, tool_input, here=""):
     shown = _shown(root, sid)
     write = tool in WRITE_TOOLS
     notes, holds = [], []
-    for rec in R.Index(root, files).active():
+    for rec in R.Index(root, files, skip_broken=True).active():
         if rec.get("place") != "rules" or rec["id"] in shown:
             continue
         for glob in rec["scope"].get("paths") or []:
