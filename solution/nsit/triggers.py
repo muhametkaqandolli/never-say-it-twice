@@ -208,14 +208,18 @@ def _covers(path, pattern, strict):
     return any(b and (looked == b or looked.startswith(b + "/") or b.startswith(looked + "/")) for b in bases)
 
 
-def for_folder(root, files, sid, tool, tool_input, here=""):
+def for_folder(root, files, sid, tool, tool_input, here="", named=None):
     """Folder rules for the paths this call works with, not yet shown this session: (notes, holds).
 
     Claude Code loads a `paths:` rule by itself when the Read tool opens a matching file, but not when
     Claude looks with a shell command or writes a new file without reading first. So looking at the
     folder brings the rule up as a note, and writing there first holds the write once with the rule.
+
+    named: the paths the call names here, when it runs in a folder above this repository, whose paths are others.
     """
-    paths = [p for p in _paths_in(tool, tool_input, root, here) if p and not os.path.isabs(p) and not p.startswith("..")]
+    found = named if named is not None and not here and tool not in WRITE_TOOLS else \
+        _paths_in(tool, tool_input, root, here) + (named or [] if tool not in WRITE_TOOLS else [])
+    paths = [p for p in found if p and not os.path.isabs(p) and not p.startswith("..")]
     if not paths:
         return [], []
     shown = _shown(root, sid)
@@ -283,10 +287,12 @@ def folder_note(found):
     return " ".join(parts)
 
 
+HELD = "never-say-it-twice held this call once"
+
+
 def hold_reason(found):
     """Why the first matching call of the session is held: the rules for this moment or these files."""
-    parts = ["never-say-it-twice held this call once, because this project has %s for it:"
-             % ("a rule" if len(found) == 1 else "rules")]
+    parts = [HELD + ", because this project has %s for it:" % ("a rule" if len(found) == 1 else "rules")]
     parts += ["%s: %s" % (label, _describe(rec)) for rec, label in found]
     parts.append("Follow it, then run the call again; it goes through from now on in this session.")
     return " ".join(parts)

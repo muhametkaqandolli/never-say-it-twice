@@ -65,8 +65,19 @@ def project_root(explicit=None):
     return _repo_top(os.path.abspath(env if env and os.path.isdir(env) else os.getcwd()))
 
 
+def nsit_root(root, cwd):
+    """The project folder a plain `nsit` call run in cwd works in, as the hooks see it. It may be another repository
+    than the session's, whose folder is root."""
+    return _repo_top(os.path.abspath(cwd)) if cwd and os.path.isdir(cwd) else root
+
+
 def _home():
     return os.path.expanduser("~")
+
+
+def is_repo(folder):
+    """Whether a git repository or worktree has its top here."""
+    return os.path.isfile(os.path.join(folder, ".git")) or os.path.isfile(os.path.join(folder, ".git", "HEAD"))
 
 
 def _repo_top(folder):
@@ -74,7 +85,7 @@ def _repo_top(folder):
     spelling (git would follow links), as the paths of a session's calls are spelled that way too. A home folder kept
     in git is not the project of everything below it."""
     top = folder
-    while not (os.path.isfile(os.path.join(top, ".git")) or os.path.isfile(os.path.join(top, ".git", "HEAD"))):
+    while not is_repo(top):
         if os.path.dirname(top) == top:
             return folder
         top = os.path.dirname(top)

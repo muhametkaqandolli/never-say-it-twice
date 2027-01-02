@@ -83,6 +83,10 @@ Claude runs these. You can too, from anywhere in the project. `nsit --dry-run <c
 
 The project is the git repository around the folder you are in, for `nsit` and the hooks alike: a session started in `packages/api` uses the rules at the top of the repository. In a subfolder, `--paths 'src/**'` means the files there when only that folder has a `src/`. When the top has one too, `nsit` asks which: `./src/**` is the one in this folder. Outside git, the project is the folder itself. `--project <folder>` names another one.
 
+A plain folder that holds several repositories works too. When all the files a new rule is for lie in one of them (`--paths 'api/src/**'`, or "don't touch `api/legacy/`"), `nsit add` and `nsit keep` put the rule into that repository, with its paths as they read there. It stays in the outer folder when it is about more than one repository, when you give `--file` or `--project`, and when it has a pattern on paths (`--tool Edit --pattern`, `--on Edit:...`), which is written for the paths from where you are. A rule that blocks a folder by its name ("don't touch the api folder") stays there too, as the block would be lost inside `api`. A session started in the outer folder is held to the rules of each repository inside it that a call touches: the file it opens or changes, the folder a command runs in, or a path the command names.
+
+An end that only git can tell (`--until branch-merged:...`, `tag:...`) is never checked outside git. `nsit` keeps the rule, says so, and names the repository that has the branch or tag.
+
 | Command | What it does |
 |---|---|
 | `nsit add --rule '...' --why '...' [scope] [--until ...] [--pattern ...]` | keep a new rule; stops on related rules |

@@ -12,7 +12,7 @@ import re
 import sys
 
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, below, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
+from .util import STATE_DIR, below, has_rules, locked, now_iso, one_line, one_walk, nsit_root, project_root, session_key
 
 
 class _Lazy:
@@ -28,9 +28,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, draft, ending, enforce, failures, generated, moved, own, stale, state, tidy, triggers, weaker = (
-    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "own", "stale", "state",
-                       "tidy", "triggers", "weaker"))
+capture, draft, ending, enforce, failures, generated, moved, nested, own, stale, state, tidy, triggers, weaker = (
+    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "nested", "own", "stale",
+                       "state", "tidy", "triggers", "weaker"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 
@@ -304,15 +304,15 @@ def pre_tool_use(data, root):
     held = _moved_first(data, root)
     if held:  # before the rules look at it: a held call has not run, so it must not count as a break
         return held
-    out = rules_before(data, root)
+    out = all_rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
-    asked = weaker.ask(command, root, data["tool_name"], data.get("cwd")) \
+    asked = weaker.ask(command, root, data["tool_name"], data.get("cwd") or root) \
         if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny" else None
     if asked:
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
         out = dict(out or {}, hookSpecificOutput=spec)
     elif command and mode != "plan" and spec.get("permissionDecision") != "deny" \
-            and own.own_call(command, root, data["tool_name"], data.get("cwd")):
+            and own.own_call(command, nsit_root(root, data.get("cwd")), data["tool_name"], data.get("cwd")):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     if command and spec.get("permissionDecision") != "deny":
@@ -345,8 +345,44 @@ def _moved_first(data, root):
                                    "permissionDecisionReason": redactor.text(moved.hold_reason(hits))}}
 
 
-def rules_before(data, root):
-    """Job 6: remind on the first break of a rule, block from the second.
+def all_rules_before(data, root):
+    """The project's rules for this call, and then those of each repository inside it that the call touches: a session
+    started in a folder with several repositories is held to the rules each one keeps."""
+    out = rules_before(data, root)
+    said = [out] if out else []
+    # A blocked call never runs, so its other rules can wait. One that is only held runs next time: say them all now.
+    if not _blocked(out):
+        for top, paths in nested.touched(root, data.get("tool_name") or "", data.get("tool_input") or {}, data.get("cwd")).items():
+            found = rules_before(data, top, paths)
+            if found:
+                spec = found["hookSpecificOutput"]
+                key = "permissionDecisionReason" if _denied(found) else "additionalContext"
+                spec[key] += " (Kept in the repository %s. To change it, name that: `nsit --project \"%s\" <command>`.)" \
+                    % (below(root, top), top.replace(os.sep, "/"))
+                said.append(found)
+                if _blocked(found):
+                    break
+    if len(said) < 2:
+        return said[0] if said else None
+    specs = [one["hookSpecificOutput"] for one in said]
+    text = " ".join(s.get("permissionDecisionReason") or s.get("additionalContext") or "" for s in specs)
+    spec = {"permissionDecision": "deny", "permissionDecisionReason": text} if any(_denied(one) for one in said) \
+        else {"additionalContext": text}
+    return {"hookSpecificOutput": dict(spec, hookEventName="PreToolUse")}
+
+
+def _denied(out):
+    return bool(out) and out["hookSpecificOutput"].get("permissionDecision") == "deny"
+
+
+def _blocked(out):
+    return _denied(out) and not out["hookSpecificOutput"]["permissionDecisionReason"].startswith(triggers.HELD)
+
+
+def rules_before(data, root, paths=None):
+    """paths: what the call names in this repository, when that is one inside the session's folder (nested.py).
+
+    Job 6: remind on the first break of a rule, block from the second.
 
     Job 3: bring up the moment rules for this call and the folder rules for its paths, once per session.
     A note reaches Claude only after the call has run, so a rule that must come first (a moment rule,
@@ -367,7 +403,7 @@ def rules_before(data, root):
     reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
     files = P.Files(root)
     moment = triggers.for_tool(root, files, sid, tool, tool_input)
-    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input, below(root, data.get("cwd")))
+    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input, below(root, data.get("cwd")), paths)
     if not (moment or notes or holds):
         return out
     redactor = Redactor(root)
@@ -397,7 +433,7 @@ def post_tool_use(data, root):
     command = str(tool_input.get("command") or "") if tool in SHELL_TOOLS and isinstance(tool_input, dict) else ""
     if own.only_nsit(command, tool):
         failures.record_success(root, sid, tool, tool_input)
-        return kept_message(root)
+        return kept_message(root, sid, nsit_root(root, data.get("cwd")))
     hidden = failures.masked_error(command, data.get("tool_response"), tool) if command else None
     if hidden:  # it failed, but the chain made it look like success: the same as a failure, never a fix
         return _failure_note(data, root, hidden, "PostToolUse", MASKED)
@@ -412,6 +448,8 @@ def post_tool_use(data, root):
     redactor = Redactor(root)
     notes = [made] if made else []
     retired = ending.retire_ended_now(root, redactor)
+    for top in nested.touched(root, tool, tool_input, data.get("cwd")):
+        retired = retired + ending.retire_ended_now(top, Redactor(top))
     if retired:
         notes.append(ending.retired_note(retired))
     if command and MOVES.search(seen):
@@ -447,12 +485,20 @@ def _generated(data, root, sid):
     return generated.note(command, files, data.get("tool_name"))
 
 
-def kept_message(root):
-    """After an `nsit` call that changed the rules, tell the person what changed, not only Claude: an own call
+def kept_message(root, sid, at):
+    """at: the project folder the call worked in, when Claude had moved into another repository.
+
+    After an `nsit` call that changed the rules, tell the person what changed, not only Claude: an own call
     runs without a prompt, so this is where a rule nobody asked for (text Claude read, say) becomes visible."""
     said = state.take_announcements(root)
+    if below(root, at):
+        said = said + state.take_announcements(at)
     if not said:
         return None
+    sess = state.session(root, sid)
+    if sess.get("pending"):  # Stop can't tell by this folder's rules when it was kept in a repository inside
+        sess["pending"]["kept"] = True
+        state.save_session(root, sid, sess, Redactor(root))
     lines = "; ".join(one.rstrip(".") for one in said)
     undo = "`nsit retire <id> --reason '...'` takes a rule back"
     ended = re.match(r"Retired (\S+?)\.?$", said[-1])
@@ -525,7 +571,7 @@ def stop(data, root):
             reasons.append(capture.SAME_LINE % {"ref": pending["related"]})
     elif mine and revision == pending.get("revision"):
         pass  # every draft was dropped: a decision, not something left as it was
-    elif pending and revision == pending.get("revision"):  # nothing was kept, replaced or counted this turn
+    elif pending and revision == pending.get("revision") and not pending.get("kept"):  # nothing was kept, replaced or counted this turn
         reasons.append(
             'never-say-it-twice: the last prompt read like a lasting rule or decision (it says "%s"), and nothing '
             "was kept with `nsit` this turn. If it is one, keep it now with `nsit add` (or `nsit replace`, or "
