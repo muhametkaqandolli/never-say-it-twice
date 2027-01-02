@@ -287,9 +287,15 @@ class Index:
 
     @property
     def revision(self):
-        """Changes whenever a record does, so a hook can tell whether anything was kept since a moment."""
+        """Changes whenever a record does, so a hook can tell whether anything was kept since a moment. A rule the
+        hooks offered for a generated file is left out as long as it stands as it was added: it answers nothing the
+        person said, and no failure."""
         h = hashlib.sha1()
         for rid in sorted(self._raw):
+            rec = self.rules.get(rid) or {}
+            if of_command(rec) and rec.get("status") == "active" \
+                    and not rec.get("breaks") and not rec.get("enforce"):
+                continue
             h.update(("%s\0%s\0" % (rid, self._raw[rid])).encode("utf-8"))
         return h.hexdigest()[:12]
 
@@ -304,6 +310,25 @@ class Index:
                 self._raw[rid] = text
         from . import guard as G  # here, as most hooks write no rule
         G.refresh(self.files, clean)  # the commit check is written once a rule has a pattern
+
+
+def of_command(rec):
+    """True for a rule the hooks offered for a generated file. A record comes with the repo, so its source may be odd."""
+    source = (rec or {}).get("source")
+    return isinstance(source, dict) and source.get("kind") == "command"
+
+
+def scope_paths(rec):
+    """The paths a record's rule is about, [] when it has none or they are odd."""
+    scope = rec.get("scope")
+    paths = scope.get("paths") if isinstance(scope, dict) else None
+    return paths if isinstance(paths, list) else []
+
+
+def made_file(rec):
+    """The file a generated-file rule is about, or None for any other rule. Two such rules about different files say
+    nearly the same words, and both are needed."""
+    return (scope_paths(rec) or [None])[0] if of_command(rec) else None
 
 
 def convertible(root):
