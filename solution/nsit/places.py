@@ -19,7 +19,7 @@ import re
 from . import rules as R
 from .capture import shorten_pastes
 from .util import (RULES_DIR, STATE_DIR, NotUtf8, Outside, atomic_write, changed, git, is_utf8, now_iso, one_line,
-                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk)
+                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk, written_inside)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -367,16 +367,13 @@ def _imported(root, by, target):
     people and a dependency's file by others: a tidy-up must not take lines out of those."""
     if target.startswith("~") or "\0" in target:  # a zero byte: the file isn't UTF-8
         return None
-    top, target = os.path.realpath(root), target.split("#")[0]
-    inside = tuple(os.path.normcase(t) + os.sep for t in (os.path.abspath(root), top))
+    target = target.split("#")[0]
     for name in (target, target.rstrip(".,;:!?)")):
-        path = os.path.abspath(os.path.join(root, os.path.dirname(by), name))
-        if not os.path.normcase(path).startswith(inside):  # before the disk is asked: it may be another machine's
+        path = os.path.join(os.path.dirname(by), name)
+        rel = real_rel(root, path) if written_inside(root, path) else None
+        path = os.path.join(root, *(rel or ".").split("/"))
+        if not os.path.isfile(path):
             continue
-        path = os.path.realpath(path)
-        if not path.startswith(top + os.sep) or not os.path.isfile(path):
-            continue
-        rel = os.path.relpath(path, top).replace(os.sep, "/")
         base = rel.rsplit("/", 1)[-1].lower()
         if (not base.endswith(".md") or base == "readme.md" or PRUNE & set(rel.split("/")) or
                 rel.startswith((STATE_DIR + "/", RULES_DIR + "/")) or read_text(path).startswith(REPORT_START)):
