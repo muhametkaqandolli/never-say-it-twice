@@ -228,7 +228,7 @@ def _parse(where, raw):
 
 
 def _pattern_parts(part):
-    return {k: v for k, v in (part or {}).items() if k != "since"}
+    return {k: v for k, v in part.items() if k != "since"} if isinstance(part, dict) else part
 
 
 class Index:

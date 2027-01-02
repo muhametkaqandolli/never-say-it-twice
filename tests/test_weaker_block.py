@@ -140,7 +140,10 @@ class Weakening(Case):
                         "git config alias.x '!echo `nsit retire r1 --reason x`'",
                         "sed '1e echo $(nsit retire r1 --reason x)' a.md",
                         "sed -e 's/.*/echo $(nsit retire r1 --reason x)/e' a.md",
-                        "sed 's|.*|echo `nsit retire r1 --reason x`|ge' a.md"):
+                        "sed 's|.*|echo `nsit retire r1 --reason x`|ge' a.md",
+                        "sed 's/.*/echo `nsit retire r1 --reason x`/eg' a.md",
+                        "sed 'e echo $(nsit retire r1 --reason x)' a.md",
+                        "git status && git -c alias.x='!echo $(nsit retire r1 --reason x)' x"):
             self.asks(command, permission_mode="bypassPermissions")
 
     def test_a_path_with_a_space(self):
@@ -153,6 +156,8 @@ class Weakening(Case):
         for command in ("git commit -m 'nsit retire r1 --reason x'", "echo 'nsit retire r1'", "grep -rn 'nsit retire' docs",
                         "sed -i 's/old/run `nsit retire r1 --reason x`/' docs/a.md",
                         "sed -i -e 's/old/run `nsit retire r1 --reason x`/g' docs/e.md",
+                        "sed -i 's/old/email me, then `nsit retire r1 --reason x`/' docs/empty.md",
+                        "sed -i 's/old/`nsit retire r1 --reason x`/' docs/a.md && git diff",
                         "gh api x -f body='Run $(nsit retire r1 --reason x)'"):
             self.assertIsNone(self.call(command)[0], command)
 
@@ -218,13 +223,15 @@ class StillRuns(Case):
 
     def test_an_odd_record_does_not_stop_the_others(self):
         rec = json.loads(self.p.read(RECORDS + "/" + self.p.real("r1") + ".json"))
-        for more in (dict(until="soon"), dict(until=["x"]), dict(scope="src"), dict(source="CLAUDE.md")):
+        for more in (dict(until="soon"), dict(until=["x"]), dict(scope="src"), dict(source="CLAUDE.md"),
+                     dict(enforce=["x"])):
             with self.subTest(**more):
                 self.p.write(RECORDS + "/other.json", json.dumps(dict(rec, **more)))
                 self.asks("nsit retire r1 --reason x")
-                if more.get("scope") != "src":  # there the rule check before this one fails already (task #314)
+                if not {"scope", "enforce"} & set(more):  # there the rule check before this one fails already (task #314)
                     self.asks("bash -c 'nsit retire r1 --reason x'")
                 self.runs("nsit add --rule 'Use tabs' --why 'the editor does'")
+                self.nsit("add", "--rule", "Use tabs %d" % len(str(more)), "--why", "x", "--force")  # and it works
 
     def test_a_rule_that_only_reminds(self):
         self.nsit("add", "--rule", "Never reset the database", "--why", "data", "--pattern", "supabase db reset", "--force")

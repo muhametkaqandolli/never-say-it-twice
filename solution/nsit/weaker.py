@@ -31,7 +31,7 @@ KEEP = ("add", "keep", "why", "adopt", "restore")
 OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*(?:.*?[/\\])?|(?:\S*[/\\])?)nsit(?:\.ps1)?\s+(?P<args>.*)", re.S | re.I)
 OPTIONS = re.compile(r"(?:--p[a-z]*(?:=\S+|\s+\S+)\s+)*")
 TAKES_TEXT = ("cd", "echo", "gh", "grep", "printf", "rg", "sed")  # not git: an alias runs its text
-SED_RUNS = re.compile(r"(?:\s|[^\w\s]|\d)[gIimpM\d]*e(?=[\s;}gIimpM]|$)")  # sed's own e: `1e date`, `s/a/b/e`
+SED_RUNS = re.compile(r"(?:[^\w\s]|\d)[gIimpM\d]*e[gIimpM\d]*(?=[\s;}]|$)|\se\s")  # sed's own e: `1e date`, `s/a/b/e`
 MAYBE = "It may take the block off a rule (this form of the call can't be checked first)."
 NO_ANSWER = ("If nobody is there to answer, the rule keeps blocking: don't look for another way, do the task the way the "
              "rule says and tell the person what it held back.")
@@ -129,7 +129,8 @@ def _only_text(command, tool, parts):
         return False
     rest = own.QUOTED[tool].sub(lambda m: "x" if m.group(0)[0] in "$'" else m.group(0), own._as_read(command, tool))
     programs = shell.commands_of(rest, tool)
-    return bool(programs) and "nsit" not in rest.lower() and all(p.split(" ", 1)[0] in TAKES_TEXT for p in programs) \
+    takes = TAKES_TEXT + (() if any(p.startswith("git ") and "nsit" in p.lower() for p in parts) else ("git",))
+    return bool(programs) and "nsit" not in rest.lower() and all(p.split(" ", 1)[0] in takes for p in programs) \
         and not any(p.startswith("sed ") and SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in parts)
 
 
