@@ -22,12 +22,10 @@ def _safe(session_id):
 
 
 def read_json(path):
-    raw = read_text(path)
-    if not raw.strip():
-        return {}
     try:
-        data = json.loads(raw)
-    except ValueError:
+        raw = read_text(path)
+        data = json.loads(raw) if raw.strip() else {}
+    except (OSError, ValueError):  # what can't be read counts as nothing noted yet
         return {}
     return data if isinstance(data, dict) else {}
 

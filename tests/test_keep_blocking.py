@@ -219,6 +219,14 @@ class KeepBlocking(unittest.TestCase):
             self.assertTrue(hooks._broken_note(self.p.root, "s", {"x.json": "odd"}, False))
         self.assertEqual(state.session(self.p.root, "s"), {"shown": ["r7"], "broken": ["x.json"]})
 
+    def test_session_state_that_cant_be_read(self):
+        from nsit import util
+        os.makedirs(self.p.path(STATE + "/.state/sessions/%s.json" % util.session_key("s1")))
+        self.break_record("r2")
+        out = self.bash("git push --force")
+        self.assertEqual(self.decision(out), "deny")
+        self.assertIn("r2.json", out["systemMessage"])
+
     def test_a_state_folder_that_is_a_file(self):
         import shutil
         shutil.rmtree(self.p.path(STATE + "/.state"), ignore_errors=True)
