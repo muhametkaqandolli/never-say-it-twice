@@ -13,7 +13,7 @@ import re
 
 from .shell import (OPERATORS, SHELL_TOOLS, SHELLS, _redirect_targets, _script, _unwrapped, lines, split,
                     substitutions, unescaped)
-from .util import one_line, project_path
+from .util import native, one_line, project_path
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
 # Programs that only look, print, or take a path as history: naming an old path there is no use of it.
@@ -80,7 +80,7 @@ def _uses(root, tool, tool_input, cwd):
     for words in _commands(str(ti.get("command") or ""), tool):
         program = os.path.basename(words[0]).lower()
         if program in ("cd", "pushd", "set-location", "sl") and len(words) > 1:
-            base = os.path.join(root, base, words[1])
+            base = os.path.join(root, base, native(words[1]))
             continue
         run = RUNNER.match(" ".join(words))
         if run:

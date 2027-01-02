@@ -26,7 +26,7 @@ from .enforce import subject, tool_matches
 from .own import only_nsit
 from .shell import SHELL_TOOLS, matches
 from .state import STATE, _path, _safe, read_json, write_json
-from .util import expand_braces, locked, now_iso, project_path
+from .util import expand_braces, locked, now_iso, project_text
 
 FIRED = STATE + "/fired.json"
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -138,18 +138,19 @@ def _strip_dot(path):
 
 
 def _rel(path, root):
-    p = _strip_dot(path)
-    found = project_path(root, p)
-    if found in (None, "."):
-        return p.replace(os.sep, "/")
-    return found + "/" if p.endswith(("/", os.sep)) else found  # `src/` can only be a folder
+    return project_text(root, _strip_dot(path))
 
 
-def _both(here, paths):
+def _both(here, paths, root):
     """Each path as a project path, and as one from the subfolder the call runs in. Which one is meant isn't always
     plain (`cd .. && cat x`, `git show HEAD:x`, a whole path), and these calls only bring up a note."""
-    return paths + [posixpath.normpath(posixpath.join(here, p)) for p in paths if here and p and not p.startswith("/")
-                    and not os.path.isabs(p)]
+    found = [_rel(p, root) for p in paths]
+    for p, rel in zip(paths, found):
+        p = _strip_dot(p).replace(os.sep, "/")
+        p = p if p.startswith("../") else rel  # `../shop/x` is from here, also when the project folder is called shop
+        if here and p and not p.startswith("/") and not os.path.isabs(p):
+            found.append(posixpath.normpath(posixpath.join(here, p)))
+    return found
 
 
 def _paths_in(tool, tool_input, root, here=""):
@@ -160,8 +161,7 @@ def _paths_in(tool, tool_input, root, here=""):
         p = subject(tool, ti, root)
         return [p] if p else []
     if tool in ("Glob", "Grep", "LS"):
-        return _both(here, [_rel(v, root) for v in (ti.get("path"), ti.get("pattern"), ti.get("glob"))
-                            if isinstance(v, str) and v])
+        return _both(here, [v for v in (ti.get("path"), ti.get("pattern"), ti.get("glob")) if isinstance(v, str) and v], root)
     if tool in SHELL_TOOLS:
         command = subject(tool, ti, root)  # an nsit call's quoted values are blanked: they name no folder
         if only_nsit(command, tool):
@@ -172,7 +172,7 @@ def _paths_in(tool, tool_input, root, here=""):
         # A bare folder name is a path too (`grep -rn ... src`), when the project has that folder.
         named += [t for t in re.findall(r"(?<![\w/.=-])([A-Za-z_][\w.-]*)(?![\w/=-])", command)
                   if t not in named and any(os.path.isdir(os.path.join(root, d, t)) for d in ("", here))]
-        return _both(here, [_rel(t, root) for t in named])
+        return _both(here, named, root)
     return []
 
 

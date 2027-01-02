@@ -16,7 +16,7 @@ from . import rules as R
 from . import shell
 from .guard_script import SAYS_RULES
 from .own import around_nsit, only_nsit
-from .util import locked, now_iso, one_line, project_path, read_text
+from .util import locked, now_iso, one_line, project_text, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
@@ -118,8 +118,7 @@ def subject(tool, tool_input, root):
         return around_nsit(str(ti.get("command") or ""), tool)
     path = ti.get("file_path") or ti.get("notebook_path") or ti.get("path")
     if path:
-        found = project_path(root, str(path))
-        return str(path).replace(os.sep, "/") if found in (None, ".") else found
+        return project_text(root, str(path))
     return " ".join(str(v) for v in ti.values() if isinstance(v, (str, int, float)))
 
 

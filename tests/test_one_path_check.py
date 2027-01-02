@@ -94,6 +94,7 @@ class OnePathCheck(unittest.TestCase):
                 return str(path)
             return real(path, **how)
         with unittest.mock.patch("os.path.realpath", realpath):
+            util.project_path(self.root, "a.ts", "//host.invalid/share")
             for path in ("//host.invalid/share/a.ts", "\\\\host.invalid\\share\\a.ts"):
                 self.assertIsNone(util.project_path(self.root, path))
                 self.assertIsNone(util.real_rel(self.root, path))
@@ -104,6 +105,31 @@ class OnePathCheck(unittest.TestCase):
     def test_a_folder_named_with_a_slash_stays_a_folder(self):
         self.assertEqual(triggers._rel(os.path.join(self.root, "src") + "/", self.root), "src/")
         self.assertEqual(triggers._rel("./src/", self.root), "src/")
+
+    def test_a_block_on_a_value_as_it_came_still_holds(self):
+        """A rule for any tool may ask for the slash of a folder, or for an address that is no path here."""
+        for pattern, path in (("^secrets/", "secrets/"), ("^secrets/", "./secrets/"), ("s3://private", "s3://private/x"),
+                              ("^secrets/", os.path.join(self.root, "secrets") + "/")):
+            with self.subTest(path):
+                self.assertRegex(enforce.subject("Grep", {"path": path}, self.root), pattern)
+        code, out, err = self.p.run("add", "--rule", "Ask before you look in secrets", "--why", "they are private", "--tool", "*",
+                                    "--pattern", "^secrets/", "--block-first")
+        self.assertEqual(code, 0, out + err)
+        out = self.p.hook("PreToolUse", tool_name="Grep", session_id="s", tool_input={"pattern": "x", "path": "secrets/"})
+        self.assertEqual(((out or {}).get("hookSpecificOutput") or {}).get("permissionDecision"), "deny")
+
+    def test_from_a_subfolder_beside_one_named_like_the_project(self):
+        name = os.path.basename(self.root)
+        got = triggers._paths_in("Bash", {"command": "cat ../%s/src/a.ts" % name}, self.root, "packages/api")
+        self.assertIn("packages/%s/src/a.ts" % name, got)
+
+    @unittest.skipUnless(os.name == "nt", "only Windows has drive letters")
+    def test_cd_to_the_drive_as_git_bash_spells_it(self):
+        drive, rest = os.path.splitdrive(self.root)
+        top = "/" + drive[0].lower() + rest.replace(os.sep, "/")
+        paths, scripts = moved._uses(self.root, "Bash", {"command": "cd %s && node %s && npm run old" % (top, FILE)}, self.root)
+        self.assertIn(FILE, paths)
+        self.assertEqual(scripts, [("script", "old", "")])
 
     def test_odd_values(self):
         for path in ("a\0b", "", "."):

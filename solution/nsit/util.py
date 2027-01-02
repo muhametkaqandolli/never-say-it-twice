@@ -100,12 +100,15 @@ class Outside(ValueError):
 GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
 
 
-def _whole(root, path):
+def native(path):
+    """A path as Windows knows it: Git Bash's /c/shop is C:/shop. Elsewhere it stays as it is."""
+    return GIT_BASH_DRIVE.sub(r"\1:/", path) if os.name == "nt" else path
+
+
+def _whole(root, path, base=""):
     """A path in full; a relative one is taken from root. None when Windows would have to ask another machine for it
     (`//host/share`, also what is left of a URL): that is slow and signs in there, and it isn't in the project."""
-    if os.name == "nt":
-        path = GIT_BASH_DRIVE.sub(r"\1:/", path)  # /c/shop is C:\shop
-    full = os.path.join(root, path)  # `link/..` stays: only realpath knows where that is
+    full = os.path.join(root, base, native(path))  # `link/..` stays: only realpath knows where that is
     drive = os.path.splitdrive(os.path.abspath(full))[0]
     if os.name == "nt" and drive.startswith("\\\\") and os.path.normcase(drive) not in [
             os.path.normcase(os.path.splitdrive(top)[0]) for top in (os.path.abspath(root), os.path.realpath(root))]:
@@ -127,11 +130,20 @@ def project_path(root, path, base=None):
     spell the project folder another way (/tmp is /private/tmp on macOS). base: the folder a relative path is from.
     To judge what nsit itself writes, use real_rel."""
     try:
-        full = _whole(os.path.join(root, base or ""), path)
+        full = _whole(root, path, base or "")
         found = _under(os.path.abspath(root), os.path.abspath(full)) if full else None
     except (OSError, ValueError):  # a zero byte
         return None
     return real_rel(root, full) if full and not found else found
+
+
+def project_text(root, path):
+    """What a rule's pattern or glob is matched against: the project-relative path, or the value as it came when it is
+    outside or no path of this machine (`s3://bucket/x`). `src/` keeps its slash: a pattern may ask for it."""
+    found = project_path(root, path) if "://" not in path else None
+    if found in (None, "."):
+        return path.replace(os.sep, "/")
+    return found + "/" if path.endswith(("/", os.sep)) else found
 
 
 def real_rel(root, path):
