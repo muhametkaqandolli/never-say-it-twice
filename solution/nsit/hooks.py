@@ -12,7 +12,7 @@ import re
 import sys
 
 from .shell import SHELL_TOOLS, commands_of
-from .util import STATE_DIR, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
+from .util import STATE_DIR, below, has_rules, locked, now_iso, one_line, one_walk, project_root, session_key
 
 
 class _Lazy:
@@ -91,12 +91,11 @@ def session_start(data, root):
             sess = state.session(root, sid)
             sess["judged"] = {"keys": kept, "revision": index.revision, "asked": False}
             state.save_session(root, sid, sess, redactor)
-    left = _drafts_left(root, sid, redactor)
+    left = _drafts_left(root, sid, redactor, files, index)
     if left:
         notes.append(left[0])
         if left[1]:
             out["systemMessage"] = (out.get("systemMessage", "") + "\n" if out.get("systemMessage") else "") + left[1]
-        index = R.Index(root, files)  # a draft kept just now is a rule like the others
     items = _stale_for_session(root, sid, files, index, redactor)
     if items:
         notes.append(stale.note(items))
@@ -109,51 +108,25 @@ def session_start(data, root):
     return out
 
 
-def _drafts_left(root, sid, redactor):
-    """Decision 2: a draft an earlier session left open is kept if its words leave no doubt; otherwise it is asked
-    about once more, and dropped when it is left open again. Returns (note for Claude, message for the person)."""
+def _drafts_left(root, sid, redactor, files, index):
+    """A draft an earlier session left open is asked about once more, and dropped when a session that had a turn left it
+    open again. Nothing is kept here, however sure its words sound: they may come from an issue the person pasted.
+    Returns (note for Claude, message for the person), the message for drafts whose words say they last."""
     waiting = [d for d in draft.open_drafts(root) if d.get("session") != sid and d.get("asked_in") != sid]
     if not waiting:
         return None
-    kept, asked, dropped = [], [], []
-    for d in waiting:
-        if int(d.get("asked") or 0) >= 1:
-            dropped.append(d)
-        elif d.get("sure") and _keep_quietly(root, d["id"]):
-            kept.append((_keep_quietly.last, d["words"]))
-        else:
-            asked.append(d)
+    asked = [d for d in waiting if int(d.get("asked") or 0) < 1]
+    dropped = [d for d in waiting if int(d.get("asked") or 0) >= 1]
     if dropped:
-        from .util import locked
         with locked(root):
             for d in dropped:
                 draft.close(root, d["id"], redactor)
     if asked:
-        draft.mark_asked(root, [d["id"] for d in asked], sid, redactor)
-    note = draft.start_note(kept, asked, dropped)
-    said = ("never-say-it-twice: kept as rules from an earlier session: %s." % "; ".join(
-        '%s "%s"' % (rid, words[:100]) for rid, words in kept)) if kept else ""
-    return (redactor.text(note), redactor.text(said)) if note else None
-
-
-def _keep_quietly(root, did):
-    """`nsit keep <draft>` in this process, its output kept off the hook's own. False when it did not keep it (a
-    related rule exists: then Claude is asked instead). The id it was kept as is in `_keep_quietly.last`."""
-    code, said = _nsit_quietly(root, ["keep", did] + draft.block_flags(draft.get(root, did) or {}))
-    m = ADDED.search(said) if code == 0 else None
-    _keep_quietly.last = m.group(1) if m else None
-    return code == 0
-
-
-def _nsit_quietly(root, args):
-    """(exit code, output) of an `nsit` command run in this process, its output kept off the hook's own."""
-    import contextlib
-    import io
-    from . import cli
-    sink = io.StringIO()
-    with contextlib.redirect_stdout(sink), contextlib.redirect_stderr(sink):
-        code = cli.main(["--project", root] + list(args))
-    return code, sink.getvalue()
+        candidates = list(_candidates(root, files, index))
+        for d in asked:  # looked up again: the lines have moved or changed since the prompt
+            d["outdated"] = draft.outdated(d["words"], candidates)
+        draft.mark_asked(root, asked, sid, redactor)
+    return redactor.text(draft.start_note(asked, dropped)), redactor.text(draft.start_message(asked, dropped))
 
 
 # What the session-start pass reports, and Stop checks was seen to.
@@ -254,7 +227,7 @@ def user_prompt_submit(data, root):
     drafts = []
     if not found["correction"]:  # a correction is counted with `nsit break`, as before
         from .util import person
-        found_drafts = draft.find(prompt, root)
+        found_drafts = draft.find(prompt, root, here=below(root, os.environ.get("CLAUDE_PROJECT_DIR")))
         if found_drafts:
             candidates = list(_candidates(root, files, index))
             for d in found_drafts:
@@ -339,7 +312,7 @@ def pre_tool_use(data, root):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
         out = dict(out or {}, hookSpecificOutput=spec)
     elif command and mode != "plan" and spec.get("permissionDecision") != "deny" \
-            and own.own_call(command, root, data["tool_name"]):
+            and own.own_call(command, root, data["tool_name"], data.get("cwd")):
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="allow", permissionDecisionReason=own.REASON)
         out = dict(out or {}, hookSpecificOutput=spec)
     if command and spec.get("permissionDecision") != "deny":
@@ -394,7 +367,7 @@ def rules_before(data, root):
     reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
     files = P.Files(root)
     moment = triggers.for_tool(root, files, sid, tool, tool_input)
-    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input)
+    notes, holds = triggers.for_folder(root, files, sid, tool, tool_input, below(root, data.get("cwd")))
     if not (moment or notes or holds):
         return out
     redactor = Redactor(root)
@@ -434,7 +407,8 @@ def post_tool_use(data, root):
     seen = command if tool != "PowerShell" else "; ".join(commands_of(command, tool) or [command])
     may_end = tool in ("Write", "NotebookEdit") or bool(command and MAY_END.search(seen))
     if not may_end:
-        return _with_kept(root, made, "PostToolUse") if made else None
+        return {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": Redactor(root).text(made)}} \
+            if made else None
     redactor = Redactor(root)
     notes = [made] if made else []
     retired = ending.retire_ended_now(root, redactor)
@@ -450,61 +424,27 @@ def post_tool_use(data, root):
     out = {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": redactor.text("\n\n".join(notes))}}
     if retired:
         out["systemMessage"] = redactor.text(ending.retired_message(retired))
-    return _with_kept(root, None, "PostToolUse", out) if made else out
-
-
-def _with_kept(root, note, event, out=None):
-    """A hook's output with a rule the hooks kept: Claude is told in `note`, the person in a system message."""
-    out = out or {"hookSpecificOutput": {"hookEventName": event, "additionalContext": Redactor(root).text(note)}}
-    said = kept_message(root)
-    if said:
-        out["systemMessage"] = (out["systemMessage"] + " " if out.get("systemMessage") else "") + said["systemMessage"]
     return out
 
 
-ADDED = re.compile(r"^Added ([a-z0-9]+(?:-[a-z0-9]+)*)(?![\w-])", re.M)
-
-
 def _generated(data, root, sid):
-    """Job 4 with no failure: a tracked file a project script rewrote is generated; keep how it is made, for later
-    sessions (generated.py). The note for Claude, or None."""
+    """Job 4 with no failure: a tracked file changed while a project script ran, so it is probably generated
+    (generated.py). The note that offers Claude the rule, once a session for each file, or None. Nothing is kept here:
+    someone may have saved the file by hand meanwhile."""
     found = generated.written(root, data)
     if not found:
         return None
     command, files = found
     index = R.Index(root, P.Files(root))
-    before, kept = index.revision, []
-    for made, source in files:
-        if generated.covered(index, made):
-            continue
-        code, said = _nsit_quietly(root, generated.rule_args(made, source, command))
-        m = ADDED.search(said) if code == 0 else None
-        if m:
-            kept.append((m.group(1), made, source))
-    if not kept:
-        return None
-    _kept_by_hooks(root, sid, before, R.Index(root, P.Files(root)).revision, command)
-    return generated.note(command, kept)
-
-
-def _kept_by_hooks(root, sid, before, after, command):
-    """A rule the hooks kept is not one Claude kept. Stop compares the index revision to see whether a rule-like
-    prompt or a failure was seen to, so move those marks past it, except for a failure this command fixed: the
-    rule just kept is its lesson."""
-    redactor = Redactor(root)
     with locked(root):
         sess = state.session(root, sid)
-        for mark in (sess.get("pending"), sess.get("judged")):
-            if mark and mark.get("revision") == before:
-                mark["revision"] = after
-        later = sess.get("later") or []
-        for f in sess.get("failures") or []:
-            if f.get("revision") == before:
-                f["revision"] = after
-                if any(int(l.get("seq") or 0) > int(f.get("seq") or 0) and command in (l.get("command") or "")
-                       for l in later):
-                    f["asked"] = True
-        state.save_session(root, sid, sess, redactor)
+        offered = sess.get("generated") or []
+        files = [(made, source) for made, source in files if made not in offered and not generated.covered(index, made)]
+        if not files:
+            return None
+        sess["generated"] = offered + [made for made, _ in files]
+        state.save_session(root, sid, sess, Redactor(root))
+    return generated.note(command, files, data.get("tool_name"))
 
 
 def kept_message(root):
@@ -549,6 +489,7 @@ def stop(data, root):
     """Jobs 1, 2, 4 and 5: hold the turn open once if a rule-like prompt, a failure and its fix, or a stale or
     untidy instruction reported at session start was left as it was."""
     sid = data.get("session_id")
+    draft.had_a_turn(root, sid, Redactor)
     sess = state.session(root, sid)
     pending = sess.pop("pending", None)
     mine = (pending or {}).get("drafts") or []
@@ -556,7 +497,11 @@ def stop(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     revision = index.revision
-    found = failures.pairs(sess, revision)
+    found = []
+    for f, fixes in failures.pairs(sess, revision):
+        other = [fix for fix in fixes if not generated.says(index, fix)]
+        if other or not fixes:  # else a rule for a generated file already holds the one fix
+            found.append((f, other))
     if found:
         failures.mark_asked(sess)
     asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)
@@ -636,7 +581,7 @@ def main(argv, stdin=None, stdout=None):
     # A short hash of the id survives it and still tells sessions apart.
     data["session_id"] = session_key(data.get("session_id"))
     try:
-        root = project_root(os.environ.get("CLAUDE_PROJECT_DIR") or data.get("cwd") or None)
+        root = project_root()
         out = fn(data, root)
     except Exception as e:  # never break the session
         print("never-say-it-twice: the %s hook failed: %s" % (event, e), file=sys.stderr)

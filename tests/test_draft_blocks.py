@@ -6,6 +6,7 @@ as it stood, and the next session ran the reset when told to.
 """
 
 import re
+import shlex
 import unittest
 
 from tests.helpers import Project
@@ -139,9 +140,12 @@ class Kept(unittest.TestCase):
         self.assertTrue(self.denied("supabase db reset", "s2"))
         self.assertFalse(self.denied("supabase migration up", "s2"))
 
-    def test_a_draft_kept_at_the_next_start_blocks_too(self):
+    def test_the_command_at_the_next_start_blocks_too(self):
         self.p.hook("UserPromptSubmit", session_id="s1", prompt=SAID)
-        self.p.hook("SessionStart", session_id="s2", source="startup")
+        note = context(self.p.hook("SessionStart", session_id="s2", source="startup"))
+        self.assertFalse(self.denied("supabase db reset", "s2"))  # asked about, not kept by the hook
+        command = next(l for l in note.splitlines() if "nsit keep d1" in l).strip(" `")
+        self.p.run(*shlex.split(command.replace("<one plain sentence>", "Never run supabase db reset"))[1:])
         self.assertTrue(self.denied("supabase db reset", "s2"))
 
     def test_the_note_names_the_flag_when_no_command_was_found(self):

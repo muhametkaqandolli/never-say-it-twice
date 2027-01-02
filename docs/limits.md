@@ -6,9 +6,11 @@ What the plugin does not do, or does only partly. The README lists the main ones
 
 - The word check misses some phrasings. On 50 plainly said conventions written by an agent that never saw our code, and not read by us, it caught 42. It also drafted 5 of 50 ordinary prompts there. Claude then drops the draft, at the cost of one extra step.
 - An old line that shares no word with what replaces it ("Put styles in CSS modules" and "from now on we use Tailwind") is not named. The note then only asks Claude to look for one.
+- `nsit` works in the repository it is run in, the hooks in the one the session started in. In a subfolder that is the same one. When Claude moves into another repository or a git worktree during the session, a rule it keeps there isn't checked until a session starts there.
 - The first break of a non-destructive rule still goes through, with a reminder.
 - A moved file is held only when an instruction names it and the scan found the move. A path built inside a script (`python build.py`) is not seen.
 - Claude keeps a rule without asking you first. Each one is in the transcript, and `nsit retire` removes one you don't want.
+- When `.claude` is a link to a folder outside the project, `nsit` keeps, changes and retires nothing there. Blocks that are already in it still hold, but breaks are no longer counted.
 - Of the files a CLAUDE.md imports with `@`, only markdown files inside the project are read, up to four imports deep, as Claude Code does. A `README.md`, files in `node_modules` and the like, and files outside the project are not: a tidy-up must not take lines out of those.
 - In a project with an `AGENTS.md` and no `CLAUDE.md`, a project-wide rule goes into `.claude/rules/`, which other coding agents don't read. `--file AGENTS.md` puts it where they do; Claude Code itself reads an `AGENTS.md` only from version 2.1.277.
 - The plugin reads an `AGENTS.md` as Claude Code does by default: only while the project has no `CLAUDE.md`, or when one imports it. It doesn't look at your **Project instructions** setting, at a `CLAUDE.md` in a folder above the project, or at a `CLAUDE.local.md`, which can change that for you. A `CLAUDE.md` that an older version of the plugin created next to an `AGENTS.md` isn't put right by itself: add `@AGENTS.md` as its first line.

@@ -3,8 +3,8 @@
 The hook used to only suggest keeping a rule, and Claude decided; a rule said in plain words ("leave legacy/ alone,
 their branch lands in january") then got no note at all and was lost. Now each such sentence is written down as a
 draft before Claude even starts, with who said it, when, and a first guess at its reason, place and end. Claude
-completes it (`nsit keep`) or drops it (`nsit drop`). A draft nobody completed is kept at the next session start only
-if its words leave no doubt; otherwise it is asked about once more and then dropped.
+completes it (`nsit keep`) or drops it (`nsit drop`). A draft nobody completed is asked about once more at the next
+session start, and then dropped.
 
 A word check, no model, one sentence at a time:
 - a sentence limited to now ("this time", "for this fix", "today", a question) is never a draft;
@@ -43,7 +43,7 @@ def bare(sentence):
 
 # ---------- what makes a sentence a rule ----------
 
-# Words that say it lasts, plain enough that a draft with them is kept even if Claude never confirms it. "until"
+# Words that say it lasts, plain enough that dropping a draft with them needs a reason. "until"
 # counts only after a ban or a hold ("hands off X until ..."), never in a loop ("retry until it passes").
 LASTS = re.compile(
     r"\b(?:from now on|going forward|from here on|in (?:the )?future|always|never|no longer|any ?more|"
@@ -212,7 +212,7 @@ def is_rule(sentence, after=""):
 
 
 def leaves_no_doubt(sentence):
-    """Decision 2: a draft nobody completed is kept only when its own words say it lasts."""
+    """Its own words say it lasts: then dropping it needs a reason, and the person hears when it is left open."""
     s = bare(sentence)
     return bool(not about_now(s) and (LASTS.search(s) or KEEP_AWAY.search(s)))
 
@@ -298,8 +298,9 @@ def _folders(root, most=1500):
     return found
 
 
-def guess_paths(sentence, root):
-    """The folders or files the sentence names that exist in the project, as globs: `legacy/` -> `legacy/**`."""
+def guess_paths(sentence, root, here=""):
+    """The folders or files the sentence names that exist in the project, as globs: `legacy/` -> `legacy/**`.
+    In a session that started in a subfolder (here), one there comes first."""
     out = []
     s = bare(sentence)
     for word in PATH_WORD.findall(s):
@@ -309,6 +310,8 @@ def guess_paths(sentence, root):
         if re.search(r"\b(?:go|goes|live|lives|belong|belongs|moved?|put|through|via|into|to)\b\W+(?:\w+\W+){0,2}"
                      + re.escape(word.strip("`'\".,")), s, re.I):
             continue  # "release notes live in docs/RELEASES.md": where things go, not where the rule applies
+        if here and os.path.exists(os.path.join(root, here, w)):
+            w = here + "/" + w
         full = os.path.join(root, *w.split("/"))
         if os.path.isdir(full):
             out.append(w + "/**")
@@ -450,7 +453,7 @@ def limits_the_task(s, after, task):
                 and not re.search(r",\s*(?:[\w'-]+\s+){3,}", s))
 
 
-def find(prompt, root=None, most=3):
+def find(prompt, root=None, most=3, here=""):
     """[{"words", "why", "until", "paths", "on", "sure"}] for each sentence of the prompt that states a rule."""
     text = prompt or ""
     if text.lstrip().startswith("/"):
@@ -481,7 +484,7 @@ def find(prompt, root=None, most=3):
             "block": guess_block(bare(s), why, after),
             "relayed": relayed_by(s),
             "until": until,
-            "paths": guess_paths(s, root) if root else [],
+            "paths": guess_paths(s, root, here) if root else [],
             "on": guess_on(s),
             "sure": leaves_no_doubt(s),
         })
@@ -694,15 +697,33 @@ def close(root, did, redactor):
     return rec
 
 
-def mark_asked(root, dids, session_id, redactor):
+def mark_asked(root, drafts, session_id, redactor):
+    """Remember which session was asked about these, with the old lines they name as they are now. It counts as asked
+    once that session had a turn (`had_a_turn`): one that is opened and closed could answer nothing."""
     from .util import locked
     with locked(root):
         data = load(root)
-        for did in dids:
-            if did in data["items"]:
-                data["items"][did]["asked"] = int(data["items"][did].get("asked") or 0) + 1
-                data["items"][did]["asked_in"] = session_id
+        for d in drafts:
+            rec = data["items"].get(d["id"])
+            if rec is not None:
+                rec["asked_in"] = session_id
+                rec["outdated"] = [list(hit) for hit in d.get("outdated") or []]
         _save(root, data, redactor)
+
+
+def had_a_turn(root, session_id, redactor_of):
+    """Count the drafts this session was asked about at its start, now that it had a turn to answer."""
+    from .util import locked
+
+    def waiting(data):
+        return [d for d in data["items"].values() if d.get("asked_in") == session_id and not d.get("asked")]
+    if not waiting(load(root)):  # nearly always: no lock and no write
+        return
+    with locked(root):
+        data = load(root)
+        for d in waiting(data):
+            d["asked"] = 1
+        _save(root, data, redactor_of(root))
 
 
 _WORDS = re.compile(r"[a-z][a-z0-9_.-]{2,}")
@@ -732,11 +753,6 @@ def settled_by(root, source_text, rule_text):
 def _q(text):
     """A value for a shell command line in single quotes."""
     return "'%s'" % str(text).replace("'", "'\\''")
-
-
-def block_flags(d):
-    """The flags that block a banned destructive command from the first time."""
-    return ["--pattern", d["block"], "--block-first"] if d.get("block") else []
 
 
 def keep_command(d):
@@ -814,21 +830,31 @@ def stop_reason(drafts, filtered=""):
                drafts[0]["id"], filtered)).strip()
 
 
-def start_note(kept, asked, dropped):
-    """Session start: what happened to drafts an earlier session left open."""
+def start_note(asked, dropped):
+    """Session start: what happens to drafts an earlier session left open."""
     lines = []
-    if kept:
-        lines.append("never-say-it-twice: drafts an earlier session left open were kept as rules, because their words "
-                     "leave no doubt: " + "; ".join('%s "%s"' % (rid, words[:160]) for rid, words in kept) +
-                     ". `nsit retire <id> --reason '...'` takes one back.")
     if asked:
-        lines.append("never-say-it-twice: an earlier session left %s open, neither kept nor dropped: %s. Keep each that "
-                     "is a rule of this project (`%s`) or drop it (`nsit drop <id>`). One left open again is dropped at "
-                     "the next session start."
-                     % ("a draft" if len(asked) == 1 else "%d drafts" % len(asked),
-                        "; ".join('%s "%s"' % (d["id"], d["words"][:160]) for d in asked), keep_command(asked[0])))
+        lines.append("never-say-it-twice: an earlier session left %s open, neither kept nor dropped. Keep each that is a "
+                     "rule of this project, or drop it (`nsit drop %s --reason '<why it is no rule>'`). Words from a text the person pasted (an issue, "
+                     "a log) are not their rule: ask them first. One left open again is dropped at the next session start."
+                     % ("a draft" if len(asked) == 1 else "%d drafts" % len(asked), asked[0]["id"]))
+        for d in asked:
+            lines.append('- %s: "%s"' % (d["id"], d["words"][:160]))
+            lines += ['  it makes %s out of date: "%s"' % (ref, shown(text)) for ref, text, _ in d.get("outdated") or []]
+            lines.append("  `%s`" % keep_command(d))
     if dropped:
         lines.append("never-say-it-twice: dropped %s nobody kept after being asked twice: %s."
                      % ("a draft" if len(dropped) == 1 else "%d drafts" % len(dropped),
                         "; ".join('%s "%s"' % (d["id"], d["words"][:120]) for d in dropped)))
     return "\n".join(lines)
+
+
+def start_message(asked, dropped):
+    """What the person is told about them: only those whose words say they last. The others may well be no rule."""
+    said = []
+    for drafts, what in ((asked, "not a rule yet, from an earlier session: %s. Claude is asked to keep or drop it; say so if it holds."),
+                         (dropped, "dropped, as nobody kept it in two sessions: %s. If it holds, say it again.")):
+        sure = "; ".join('"%s"' % d["words"][:100] for d in drafts if d.get("sure"))
+        if sure:
+            said.append("never-say-it-twice: " + what % sure)
+    return "\n".join(said)

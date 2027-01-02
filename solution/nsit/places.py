@@ -18,8 +18,8 @@ import re
 
 from . import rules as R
 from .capture import shorten_pastes
-from .util import (RULES_DIR, STATE_DIR, NotUtf8, atomic_write, changed, git, is_utf8, now_iso, one_line, once_a_run, person,
-                   read_text, remove_file, sentence, slugify, through_link, walk)
+from .util import (RULES_DIR, STATE_DIR, NotUtf8, Outside, atomic_write, changed, git, is_utf8, now_iso, one_line,
+                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -84,20 +84,32 @@ class Files:
     def delete(self, relpath):
         self.pending[relpath] = None
 
+    def inside(self, relpath):
+        """False when the file is really outside the project: behind a link, or a path that climbs out. In the
+        plugin's own two folders a link to another place in the project counts too: the files there aren't its own."""
+        real = real_rel(self.root, self._abs(relpath))
+        if real is None or not relpath.startswith((STATE_DIR + "/", RULES_DIR + "/")):
+            return real is not None
+        own = relpath[relpath.index("/never-say-it-twice/"):]
+        return os.path.normcase("/" + real).endswith(os.path.normcase(own))
+
     def writable(self, relpath):
-        """False when writing the file would damage it, because it isn't saved as UTF-8."""
-        return is_utf8(self._abs(relpath))
+        """False when the file is outside the project, or isn't saved as UTF-8, so writing it would damage it."""
+        return self.inside(relpath) and is_utf8(self._abs(relpath))
 
     def require(self, relpath):
         """Raise when the file can't be written."""
+        if not self.inside(relpath):
+            raise Outside("%s is a link, or outside this project once links are followed, so nsit doesn't write to it. "
+                          "Nothing was changed." % relpath)
         if not self.writable(relpath):
             raise NotUtf8("%s is not saved as UTF-8, so writing to it would damage its text. Nothing was changed. "
                           "Ask the person to save it as UTF-8, then run this again." % relpath)
 
     def check(self):
-        """Raise, before anything is written, when a pending write would damage a file."""
+        """Raise, before anything is written, when a pending write would damage a file or land outside the project."""
         for relpath, text in self.pending.items():
-            if text is not None:
+            if text is not None or not self.inside(relpath):
                 self.require(relpath)
 
     def commit(self):
@@ -249,11 +261,13 @@ def store_body(rec):
 # ---------- finding things ----------
 
 def claude_md_target(files):
-    """The CLAUDE.md for project-wide rules, or None when creating one would switch off an AGENTS.md: Claude Code
-    reads those, in subfolders too, only while the project has no CLAUDE.md."""
+    """The CLAUDE.md for project-wide rules, or None when it is a link to a file outside the project, or when creating
+    one would switch off an AGENTS.md: Claude Code reads those, in subfolders too, only while the project has no
+    CLAUDE.md."""
     for cand in ("CLAUDE.md", ".claude/CLAUDE.md"):
-        if files.exists(cand):
-            return cand
+        outside = not files.inside(cand)
+        if files.exists(cand) or outside and os.path.islink(os.path.join(files.root, cand)):  # its target may be missing here
+            return None if outside else cand
     return None if any(os.path.basename(f) == "AGENTS.md" for f in _claude_mds(files.root)) else "CLAUDE.md"
 
 
@@ -412,6 +426,18 @@ def instruction_files(root):
     reads that instead), the markdown files in the project that it imports (`@AGENTS.md`), and .claude/rules/."""
     found = list(loaded_for(root))
     return found + [f for f in _rules_files(root) if f not in found]
+
+
+def is_instruction_file(root, path):
+    """True for a file Claude Code loads as instructions, judged by what it really is after links are followed, or one
+    that will be when it is created: a CLAUDE.md, an AGENTS.md, a file in .claude/rules/, or one a CLAUDE.md imports.
+    Without root, only the name is known."""
+    rel = real_rel(root, path) if root else os.path.normpath(path).replace(os.sep, "/")
+    if rel is None:
+        return False
+    if rel.startswith(".claude/rules/") or os.path.basename(rel) in CLAUDE_MDS + ("AGENTS.md",):
+        return not PRUNE & set(rel.split("/"))
+    return bool(root) and rel in [real_rel(root, f) for f in instruction_files(root)]
 
 
 def _claude_mds(root):

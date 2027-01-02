@@ -10,7 +10,7 @@ Everything the plugin keeps is inside your project.
 
 | Path | What it holds | Commit it? |
 |---|---|---|
-| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link. A `CLAUDE.md` that `--file` creates next to an `AGENTS.md` starts by importing it | yes |
+| `CLAUDE.md` (or the file given with `--file`) | project-wide rules, under `## Agreed rules`, each with a comment under it. A `CLAUDE.md` that is a link to a file in the project (often `AGENTS.md`) is written through, and stays a link. One that links to a file outside the project is left alone, and the rule goes to `.claude/rules/never-say-it-twice/`. A `CLAUDE.md` that `--file` creates next to an `AGENTS.md` starts by importing it | yes |
 | `.claude/rules/never-say-it-twice/<id>.md` | folder rules, with `paths:`. In a project that has an `AGENTS.md` and no `CLAUDE.md`, project-wide rules too, without `paths:`, so every session loads them: a new `CLAUDE.md` would stop Claude Code reading the `AGENTS.md` | yes |
 | `.claude/never-say-it-twice/store/<id>.md` | task and moment rules | yes |
 | `.claude/never-say-it-twice/records/<id>.json` | one file per rule: all its fields, where it lives and its breaks (how often it came up is per machine, in `.state/`). There is no shared index, so rules kept on two branches merge without a conflict | yes |
@@ -67,11 +67,11 @@ If your project's `.gitignore` ignores `.claude/`, folder rules, store rules and
 
 | Event | What it does |
 |---|---|
-| SessionStart | converts a project kept with the old shared index; keeps or asks again about drafts an earlier session left open; retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
+| SessionStart | converts a project kept with the old shared index; asks again about drafts an earlier session left open, and drops those that a session with at least one turn left open again; retires rules whose end came; shows ends in words next to new commits; shows stale lines, contradictions, duplicates and other tidy findings; counts the session; deletes an earlier session's prompt |
 | SessionEnd | deletes the session's last prompt |
 | UserPromptSubmit | saves a rule-like prompt as a draft and asks Claude to keep or drop it; when the prompt changes how something is done, the old lines it may replace; task rules whose words the prompt uses, and moment rules whose command it asks for |
 | PreToolUse | holds the first use of a path or script that an instruction names and that moved or was deleted; lets the plugin's own plain `nsit` call run without a prompt, refuses one chained to other commands, and asks you before one that weakens a rule that blocks; blocks a rule's repeat break (or a first break of a destructive rule); reminds on a first break; brings up moment rules for the call and folder rules for the paths it looks at; holds the first call of a moment rule, or a write to a folder before its rule was shown |
-| PostToolUse | after an `nsit` call, shows you what it changed; saves a failure a chain hid behind exit code 0; remembers commands that worked after a failure; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
+| PostToolUse | after an `nsit` call, shows you what it changed; saves a failure a chain hid behind exit code 0; remembers commands that worked after a failure; offers a rule for a file a project script rewrote; after a merge, pull, tag, move or write, retires rules whose end came; after a move, delete, merge or pull, re-runs the staleness scan |
 | PostToolUseFailure | saves a failed Bash command; notes when it keeps failing across sessions |
 | Stop | holds the turn once when something should have been kept or fixed: a rule-like prompt, a failure that found its fix, a command that keeps failing, a stale line, a contradiction or duplicate |
 
@@ -79,7 +79,9 @@ Stop holds at most once per turn: on the second Stop, Claude Code tells the hook
 
 ## The `nsit` command
 
-Claude runs these. You can too, from the project folder. `nsit --dry-run <command> ...` shows a change without writing it.
+Claude runs these. You can too, from anywhere in the project. `nsit --dry-run <command> ...` shows a change without writing it.
+
+The project is the git repository around the folder you are in, for `nsit` and the hooks alike: a session started in `packages/api` uses the rules at the top of the repository. In a subfolder, `--paths 'src/**'` means the files there when only that folder has a `src/`. When the top has one too, `nsit` asks which: `./src/**` is the one in this folder. Outside git, the project is the folder itself. `--project <folder>` names another one.
 
 | Command | What it does |
 |---|---|

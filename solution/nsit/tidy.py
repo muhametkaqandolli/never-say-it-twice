@@ -171,6 +171,12 @@ def _left_on_purpose(index, a, b):
     return False
 
 
+def _made_apart(index, a, b):
+    """Two rules that each say how another file is generated."""
+    made = [R.made_file(index.get(line[0])) if line[3] == "kept" else None for line in (a, b)]
+    return None not in made and made[0] != made[1]
+
+
 def _q(text):
     return "'%s'" % str(text).replace("'", "'\\''")
 
@@ -195,7 +201,8 @@ def scan(root, files, index, everything=True):
             if len(clashes) < CLASHES:
                 clashes.append(((S.overlap(toks[i], toks[j]), len(_words(a[1]) & _words(b[1]))), a, b, clash))
         elif (len(dups) < PER_KIND and not {a[0], b[0]} & steps and S.overlap(toks[i], toks[j]) >= S.DUPLICATE_SCORE
-              and not S.distinct_commands(a[1], b[1]) and not _left_on_purpose(index, a, b)):
+              and not S.distinct_commands(a[1], b[1]) and not _left_on_purpose(index, a, b)
+              and not _made_apart(index, a, b)):
             keep, drop = _keep_first(root, index, a, b)
             if not {keep[0], drop[0]} & dropped:  # three copies: retiring one copy at a time, each named once
                 dropped.add(drop[0])
