@@ -12,7 +12,7 @@ themselves. One that rules out only some changes ("not without a test", "don't c
 import os
 import re
 
-from .util import now_iso
+from .util import now_iso, project_path
 
 EDIT_TOOLS = ("Edit", "Write", "MultiEdit", "NotebookEdit")
 
@@ -205,31 +205,20 @@ def apply(rec, root):
     return found
 
 
-def inside(root, path, cwd=None):
-    """A path as a project-relative one, or None when it is outside."""
-    full = path if os.path.isabs(path) else os.path.join(cwd or root, path)
-    for norm in (os.path.abspath, os.path.realpath):
-        rel = os.path.relpath(norm(full), norm(root)) if os.path.splitdrive(norm(full))[0].lower() == os.path.splitdrive(norm(root))[0].lower() else ".."
-        rel = rel.replace(os.sep, "/")
-        if rel != ".." and not rel.startswith("../"):
-            return rel
-    return None
-
-
 def breaks(rec, root, tool, subject, cwd=None):
     """What this call changes among the files the rule leaves alone, or None."""
     found = of(rec, root)
     if not found:
         return None
     if tool in EDIT_TOOLS:
-        rel = inside(root, subject) if subject else None
+        rel = project_path(root, subject) if subject else None
         return rel if rel and re.search(found["pattern"], rel) else None
     from . import shell
     if tool not in shell.SHELL_TOOLS:
         return None
     bases = [re.split(r"[*?\[{]", g[2:] if g.startswith("./") else g)[0].rstrip("/") for g in found["globs"]]
     for path, whole in shell.writes(subject, tool):
-        rel = inside(root, path, cwd)
+        rel = project_path(root, path, cwd)
         if rel is None:
             continue
         if re.search(found["pattern"], rel) or re.search(found["pattern"], rel + "/"):
