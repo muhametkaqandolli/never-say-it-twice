@@ -26,7 +26,7 @@ from .enforce import subject, tool_matches
 from .own import only_nsit
 from .shell import SHELL_TOOLS, matches
 from .state import STATE, _path, _safe, read_json, write_json
-from .util import expand_braces, locked, now_iso
+from .util import expand_braces, locked, now_iso, project_path
 
 FIRED = STATE + "/fired.json"
 WRITE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
@@ -139,12 +139,10 @@ def _strip_dot(path):
 
 def _rel(path, root):
     p = _strip_dot(path)
-    try:
-        if os.path.isabs(p) and os.path.abspath(p).startswith(os.path.abspath(root) + os.sep):
-            p = os.path.relpath(p, root)
-    except ValueError:
-        pass
-    return p.replace(os.sep, "/")
+    found = project_path(root, p)
+    if found in (None, "."):
+        return p.replace(os.sep, "/")
+    return found + "/" if p.endswith(("/", os.sep)) else found  # `src/` can only be a folder
 
 
 def _both(here, paths):

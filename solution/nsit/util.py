@@ -84,12 +84,8 @@ def _repo_top(folder):
 
 def below(root, folder):
     """The folder as a project-relative path ("packages/api"), or "" for the project folder itself and any outside."""
-    if not folder:
-        return ""
-    top, real = os.path.realpath(root), os.path.realpath(folder)
-    if not os.path.normcase(real).startswith(os.path.normcase(top).rstrip(os.sep) + os.sep):
-        return ""
-    return os.path.relpath(real, top).replace(os.sep, "/")
+    found = real_rel(root, folder) if folder else None
+    return "" if found in (None, ".") else found
 
 
 def person(root):
@@ -97,40 +93,68 @@ def person(root):
     return git(["config", "user.name"], root) or "the user"
 
 
-def rel(root, path):
-    """A project-relative path with forward slashes."""
-    return os.path.relpath(os.path.abspath(path), root).replace(os.sep, "/")
-
-
 class Outside(ValueError):
     """A path that is really outside the project: nsit writes nothing there."""
+
+
+GIT_BASH_DRIVE = re.compile(r"^/([A-Za-z])(?=/|$)")
+
+
+def _whole(root, path):
+    """A path in full; a relative one is taken from root. None when Windows would have to ask another machine for it
+    (`//host/share`, also what is left of a URL): that is slow and signs in there, and it isn't in the project."""
+    if os.name == "nt":
+        path = GIT_BASH_DRIVE.sub(r"\1:/", path)  # /c/shop is C:\shop
+    full = os.path.join(root, path)  # `link/..` stays: only realpath knows where that is
+    drive = os.path.splitdrive(os.path.abspath(full))[0]
+    if os.name == "nt" and drive.startswith("\\\\") and os.path.normcase(drive) not in [
+            os.path.normcase(os.path.splitdrive(top)[0]) for top in (os.path.abspath(root), os.path.realpath(root))]:
+        return None
+    return full
+
+
+def _under(top, full):
+    """full as a path under top ("." for top itself), or None. Letters' case counts only where the system says so."""
+    a, b = os.path.normcase(top), os.path.normcase(full)
+    if a != b and not b.startswith(a.rstrip(os.sep) + os.sep):
+        return None
+    return os.path.relpath(full, top).replace(os.sep, "/")
+
+
+def project_path(root, path, base=None):
+    """The project-relative path someone means ("." for the project itself), or None when it is outside: the one check
+    for a path in a tool call. As it is written, and only when that is outside, as where it really is: the session may
+    spell the project folder another way (/tmp is /private/tmp on macOS). base: the folder a relative path is from.
+    To judge what nsit itself writes, use real_rel."""
+    try:
+        full = _whole(os.path.join(root, base or ""), path)
+        found = _under(os.path.abspath(root), os.path.abspath(full)) if full else None
+    except (OSError, ValueError):  # a zero byte
+        return None
+    return real_rel(root, full) if full and not found else found
 
 
 def real_rel(root, path):
     """Where a path really is, after links are followed, relative to the project ("." for the project itself), or
     None when that is outside it. A relative path is taken from the project; the file need not exist."""
     try:
-        top, real = os.path.realpath(root), os.path.realpath(os.path.join(root, path))
+        full = _whole(root, path)
+        if full is None:
+            return None
+        top, real = os.path.realpath(root), os.path.realpath(full)
         if not os.path.exists(real):  # Windows follows a link to a missing file, but not the links in that file's own path
             real = os.path.realpath(real)
+        return _under(top, real)
     except (OSError, ValueError):  # a zero byte, or links that go round in a circle
         return None
-    a, b = os.path.normcase(top), os.path.normcase(real)
-    if a != b and not b.startswith(a.rstrip(os.sep) + os.sep):
-        return None
-    return os.path.relpath(real, top).replace(os.sep, "/")
 
 
 def through_link(root, relpath):
     """The file a project path really is: CLAUDE.md -> AGENTS.md gives AGENTS.md. Only a link that stays
     inside the project is followed, so a write never lands in a file another project shares."""
     path = os.path.join(root, *relpath.split("/"))
-    if not os.path.islink(path):
-        return relpath
-    real, top = os.path.realpath(path), os.path.realpath(root)
-    if real.startswith(top + os.sep) and os.path.isfile(real):
-        return os.path.relpath(real, top).replace(os.sep, "/")
-    return relpath
+    real = real_rel(root, relpath) if os.path.islink(path) else None
+    return real if real and os.path.isfile(path) else relpath
 
 
 _listings = None  # {folder: its listing} and what once_a_run() keeps, only inside one_walk()

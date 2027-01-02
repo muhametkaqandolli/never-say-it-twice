@@ -367,16 +367,12 @@ def _imported(root, by, target):
     people and a dependency's file by others: a tidy-up must not take lines out of those."""
     if target.startswith("~") or "\0" in target:  # a zero byte: the file isn't UTF-8
         return None
-    top, target = os.path.realpath(root), target.split("#")[0]
-    inside = tuple(os.path.normcase(t) + os.sep for t in (os.path.abspath(root), top))
+    target = target.split("#")[0]
     for name in (target, target.rstrip(".,;:!?)")):
-        path = os.path.abspath(os.path.join(root, os.path.dirname(by), name))
-        if not os.path.normcase(path).startswith(inside):  # before the disk is asked: it may be another machine's
+        rel = real_rel(root, os.path.join(os.path.dirname(by), name))
+        path = os.path.join(root, *(rel or ".").split("/"))
+        if not os.path.isfile(path):
             continue
-        path = os.path.realpath(path)
-        if not path.startswith(top + os.sep) or not os.path.isfile(path):
-            continue
-        rel = os.path.relpath(path, top).replace(os.sep, "/")
         base = rel.rsplit("/", 1)[-1].lower()
         if (not base.endswith(".md") or base == "readme.md" or PRUNE & set(rel.split("/")) or
                 rel.startswith((STATE_DIR + "/", RULES_DIR + "/")) or read_text(path).startswith(REPORT_START)):

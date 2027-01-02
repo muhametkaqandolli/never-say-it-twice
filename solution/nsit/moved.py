@@ -13,7 +13,7 @@ import re
 
 from .shell import (OPERATORS, SHELL_TOOLS, SHELLS, _redirect_targets, _script, _unwrapped, lines, split,
                     substitutions, unescaped)
-from .util import one_line
+from .util import one_line, project_path
 
 FILE_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit", "Read"}
 # Programs that only look, print, or take a path as history: naming an old path there is no use of it.
@@ -63,12 +63,9 @@ def _commands(text, tool, depth=0, bodies=None):
 
 
 def _inside(root, base, path):
-    """A path as a project-relative one, or None when it is outside."""
-    full = os.path.abspath(path if os.path.isabs(path) else os.path.join(root, base, path))
-    top = os.path.abspath(root)
-    if not os.path.normcase(full).startswith(os.path.normcase(top) + os.sep):
-        return None
-    return full[len(top) + 1:].replace(os.sep, "/")
+    """A path as a project-relative one, or None when it is outside or the project itself."""
+    found = project_path(root, path, base)
+    return None if found == "." else found
 
 
 def _uses(root, tool, tool_input, cwd):
@@ -88,9 +85,7 @@ def _uses(root, tool, tool_input, cwd):
         run = RUNNER.match(" ".join(words))
         if run:
             name = "test" if run.group(1) == "t" else run.group(1) or run.group(2)
-            where = os.path.relpath(os.path.abspath(base), os.path.abspath(root)).replace(os.sep, "/") \
-                if os.path.splitdrive(os.path.abspath(base))[0].lower() == os.path.splitdrive(os.path.abspath(root))[0].lower() \
-                else ".."
+            where = project_path(root, base) or ".."
             scripts.append(("script" if run.group(1) else "make", name, "" if where == "." else where))
         if program in NO_USE:
             words = _redirect_targets(words)[1]  # `echo x > src/lib/old.ts` still writes there

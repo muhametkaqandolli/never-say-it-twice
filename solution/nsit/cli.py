@@ -43,7 +43,7 @@ from . import rules as R
 from . import similar as S
 from .redact import Redactor
 from .util import (RULES_DIR, STATE_DIR, below, clean_text, expand_braces, locked, git, now_iso, one_line, one_walk, shown, person,
-                   project_root, real_rel, split_commas)
+                   project_path, project_root, real_rel, split_commas)
 
 EXIT_OK, EXIT_USAGE, EXIT_SIMILAR, EXIT_NOT_FOUND = 0, 2, 3, 4
 
@@ -1003,8 +1003,7 @@ def cmd_guard(ctx, args):
         return EXIT_OK
     state, path = G.install(ctx.root)
     if path:  # shown from the project, so a home folder stays off screen
-        rel = os.path.relpath(path, ctx.root)
-        path = path if rel.startswith("..") else rel.replace(os.sep, "/")
+        path = project_path(ctx.root, path) or path
     if state == "no-git":
         raise Fail("not a git repository, so there is no pre-commit hook to add")
     if state == "theirs":
@@ -1397,14 +1396,10 @@ def report_text(ctx, everything=False):
 def _report_path(ctx, out):
     """A markdown file inside the project, never an instruction file or the plugin's own, and never a file
     the report did not write: it would be overwritten."""
-    real_root = os.path.realpath(ctx.root)
-    path = os.path.realpath(os.path.join(ctx.root, out))
-    try:
-        rel = os.path.relpath(path, real_root).replace(os.sep, "/")
-    except ValueError:  # another drive, on Windows
-        rel = ".."
-    if rel == ".." or rel.startswith("../") or os.path.isabs(rel) or rel == ".":
+    rel = real_rel(ctx.root, out)
+    if rel in (None, "."):
         raise Fail("--out must be a file inside the project, got %r" % out)
+    path = os.path.join(os.path.realpath(ctx.root), *rel.split("/"))
     if not rel.lower().endswith(".md"):
         raise Fail("--out must be a .md file, got %r" % out)
     if os.path.basename(rel).lower() in REPORT_NEVER or rel.lower().startswith((".claude/", ".git/")):
