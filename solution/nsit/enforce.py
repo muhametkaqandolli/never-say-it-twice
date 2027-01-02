@@ -16,7 +16,7 @@ from . import rules as R
 from . import shell
 from .guard_script import SAYS_RULES
 from .own import around_nsit, only_nsit
-from .util import locked, now_iso, one_line, read_text
+from .util import STATE_DIR, locked, now_iso, one_line, read_text
 
 EDIT_TOOLS = {"Edit", "Write", "MultiEdit", "NotebookEdit"}
 
@@ -171,10 +171,6 @@ def _found(rec, tool, text, added):
         return None
 
 
-def _matches(rec, tool, text, added=()):
-    return _found(rec, tool, text, added) is not None
-
-
 def _live(root, rec):
     """A rule whose checkable end has come never blocks, even before a hook retires it."""
     from . import ending
@@ -185,52 +181,104 @@ def _where(rec):
     return "%s, %s" % (rec.get("file") or "kept rules", R.scope_label(rec))
 
 
-def check(root, tool, tool_input, cwd=None):
-    """Return the PreToolUse hook output for this call, or None when it breaks no rule."""
+# What a record with odd values raises: it comes with the repo.
+ODD = (AttributeError, KeyError, TypeError, ValueError, re.error)
+
+
+def _hits(index, tool, tool_input, text, cwd):
+    """The rules this call breaks: [(rec, what breaks it, whether it is a file the rule leaves alone)]."""
+    root, added, found = index.root, None, []
+    for rec in index.active():
+        try:
+            frozen = FZ.breaks(rec, root, tool, text, cwd) is not None
+            if added is None and tool in EDIT_TOOLS and (rec.get("enforce") or {}).get("content"):
+                added = added_lines(root, tool, tool_input)
+            what = text if frozen else _found(rec, tool, text, added or ())
+            if what is not None and _live(root, rec):
+                found.append((rec, what, frozen))
+        except ODD as e:
+            index.drop(rec, e)
+    return found
+
+
+def _count(index, hits, redactor):
+    """Count each break in its record: (the rules that block, those that only remind, those whose comment changes)."""
+    denied, reminded, changed = [], [], []
+    for rec, what, frozen in hits:
+        try:
+            if frozen:
+                FZ.apply(rec, index.root)  # a rule kept before the block existed gets it written down here
+            e, blocks = rec["enforce"], True
+            counted = not e.get("since")
+            if counted:
+                rec["breaks"] = (rec.get("breaks") or []) + [
+                    {"when": now_iso(), "what": redactor.text(one_line(what))[:200], "kind": "action"}]
+                blocks = len(rec["breaks"]) >= 2
+                if blocks:
+                    e["since"] = now_iso()
+            else:
+                rec["blocked"] = int(rec.get("blocked") or 0) + 1
+            deny_reason([rec])  # an odd record fails here, not once the others are decided
+        except ODD as err:
+            index.drop(rec, err)
+            continue
+        (denied if blocks else reminded).append(rec)
+        if counted or frozen:
+            changed.append(rec)
+    return denied, reminded, changed
+
+
+def _save(root, index, changed, redactor):
+    """Write the counts, then the comments beside the rules. A comment that can't be written is behind for now."""
+    files = index.files
+    index.save(redactor)
+    for path in [p for p in files.pending if not p.startswith(R.RECORDS + "/") and not files.writable(p)]:
+        del files.pending[path]
+    files.commit()
+    for rec in changed:
+        files = P.Files(root)
+        try:
+            P.refresh(files, rec)
+            files.commit()
+        except (OSError, ValueError):
+            pass
+
+
+def check(root, tool, tool_input, cwd=None, index=None):
+    """Return the PreToolUse hook output for this call, or None when it breaks no rule.
+
+    It decides from what can be read, and saves the count after: a block holds when nothing can be written."""
     text = subject(tool, tool_input, root)
     if not text or (tool in shell.SHELL_TOOLS and only_nsit(text, tool)):
         return None  # the plugin's own command is never a break; anything chained to it is checked
-    files = P.Files(root)
-    active = R.Index(root, files).active()
-    added = added_lines(root, tool, tool_input) if tool in EDIT_TOOLS and \
-        any((r.get("enforce") or {}).get("content") for r in active) else []
-    frozen = {r["id"] for r in active if FZ.breaks(r, root, tool, text, cwd)}
-    if not any((r["id"] in frozen or _matches(r, tool, text, added)) and _live(root, r) for r in active):
+    index = index or R.Index(root, P.Files(root), skip_broken=True)
+    hits = _hits(index, tool, tool_input, text, cwd)
+    if not hits:
         return None
-    with locked(root):
-        files = P.Files(root)
-        index = R.Index(root, files)
-        from .redact import Redactor  # here, not at the top: a call that breaks no rule writes nothing
-        redactor = Redactor(root)
-        denied, reminded = [], []
-        for rec in index.active():
-            if rec["id"] in frozen:
-                FZ.apply(rec, root)  # a rule kept before the block existed gets it written down here
-            what = text if rec["id"] in frozen else _found(rec, tool, text, added)
-            if what is None or not _live(root, rec):
-                continue
-            e = rec["enforce"]
-            if e.get("since"):
-                rec["blocked"] = int(rec.get("blocked") or 0) + 1
-                denied.append(rec)
-                if rec["id"] in frozen:
-                    P.refresh(files, rec)
-                continue
-            rec.setdefault("breaks", []).append({"when": now_iso(), "what": redactor.text(one_line(what))[:200], "kind": "action"})
-            if len(rec["breaks"]) >= 2:
-                e["since"] = now_iso()
-                denied.append(rec)
-            else:
-                reminded.append(rec)
-            P.refresh(files, rec)
-        index.save(redactor)
-        for path in [p for p in files.pending if not files.writable(p)]:
-            del files.pending[path]  # its comment is behind for now; the block has to hold
-        files.commit()
+    from .redact import Redactor  # here, not at the top: a call that breaks no rule writes nothing
+    redactor = Redactor(root)
+    denied, reminded, _ = _count(index, hits, redactor)
+    unsaved = None
+    try:
+        with locked(root):  # again, with what another call counted meanwhile
+            fresh = R.Index(root, P.Files(root), skip_broken=True)
+            denied, reminded, changed = _count(fresh, _hits(fresh, tool, tool_input, text, cwd), redactor)
+            _save(root, fresh, changed, redactor)
+    except Exception as e:  # the decision stands
+        unsaved = e
     if denied:
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": deny_reason(denied)}}
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": reminder(reminded)}}
+        spec = {"permissionDecision": "deny", "permissionDecisionReason": deny_reason(denied)}
+    elif reminded:
+        spec = {"additionalContext": reminder(reminded, counted=unsaved is None)}
+    else:
+        return None  # retired meanwhile
+    out = {"hookSpecificOutput": dict(spec, hookEventName="PreToolUse")}
+    if unsaved is not None:
+        out["systemMessage"] = redactor.text(
+            "never-say-it-twice couldn't save that rule %s was broken (%s). Its block holds, but breaks aren't counted "
+            "until %s can be written." % (", ".join(r["id"] for r in denied + reminded),
+                                          getattr(unsaved, "strerror", None) or unsaved, STATE_DIR))
+    return out
 
 
 def deny_reason(recs):
@@ -249,11 +297,12 @@ def deny_reason(recs):
     return " ".join(parts)
 
 
-def reminder(recs):
+def reminder(recs, counted=True):
     parts = []
     for rec in recs:
         why = (" Why: " + rec["why"]) if rec.get("why") else ""
-        parts.append('never-say-it-twice: this call goes against rule %s (%s): "%s"%s It goes ahead this once and is '
-                     "counted as a break (1 so far); the next break of this rule is blocked."
-                     % (rec["id"], _where(rec), rec["text"], why))
+        then = "It goes ahead this once and is counted as a break (1 so far); the next break of this rule is blocked." \
+            if counted else "It goes ahead this once, but the break couldn't be saved."
+        parts.append('never-say-it-twice: this call goes against rule %s (%s): "%s"%s %s'
+                     % (rec["id"], _where(rec), rec["text"], why, then))
     return " ".join(parts)

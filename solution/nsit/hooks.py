@@ -58,6 +58,43 @@ def _candidates(root, files, index):
         yield ref, text, f
 
 
+def _or_nothing(fn, *args):
+    """What fn returns, or None when it fails: what only helps must not cost a call the block that comes after."""
+    try:
+        return fn(*args)
+    except Exception as e:
+        print("never-say-it-twice: a step of the hook failed: %s" % e, file=sys.stderr)
+        return None
+
+
+def _said(out, message):
+    """The hook's output with one more line for the person."""
+    if not message:
+        return out
+    out = dict(out or {})
+    out["systemMessage"] = "\n".join(x for x in (out.get("systemMessage"), message) if x)
+    return out
+
+
+def _broken_note(root, sid, broken, always):
+    """Tell the person, once a session, which rule files can't be read. When that can't be noted down, only with
+    always: else every call would say it."""
+    sess = state.session(root, sid)
+    if not set(broken) - set(sess.get("broken") or []):
+        return None
+    sess["broken"] = sorted(broken)
+    redactor = Redactor(root)
+    try:
+        with locked(root):
+            state.save_session(root, sid, sess, redactor)
+    except OSError:
+        if not always:
+            return None
+    return redactor.text("never-say-it-twice can't read %s, so what it says doesn't hold until it is put right; the "
+                         "other rules do. %s." % ("a rule file" if len(broken) == 1 else "%d rule files" % len(broken),
+                                                  ". ".join(broken[path] for path in sorted(broken))))
+
+
 @handler("SessionStart")
 def session_start(data, root):
     """Job 2: retire rules whose end came, show ends in words next to the log, and list stale instructions.
@@ -72,10 +109,13 @@ def session_start(data, root):
     if P.instruction_files(root) or os.path.isdir(os.path.join(root, ".claude")):
         state.note_session(root, sid, redactor)  # extension: rules that never come up, counted in sessions
     notes, out = [], {}
-    converted = R.convert_once(root)  # before anything reads the rules
+    index = R.Index(root, P.Files(root), skip_broken=True)
+    converted = index.converted  # before anything else reads the rules
     if converted:  # the person hears of it now, not after the next tool call
         state.take_announcements(root)
         out["systemMessage"] = "never-say-it-twice: " + converted
+    if index.broken:  # the checks below would change rules beside it
+        return _said(out, _broken_note(root, sid, index.broken, always=True))
     retired = ending.retire_ended_now(root, redactor)
     if retired:
         notes.append(ending.retired_note(retired))
@@ -301,7 +341,7 @@ def pre_tool_use(data, root):
         # Refused before the rules look at it: nothing in it runs, so it breaks no rule and uses up no hold.
         return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                        "permissionDecisionReason": own.CHAINED}}
-    held = _moved_first(data, root)
+    held = _or_nothing(_moved_first, data, root)
     if held:  # before the rules look at it: a held call has not run, so it must not count as a break
         return held
     out = rules_before(data, root)
@@ -354,32 +394,46 @@ def rules_before(data, root):
     """
     if not has_rules(root):
         return None  # no kept rule yet: nothing to check or bring up, so nothing more to load
+    index = R.Index(root, P.Files(root), skip_broken=True)
+    out = _rules_before(data, root, index)
+    if index.broken:
+        out = _said(out, _broken_note(root, data.get("session_id"), index.broken, always=bool(out)))
+    return out
+
+
+def _rules_before(data, root, index):
     tool, tool_input, sid = data.get("tool_name") or "", data.get("tool_input") or {}, data.get("session_id")
     command = tool_input.get("command") if tool in SHELL_TOOLS else None
     if command and not own.only_nsit(command, tool):
-        known = failures.missing_base(root, R.Index(root, P.Files(root)).active(), command, tool)
+        known = _or_nothing(failures.missing_base, root, index.active(), command, tool)
         if known:  # a range on a base branch a kept rule says this repo doesn't have: it can only fail
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
                                            "permissionDecisionReason": failures.missing_base_reason(*known)}}
-    out = enforce.check(root, tool, tool_input, data.get("cwd"))
+    out = enforce.check(root, tool, tool_input, data.get("cwd"), index)
     if out and out["hookSpecificOutput"].get("permissionDecision") == "deny":
         return out  # a blocked call never runs, so its other rules can wait for the next one
+    return _or_nothing(_bring_up, data, root, tool, tool_input, sid, out) or out
+
+
+def _bring_up(data, root, tool, tool_input, sid, out):
+    """The moment and folder rules for this call, added to what the check said, or None when there are none."""
     reminder = out["hookSpecificOutput"].get("additionalContext", "") if out else ""
     files = P.Files(root)
     moment = triggers.for_tool(root, files, sid, tool, tool_input)
     notes, holds = triggers.for_folder(root, files, sid, tool, tool_input, below(root, data.get("cwd")))
     if not (moment or notes or holds):
-        return out
+        return None
     redactor = Redactor(root)
     triggers.mark(root, sid, [rec for rec, _ in moment], "before " + tool, redactor)
     triggers.mark(root, sid, [rec for rec, _ in notes + holds], "file", redactor)
     if moment or holds:
         reason = " ".join(x for x in (triggers.hold_reason(moment + holds),
                                       triggers.folder_note(notes) if notes else "", reminder) if x)
-        return {"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                       "permissionDecisionReason": reason}}
-    return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
-                                   "additionalContext": " ".join(x for x in (triggers.folder_note(notes), reminder) if x)}}
+        spec = {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}
+    else:
+        spec = {"hookEventName": "PreToolUse",
+                "additionalContext": " ".join(x for x in (triggers.folder_note(notes), reminder) if x)}
+    return dict(out or {}, hookSpecificOutput=spec)
 
 
 MAY_END = re.compile(r"\bgit\s+(?:merge|pull|tag|rebase|cherry-pick|mv|rm|branch\s+-[dD]|switch|checkout|reset)\b|"

@@ -237,8 +237,9 @@ def atomic_write(path, text):
         mode = os.stat(path).st_mode & 0o777
     except FileNotFoundError:
         mode = 0o644
-    import tempfile  # here, not at the top: a hook that writes nothing doesn't pay for loading it
-    fd, tmp = tempfile.mkstemp(dir=folder, prefix=".nsit-tmp-")
+    # Not tempfile.mkstemp: on Windows some Pythons try again for ever in a folder that refuses writes.
+    tmp = os.path.join(folder, ".nsit-tmp-%d-%s" % (os.getpid(), os.urandom(6).hex()))
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_BINARY", 0), 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
             f.write(text)
