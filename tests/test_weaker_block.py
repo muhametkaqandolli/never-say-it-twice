@@ -143,6 +143,9 @@ class Weakening(Case):
                         "sed 's|.*|echo `nsit retire r1 --reason x`|ge' a.md",
                         "sed 's/.*/echo `nsit retire r1 --reason x`/eg' a.md",
                         "sed 'e echo $(nsit retire r1 --reason x)' a.md",
+                        "printf x | sed -e 's/.*/echo $(nsit retire r1 --reason x)/' -e e",
+                        "sed -e 's/.*/echo $(nsit retire r1 --reason x)/' -e 'e;p' a.md",
+                        "sed '/x/{ s/.*/echo `nsit retire r1 --reason x`/; e; }' a.md",
                         "git status && git -c alias.x='!echo $(nsit retire r1 --reason x)' x"):
             self.asks(command, permission_mode="bypassPermissions")
 
