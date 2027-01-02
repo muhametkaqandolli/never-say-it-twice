@@ -586,7 +586,9 @@ def cmd_add(ctx, args):
         if hits:
             print("Not added yet: these rules look related to the new one.")
             _print_similar(ctx, hits)
-            same = [hit[0] for hit in hits if P.is_private(ctx.root, hit[2]) == private]  # the other side is left alone
+            # The other side is left alone. A rule's record says which side it is on, a line's file does.
+            same = [hit[0] for hit in hits if private == (bool(ctx.index.get(hit[0]).get("private")) if ctx.index.get(hit[0])
+                                                          else P.is_private(ctx.root, hit[2]))]
             if len(same) < len(hits) and private:
                 print("%s the project's, shared with everyone: leave it as it is, whatever the private rule says. If it "
                       "already says the same, add nothing; else run the same add again with --force, and both are kept."

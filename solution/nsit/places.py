@@ -280,8 +280,9 @@ def claude_md_target(files):
 
 def is_private(root, path):
     """True for a file that is one person's own: a CLAUDE.local.md, or one in the plugin's private folders. What nsit
-    keeps about its lines is private too. A link to a shared file is shared."""
-    real = real_rel(root, path) or ""
+    keeps about its lines is private too. A link to a shared file is shared. Asked for every line of a file, so each
+    file is looked up once a run."""
+    real = once_a_run(("real path", root, path), lambda: real_rel(root, path)) or ""
     return os.path.basename(real).lower() == "claude.local.md" or real.startswith((PRIVATE_STATE + "/", PRIVATE_RULES + "/"))
 
 

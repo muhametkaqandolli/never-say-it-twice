@@ -245,6 +245,13 @@ class PrivateRules(unittest.TestCase):
                 self.assertIn("nsit enforce %s" % own["id"], out)
                 self.assertNotRegex(out, "(replace|enforce|break) %s" % other["id"])
 
+    def test_a_rule_an_older_version_kept_in_claude_local_md_counts_as_shared(self):
+        rec = self.add("Use pnpm, not npm", "--file", "CLAUDE.local.md")
+        path = "records/%s.json" % rec["id"]
+        self.p.write(".claude/never-say-it-twice/" + path, self.p.read(KEPT + path))
+        os.remove(self.p.path(KEPT + path))
+        self.assertNotIn("nsit enforce", self.similar("Use pnpm, not npm", "--private"))
+
     def test_a_project_decision_is_never_sent_into_a_private_rule(self):
         rid = self.add("Use npm to install packages", "--private")["id"]
         said = "We no longer use npm to install packages, from now on always use pnpm to install packages"
