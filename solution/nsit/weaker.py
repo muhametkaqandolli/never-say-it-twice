@@ -32,6 +32,9 @@ OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*(?:.*
 OPTIONS = re.compile(r"(?:--p[a-z]*(?:=\S+|\s+\S+)\s+)*")
 TAKES_TEXT = ("cd", "echo", "gh", "grep", "printf", "rg", "sed")  # not git: an alias runs its text
 SED_RUNS = re.compile(r"(?:[^\w\s]|\d)[gIimpM\d]*e[gIimpM\d]*(?=[\s;}]|$)|\se(?=[\s;}]|$)")  # sed's own e: `1e date`, `s/a/b/e`
+# The pattern and the text of a first `s/.../.../`, without its flags: a rule's random id in there (-47e) is no e of sed's.
+# Only between signs that are in no id, as sed takes any: `s7.*7...-47e` ends in a real e.
+SED_TEXT = re.compile(r"^(sed\s+(?:-[iEnr]+\s+)*(?:-e\s+)?s)([/|,#@])(?:(?!\2)[^\\]|\\.)*\2(?:(?!\2)[^\\]|\\.)*\2", re.S)
 MAYBE = "It may take the block off a rule (this form of the call can't be checked first)."
 NO_ANSWER = ("If nobody is there to answer, the rule keeps blocking: don't look for another way, do the task the way the "
              "rule says and tell the person what it held back.")
@@ -129,9 +132,12 @@ def _only_text(command, tool, parts):
         return False
     rest = own.QUOTED[tool].sub(lambda m: "x" if m.group(0)[0] in "$'" else m.group(0), own._as_read(command, tool))
     programs = shell.commands_of(rest, tool)
+    # Where the shell still puts something in, the text here isn't what sed gets.
+    fixed = not re.search(r"[$`\\{(]", own.QUOTED[tool].sub(lambda m: "" if m.group(0)[0] == "'" else m.group(0), own._as_read(command, tool)))
+    seds = [SED_TEXT.sub(r"\1\2\2\2", p) if fixed else p for p in parts if p.startswith("sed ")]
     takes = TAKES_TEXT + (() if any(p.startswith("git ") and "nsit" in p.lower() for p in parts) else ("git",))
     return bool(programs) and "nsit" not in rest.lower() and all(p.split(" ", 1)[0] in takes for p in programs) \
-        and not any(p.startswith("sed ") and SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in parts)
+        and not any(SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in seds)
 
 
 def _other_form(command, tool):
@@ -173,12 +179,7 @@ def ask(command, root, tool="Bash", cwd=None):
     """Why the person should be asked about this command first, or None when it weakens no block."""
     words = own._words(command, tool)
     if words is None:
-        if not _other_form(command, tool) or not _blocks(root):
-            return None
-        # A rule's id ends in random letters: `-47e` looks like sed's own e. Only whole ids go, so a real e stays.
-        for rid in R.Index(root, P.Files(root)).rules:
-            command = re.sub(r"(?<![\w-])%s(?![\w-])" % re.escape(rid), "x", command)
-        return _reason(root, [MAYBE]) if _other_form(command, tool) else None
+        return _reason(root, [MAYBE]) if _other_form(command, tool) and _blocks(root) else None
     args = _parsed(words[1:])
     if args is None or args.dry_run or args.command not in VERBS + KEEP:
         return None

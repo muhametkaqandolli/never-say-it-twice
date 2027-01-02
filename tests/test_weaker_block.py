@@ -177,11 +177,21 @@ class Weakening(Case):
             rid = rid[:-len(".json")]
             self.assertTrue(rid.endswith("-" + letters), rid)
             self.p = p
-            for command in ("sed -i 's/old/run `nsit retire %s --reason x`/' docs/a.md", "sed -i 's/old/see `nsit retire %s`/g' docs/a.md"):
-                self.assertIsNone(self.call(command % rid)[0], command % rid)
-            for command in ("sed 's/.*/echo `nsit retire %s --reason x`/e' a.md",
-                            "sed -e 's/.*/echo $(nsit retire %s --reason x)/' -e e a.md", 'bash -c "nsit retire %s --reason x"'):
-                self.asks(command % rid, permission_mode="bypassPermissions")
+            for name in (rid, letters):  # nsit takes the letters alone too
+                for command in ("sed -i 's/old/run `nsit retire %s --reason x`/' docs/a.md", "sed -i 's/old/see `nsit retire %s`/g' docs/a.md",
+                                "sed -i -e 's|old|see `nsit retire %s`|' docs/a.md && git diff"):
+                    self.assertIsNone(self.call(command % name)[0], command % name)
+                for command in ("sed 's/.*/echo `nsit retire %s --reason x`/e' a.md", 'bash -c "nsit retire %s --reason x"',
+                                "sed -e 's/.*/echo $(nsit retire %s --reason x)/' -e e a.md",
+                                "sed 's/a/b/;s/.*/echo `nsit retire %s --reason x`/e' a.md"):
+                    self.asks(command % name, permission_mode="bypassPermissions")
+
+    def test_seds_e_hidden_in_an_id_or_by_the_shell(self):
+        """sed takes any sign, letter or digit between its parts, and the shell may put the last one in."""
+        for command in ("sed 's7.*7`nsit retire r1` #no-force-push-47e' a.md", "sed 's-X-`nsit retire r1`;rule-47e' a.md",
+                        "sed -e 's/.*/`nsit retire r1`/' -e 's-;no-pushes-47e' a.md", r"sed 's/a/`nsit retire r1`'$'\57e;#/' a.md",
+                        "sed 's/a/`nsit retire r1`'\"${D}\"'e;#/' a.md", "sed 's/a/b/;s7.*7`nsit retire r1` #x-47e' a.md"):
+            self.asks(command, permission_mode="bypassPermissions")
 
     def test_asking_changes_nothing(self):
         before = snapshot(self.p.root)
