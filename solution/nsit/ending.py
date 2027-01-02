@@ -290,7 +290,7 @@ def retire_ended(root, redactor, files, index):
     done = []
     for rec in list(index.active()):
         if not checkable(rec) or not all(files.writable(f) for f in (
-                rec.get("file"), R.record_path(rec["id"]), P.ARCHIVE) if f):
+                rec.get("file"), R.path_of(rec), P.PRIVATE_ARCHIVE if rec.get("private") else P.ARCHIVE) if f):
             continue
         evidence = ended(root, rec)
         if evidence and not only_here(root, rec):

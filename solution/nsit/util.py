@@ -7,9 +7,11 @@ import itertools
 import os
 import re
 
-# Everything the plugin keeps inside a project lives under these two folders.
+# Everything the plugin keeps inside a project lives under these two folders. In each, private/ holds one person's own
+# rules (`nsit add --private`), and git ignores all of it.
 STATE_DIR = ".claude/never-say-it-twice"          # index, store, archive, local session state
 RULES_DIR = ".claude/rules/never-say-it-twice"    # folder rules, loaded by Claude Code through `paths:`
+PRIVATE_STATE, PRIVATE_RULES = STATE_DIR + "/private", RULES_DIR + "/private"
 
 
 PLACEHOLDER = "[secret removed]"                 # what the secret filter leaves in a secret's place
@@ -25,10 +27,13 @@ def has_rules(root):
     base = os.path.join(root, *STATE_DIR.split("/"))
     if os.path.isfile(os.path.join(base, "index.json")):
         return True
-    try:
-        return any(n.endswith(".json") for n in os.listdir(os.path.join(base, "records")))
-    except OSError:
-        return False
+    for folder in ("records", os.path.join("private", "records")):
+        try:
+            if any(n.endswith(".json") for n in os.listdir(os.path.join(base, folder))):
+                return True
+        except OSError:
+            pass
+    return False
 
 
 def now_iso():

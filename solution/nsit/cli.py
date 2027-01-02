@@ -73,7 +73,8 @@ def _merge_json(args):
                "source_kind": "source_kind", "paths": "paths", "words": "words", "on": "on",
                "until": "until", "until_text": "until_text", "anchors": "anchors", "anchor": "anchors",
                "reason": "reason", "what": "what", "tool": "tool", "pattern": "pattern", "content": "content",
-               "block_first": "block_first", "force": "force", "correction": "correction", "failure": "failure"}
+               "block_first": "block_first", "force": "force", "correction": "correction", "failure": "failure",
+               "private": "private"}
     for key, value in data.items():
         dest = aliases.get(key)
         if not dest or not hasattr(args, dest):
@@ -315,17 +316,27 @@ class Ctx:
             if text and path.startswith((STATE_DIR, RULES_DIR)) and not path.endswith((".json", ".py")):
                 self.files.pending[path] = self.redactor.text(text)
         for rec in self.index.active():  # in UTF-16 a rule's line isn't found, so no write to it is pending
-            if rec.get("place") == "inline" and rec.get("file") and R.record_path(rec["id"]) in self.files.pending:
+            if rec.get("place") == "inline" and rec.get("file") and R.path_of(rec) in self.files.pending:
                 self.files.require(rec["file"])
         if self.args.dry_run:
             self.files.check()
         else:
             self.files.commit()
 
-    def candidates(self):
-        """Kept rules and lines a person wrote: (ref, text, where)."""
-        out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()]
-        return out + [(ref, text, f) for ref, text, f in P.whole_lines(self.root, self.files)]
+    def candidates(self, private=False):
+        """Kept rules and lines a person wrote: (ref, text, where). private: only what a private rule may replace."""
+        out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()
+               if rec.get("private") or not private]
+        return out + [(ref, text, f) for ref, text, f in P.whole_lines(self.root, self.files)
+                      if not private or P.is_private(self.root, f)]
+
+    def private(self, args):
+        """True when the rule is for this person only: --private, or --file CLAUDE.local.md."""
+        own = bool(args.file) and P.is_private(self.root, self.in_project(args.file))
+        if args.private and args.file and not own:
+            raise Fail("%s is shared with everyone on the project, so a private rule can't go there. Leave --file out, or "
+                       "give CLAUDE.local.md" % args.file)
+        return args.private or own
 
     def clean_record(self, rec):
         """Run a record through the secret filter before it is written anywhere."""
@@ -395,12 +406,13 @@ class Ctx:
 
 def _print_changes(ctx, head, rule=None):
     print(head + (" (dry run: nothing written)" if ctx.args.dry_run else ""))
-    if not ctx.args.dry_run and any(not ch.path.startswith(R.RECORDS + "/") for ch in ctx.changes):
+    records = (R.RECORDS + "/", R.PRIVATE_RECORDS + "/")
+    if not ctx.args.dry_run and any(not ch.path.startswith(records) for ch in ctx.changes):
         from . import state
         said = head + (': "%s"' % one_line(rule["text"]) if rule else "")
         state.announce(ctx.root, ctx.redactor.text(said), ctx.redactor)  # the hook shows it to the person
     for ch in ctx.changes:
-        if ch.path.startswith(R.RECORDS + "/"):
+        if ch.path.startswith(records):
             continue
         print("  %s %s" % (ch.action, ch.path))
         for line in ch.before:
@@ -430,9 +442,21 @@ def _other_generated(ctx, args):
     return [rec["id"] for rec in ctx.index.active() if R.made_file(rec) not in (None, made[0])]
 
 
-def _print_similar(hits):
+def _print_similar(ctx, hits):
     for ref, text, where, score, reason in hits:
-        print("  %-22s %s  [%s]" % (ref, shown(text), reason))
+        print("  %-22s %s  [%s]%s" % (ref, shown(text), reason, " (private)" if P.is_private(ctx.root, where) else ""))
+
+
+def _say_private(ctx, rec):
+    """The rule is for this person only: say so, and when git would take it into a commit all the same."""
+    if not rec.get("private"):
+        return
+    ctx.notes.append("Private: this rule is kept only on this machine, for this person.")
+    path = rec["file"]
+    if (os.path.basename(path) == "CLAUDE.local.md" and git(["rev-parse", "--git-dir"], ctx.root) is not None
+            and git(["check-ignore", "-q", path], ctx.root) is None):
+        ctx.notes.append("Note: git doesn't ignore %s here, so a commit can take the rule in. Add it to .gitignore, or to "
+                         ".git/info/exclude to keep that to this machine." % path)
 
 
 # ---------- commands ----------
@@ -528,14 +552,14 @@ def _keep_once_steps(args, ref):
     return steps
 
 
-def _old_line_first(ctx, args, rule):
+def _old_line_first(ctx, args, rule, private):
     """True, with what to run printed, when the rule comes from a sentence that changes how something is done and an
     older line is about the same thing: kept beside it, the old line would live on and contradict it."""
     if args.source_kind == "command":  # a rule the hooks offered, not something the person changed
         return False
     said = clean_text(args.source) or R.load_last_prompt(ctx.root) or ""
     about = D.closest([rule], [(s, s, "") for s in D.changes(said)])  # only a change this rule is about
-    near = D.closest([rule] + [s for s, _, _ in about], ctx.candidates()) if about else []
+    near = D.closest([rule] + [s for s, _, _ in about], ctx.candidates(private)) if about else []
     if not near:
         return False
     did = getattr(args, "ref", None)
@@ -551,11 +575,15 @@ def cmd_add(ctx, args):
     rule = clean_text(args.rule)
     if not rule:
         raise Fail("the rule text is required (--rule or \"rule\" in --json)")
+    private = ctx.private(args)
     if not args.force:
         hits = S.find(ctx.redactor.text(rule), _similar_candidates(ctx, exclude=_other_generated(ctx, args)))
         if hits:
             print("Not added yet: these rules look related to the new one.")
-            _print_similar(hits)
+            _print_similar(ctx, hits)
+            if not private and all(P.is_private(ctx.root, hit[2]) for hit in hits):
+                print("What is there is private, for this person only. If the new rule is for the whole project, run the "
+                      "same add again with --force.")
             print("If one of them already says this and still holds, add nothing: the rule is kept once. Use its id "
                   "or FILE:LINE as it is:")
             for line in _keep_once_steps(args, hits[0][0]):
@@ -563,18 +591,21 @@ def cmd_add(ctx, args):
             print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
             print("If the new rule is different from all of them, run the same add again with --force.")
             return EXIT_SIMILAR
-        if _old_line_first(ctx, args, rule):
+        if _old_line_first(ctx, args, rule, private):
             return EXIT_SIMILAR
     rec = ctx.clean_record(_new_from_args(ctx, args))
+    if private:
+        rec["private"] = True
     ctx.changes += P.place(ctx.files, rec, target=ctx.in_project(args.file) if args.file else None)
     if rec["place"] == "inline":
         n = len(ctx.files.read(rec["file"]).splitlines())
         if n > T.LONG:
             ctx.notes.append("Note: %s has %d lines now; Claude Code's guidance is under %d. `nsit check` lists lines "
                              "to move into folder rules or retire." % (rec["file"], n, T.LONG))
-    elif not _scoped(rec) and git(["check-ignore", "-q", rec["file"]], ctx.root) is not None:
+    elif not private and not _scoped(rec) and git(["check-ignore", "-q", rec["file"]], ctx.root) is not None:
         ctx.notes.append("Note: git ignores %s, so this rule stays on this machine. To share it, retire it and add it "
                          "again with --file AGENTS.md." % rec["file"])
+    _say_private(ctx, rec)
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Added %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
@@ -630,7 +661,7 @@ def cmd_keep(ctx, args):
     """A draft the hook saved becomes a rule."""
     d = _open_draft(ctx, args.ref)
     if not args.force:
-        stale = D.outdated(d["words"], ctx.candidates())
+        stale = D.outdated(d["words"], ctx.candidates(ctx.private(args)))
         if stale:
             for ref, text, where in stale:
                 print('%s says "%s" (%s)' % (ref, shown(text), where))
@@ -729,6 +760,10 @@ def cmd_replace(ctx, args):
     old, line = ctx.resolve(args.ref)
     if old is not None and old.get("status") != "active":
         raise Fail("%s is already %s" % (old["id"], old["status"]))
+    private = bool(old.get("private")) if old else P.is_private(ctx.root, line[0])  # a rule stays on its side
+    if ctx.private(args) and not private:
+        raise Fail("%s is shared with everyone on the project, so a private rule can't take its place. Keep yours beside it "
+                   "with `nsit add --private`; only you then have it" % args.ref)
     base = old
     kept = False  # a line a person wrote, given again in their words: still their rule
     if line is not None:
@@ -747,6 +782,8 @@ def cmd_replace(ctx, args):
                             path, i + 1, "by " + b[0] if b else "before the plugin")})
             kept = True
     rec = ctx.clean_record(_new_from_args(ctx, args, base=base))
+    if private:
+        rec["private"] = True
     inline_scope = not (rec["scope"]["paths"] or rec["scope"]["words"] or rec["scope"]["tools"])
 
     if line is not None:  # a line a person wrote
@@ -760,13 +797,14 @@ def cmd_replace(ctx, args):
             ctx.changes += P.place(ctx.files, rec)
         if not kept:
             ctx.changes.append(P.archive(ctx.files, None, "Replaced: a line a person wrote in %s." % ref,
-                                         by="%s: %s" % (rec["id"], rec["text"]), old_text=old_text))
+                                         by="%s: %s" % (rec["id"], rec["text"]), old_text=old_text, private=private))
             head = "Replaced %s with %s (%s)" % (ref, rec["id"], R.scope_label(rec))
         elif inline_scope:
             head = "Kept %s as %s (%s), in the person's words" % (ref, rec["id"], R.scope_label(rec))
         else:
             ctx.changes.append(P.archive_update(ctx.files, ref, old_text, "%s in %s (%s)" % (
-                rec["text"], rec["file"], R.scope_label(rec)), "Moved, in the person's words: it applies only there."))
+                rec["text"], rec["file"], R.scope_label(rec)), "Moved, in the person's words: it applies only there.",
+                private))
             head = "Moved %s to %s as %s (%s), in the person's words" % (ref, rec["file"], rec["id"], R.scope_label(rec))
     else:
         rec["supersedes"] = {"id": old["id"], "text": old["text"]}
@@ -786,6 +824,7 @@ def cmd_replace(ctx, args):
         old["ended"] = {"when": now_iso(), "reason": "replaced by %s" % rec["id"]}
         ctx.changes.append(P.archive(ctx.files, old, "Replaced by %s." % rec["id"], by="%s: %s" % (rec["id"], rec["text"])))
         head = "Replaced %s with %s (%s)" % (old["id"], rec["id"], R.scope_label(rec))
+    _say_private(ctx, rec)
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, head, rule=rec)
@@ -811,7 +850,7 @@ def cmd_retire(ctx, args):
         b = P.blame(ctx.root, path, i + 1)
         who = (" Written by %s on %s." % b) if b else ""
         ctx.changes.append(P.archive(ctx.files, None, ctx.redactor.text("%s (was %s:%d.%s)" % (reason, path, i + 1, who)),
-                                     old_text=ctx.redactor.text(old_text)))
+                                     old_text=ctx.redactor.text(old_text), private=P.is_private(ctx.root, path)))
         ctx.save()
         _print_changes(ctx, "Retired %s:%d" % (path, i + 1))
         return EXIT_OK
@@ -847,13 +886,14 @@ def cmd_restore(ctx, args):
         ctx.changes += P.place(ctx.files, rec, target=path if inline else None)
     ctx.changes.append(P.archive_update(
         ctx.files, rec["id"], "retired %s: %s" % (ended.get("when"), ended.get("reason")),
-        "%s in %s (%s)" % (rec["text"], rec["file"], R.scope_label(rec)), "Restored. " + rec["updates"][-1]["reason"]))
+        "%s in %s (%s)" % (rec["text"], rec["file"], R.scope_label(rec)), "Restored. " + rec["updates"][-1]["reason"],
+        rec.get("private")))
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Restored %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
     if related:
         print("Note: these rules look related. If one says the same, retire it, so the rule is kept once:")
-        _print_similar(related)
+        _print_similar(ctx, related)
     _say_if_frozen(rec)
     return EXIT_OK
 
@@ -867,7 +907,7 @@ def cmd_similar(ctx, args):
         print("No similar rules.")
         return EXIT_OK
     print("Related rules:")
-    _print_similar(hits)
+    _print_similar(ctx, hits)
     ref = hits[0][0]
     rec = next((r for r in ctx.index.active() if r["id"] == ref), None)
     # Haiku found the person's line this way and kept nothing, though the prompt gave the reason the line lacks.
@@ -977,9 +1017,10 @@ def cmd_enforce(ctx, args):
 
 
 def cmd_guard(ctx, args):
-    G.refresh(ctx.files, ctx.index.rules, force=True)
+    shared = {rid: rec for rid, rec in ctx.index.rules.items() if not rec.get("private")}
+    G.refresh(ctx.files, shared, force=True)
     ctx.save()
-    checked, skipped = G.split(ctx.index.rules)
+    checked, skipped = G.split(shared)
     print("%s %s. It checks %s" % (
         "Would write" if ctx.args.dry_run else "Wrote", G.GUARD,
         "%d kept rule%s in each commit:" % (len(checked), "" if len(checked) == 1 else "s") if checked
@@ -1031,6 +1072,7 @@ def cmd_list(ctx, args):
     w = max([5] + [len(rec["id"]) for rec in shown])  # ids differ in length: the column fits the longest
     for rec in shown:
         status = "" if rec.get("status") == "active" else " [%s]" % rec["status"]
+        status += " [private]" if rec.get("private") else ""
         print("%-*s %-44s %s%s" % (w, rec["id"], (rec.get("file") or "")[:44], one_line(rec["text"])[:90], status))
         print(" " * (w + 1) + R.scope_label(rec) + ("; " + R.enforce_label(rec) if rec.get("enforce") else ""))
     if not shown:
@@ -1127,7 +1169,8 @@ def cmd_update(ctx, args):
             lines[i] = after
             ctx.files.write(path, P._join(lines, nl))
             ctx.changes.append(P.Change(path, "updated", [before], [after]))
-            ctx.changes.append(P.archive_update(ctx.files, "%s:%d" % (path, i + 1), before, after, reason))
+            ctx.changes.append(P.archive_update(ctx.files, "%s:%d" % (path, i + 1), before, after, reason,
+                                                P.is_private(ctx.root, path)))
             ctx.save()
             _print_changes(ctx, "Updated %s:%d: %s -> %s" % (path, i + 1, old, new))
             return EXIT_OK
@@ -1166,7 +1209,7 @@ def cmd_update(ctx, args):
         now = P.render_file(rec, rec["place"])
         ctx.files.write(rec["file"], now)
         ctx.changes.append(P.Change(rec["file"], "updated", [l for l in was if EN.names(l, old)], [l for l in now.splitlines() if new in l]))
-    ctx.changes.append(P.archive_update(ctx.files, rec["id"], before_text, rec["text"], reason))
+    ctx.changes.append(P.archive_update(ctx.files, rec["id"], before_text, rec["text"], reason, rec.get("private")))
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Updated %s: %s -> %s" % (rec["id"], old, new))
@@ -1247,6 +1290,8 @@ def cmd_move(ctx, args):
                            {"kind": "file", "text": "%s:%d, written %s" % (path, i + 1, "by " + b[0] if b else "before the plugin")},
                            paths=paths, words=words, tools=tools, anchors=_anchors(ctx.root, rule, []), origin="person")
         rec["text"] = rule.strip()
+        if P.is_private(ctx.root, path):
+            rec["private"] = True
         FZ.apply(rec, ctx.root)
         ctx.clean_record(rec)
         leave = clean_text(args.leave) if args.leave else None
@@ -1277,7 +1322,7 @@ def cmd_move(ctx, args):
         rec.setdefault("updates", []).append({"when": now_iso(), "from": before, "to": rec["file"], "reason": reason})
         ref = rec["id"]
     after = "%s in %s (%s)" % (rec["text"], rec["file"], R.scope_label(rec))
-    ctx.changes.append(P.archive_update(ctx.files, ref, before, after, "Moved. " + reason))
+    ctx.changes.append(P.archive_update(ctx.files, ref, before, after, "Moved. " + reason, rec.get("private")))
     ctx.index.put(rec)
     ctx.save()
     _print_changes(ctx, "Moved %s to %s as %s (%s)" % (ref, rec["file"], rec["id"], R.scope_label(rec)))
@@ -1353,13 +1398,18 @@ def _report_rule(rec, counts):
     return out + [""]
 
 
+def _shared(ctx):
+    """The project's rules, for a page others read: without one person's own."""
+    return [rec for rec in ctx.index.rules.values() if not rec.get("private")]
+
+
 def report_text(ctx, everything=False):
     """The rules as one markdown page: what each says, why, who kept it and when, where it applies, how often it
     came up and was broken, and whether the hooks block it. For a pull request, a wiki page or a new teammate."""
     from .triggers import fired
     from .util import today
     counts = fired(ctx.root)
-    recs = sorted(ctx.index.rules.values(), key=R.order)
+    recs = sorted(_shared(ctx), key=R.order)
     active = [r for r in recs if r.get("status") == "active"]
     shown = recs if everything else active
     ended = len(recs) - len(active)
@@ -1425,13 +1475,16 @@ def cmd_report(ctx, args):
         sys.stdout.write(text)
         return EXIT_OK
     path, rel = _report_path(ctx, args.out)
-    n = len([r for r in ctx.index.rules.values() if args.all or r.get("status") == "active"])
+    n = len([r for r in _shared(ctx) if args.all or r.get("status") == "active"])
     if ctx.args.dry_run:
         print("Would write the report of %d rule%s to %s (dry run: nothing written)" % (n, "" if n == 1 else "s", rel))
         return EXIT_OK
     from .util import atomic_write
     atomic_write(path, text)
     print("Wrote the report of %d rule%s to %s" % (n, "" if n == 1 else "s", rel))
+    left = sum(1 for r in ctx.index.active() if r.get("private"))
+    if left:
+        print("Left out %d private rule%s: `nsit list` shows them." % (left, "" if left == 1 else "s"))
     return EXIT_OK
 
 
@@ -1460,6 +1513,8 @@ def _rule_flags(p, replace=False):
     p.add_argument("--content", help="regex that catches a break in a line an edit adds (tool Edit; --pattern narrows the paths)")
     p.add_argument("--block-first", dest="block_first", action="store_true", help="block from the first break (destructive actions)")
     p.add_argument("--file", help="instruction file for a project-wide rule (default CLAUDE.md; a file in .claude/rules/ when the project has only an AGENTS.md)")
+    p.add_argument("--private", action="store_true", help="for the person typing only: kept on this machine, in folders "
+                   "git ignores. A rule that replaces a private one is private without it")
     p.add_argument("--json", help="read fields from a JSON object: - for stdin, or a file path")
 
 

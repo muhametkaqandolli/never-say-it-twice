@@ -13,6 +13,12 @@ Project-wide rules go into `CLAUDE.md`, folder rules into `.claude/rules/` with 
 
 The price: duplicates and contradictions have to be found across three places.
 
+## Private rules stay in folders git ignores
+
+A rule for one person only ("explain it to me in Albanian") has the same places, each in a `private/` folder with its own `.gitignore`. No shared file changes, and nothing about the rule can be committed by accident. [Personal rules](personal-rules.md) has the whole design, with the part that isn't built: rules that follow you into every project.
+
+The price: a private rule is only in the checkout where it was kept.
+
 ## Claude keeps the rules, and hooks make sure of it
 
 Claude has the whole conversation, so it knows who said something and why. A word check on each prompt saves a draft and asks Claude to keep or drop it, and the Stop hook holds the turn once when that didn't happen.

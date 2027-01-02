@@ -8,6 +8,8 @@
 - store:  one file in .claude/never-say-it-twice/store/. Claude Code never loads it; the plugin's
   hooks inject it when its prompt words or tool pattern match.
 
+A private rule has the same places in a private/ folder that git ignores, or is a line in CLAUDE.local.md.
+
 All writes go through Files, which buffers them so a command writes everything or nothing,
 and --dry-run can show the change without making it.
 """
@@ -18,8 +20,8 @@ import re
 
 from . import rules as R
 from .capture import shorten_pastes
-from .util import (RULES_DIR, STATE_DIR, NotUtf8, Outside, atomic_write, changed, git, is_utf8, now_iso, one_line,
-                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk)
+from .util import (PRIVATE_RULES, PRIVATE_STATE, RULES_DIR, STATE_DIR, NotUtf8, Outside, atomic_write, changed, git,
+                   is_utf8, now_iso, one_line, once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -27,6 +29,8 @@ ATTRIBUTES = STATE_DIR + "/.gitattributes"
 ATTRIBUTES_TEXT = ("# never-say-it-twice: the archive only grows, so a merge keeps the entries of both sides\n"
                    "# (git's built-in union merge: no setup on any computer).\n"
                    "archive.md merge=union\n")
+PRIVATE_ARCHIVE = PRIVATE_STATE + "/archive.md"
+IGNORE_ALL = "# never-say-it-twice: one person's own rules. Nothing in this folder is committed.\n*\n"
 
 SECTION = "## Agreed rules"
 SECTION_NOTE = (
@@ -66,6 +70,9 @@ class Files:
         return os.path.exists(self._abs(relpath))
 
     def write(self, relpath, text):
+        for folder in (PRIVATE_STATE, PRIVATE_RULES):  # git ignores it before anything is in there
+            if relpath.startswith(folder + "/") and self.read(folder + "/.gitignore") != IGNORE_ALL:
+                self.pending[folder + "/.gitignore"] = IGNORE_ALL
         self.pending[relpath] = text
 
     def listdir(self, relpath):
@@ -161,7 +168,7 @@ def applies_text(rec):
     says the same with paths: or triggers:, so a reader sees the scope of every rule where it is written."""
     path = (rec.get("file") or "CLAUDE.md").replace(os.sep, "/")
     folder = os.path.dirname(path).strip("/")
-    if folder in ("", ".", RULES_DIR):
+    if folder in ("", ".", RULES_DIR, PRIVATE_RULES):
         return "the whole project, in every session"
     if os.path.basename(path) not in CLAUDE_MDS:  # a file that a CLAUDE.md imports, maybe one of another folder
         return "every session that loads %s" % path
@@ -269,6 +276,13 @@ def claude_md_target(files):
         if files.exists(cand) or outside and os.path.islink(os.path.join(files.root, cand)):  # its target may be missing here
             return None if outside else cand
     return None if any(os.path.basename(f) == "AGENTS.md" for f in _claude_mds(files.root)) else "CLAUDE.md"
+
+
+def is_private(root, path):
+    """True for a file that is one person's own: a CLAUDE.local.md, or one in the plugin's private folders. What nsit
+    keeps about its lines is private too. A link to a shared file is shared."""
+    real = real_rel(root, path) or ""
+    return os.path.basename(real).lower() == "claude.local.md" or real.startswith((PRIVATE_STATE + "/", PRIVATE_RULES + "/"))
 
 
 def find_comment(lines, rec):
@@ -623,10 +637,12 @@ def place(files, rec, target=None):
     """Write a new rule where its scope says. Sets rec place and file. Returns the changes."""
     scope = rec["scope"]
     scoped = scope["paths"] or scope["words"] or scope["tools"]
-    path = None if scoped else target or claude_md_target(files)
+    private = rec.get("private")
+    path = None if scoped else target or (None if private else claude_md_target(files))
     if not path:
         kind = "store" if scope["words"] or scope["tools"] else "rules"
-        folder = RULES_DIR if kind == "rules" else STORE_DIR
+        folder = {"rules": PRIVATE_RULES if private else RULES_DIR,
+                  "store": PRIVATE_STATE + "/store" if private else STORE_DIR}[kind]
         # an id already holds a few of the rule's words; one from before rule files (r7) gets them added
         path = "%s/%s%s.md" % (folder, rec["id"], "-" + slugify(rec["text"]) if R.OLD_ID.fullmatch(rec["id"]) else "")
         rec["place"], rec["file"] = kind, path
@@ -709,7 +725,8 @@ def give_reason(files, rec, why):
     rec["why"] = one_line(why) if person else sentence(why)
     out = []
     if old and old.rstrip(".") != rec["why"].rstrip("."):
-        out.append(archive_update(files, rec["id"], "Why: " + old, "Why: " + rec["why"], "The reason changed."))
+        out.append(archive_update(files, rec["id"], "Why: " + old, "Why: " + rec["why"], "The reason changed.",
+                                  rec.get("private")))
     if rec.get("place") != "inline" or not files.exists(rec.get("file") or ""):
         return out
     lines, nl = _split(files.read(rec["file"]))
@@ -790,6 +807,8 @@ def adopt(root, files, index, path, line_index, last):
     )
     rec["text"] = text  # keep the person's words exactly
     rec["place"], rec["file"] = "inline", path
+    if is_private(root, path):
+        rec["private"] = True
     lines.insert(line_index + 1, comment_line(rec))
     files.write(path, _join(lines, nl))
     index.put(rec)
@@ -799,16 +818,17 @@ def adopt(root, files, index, path, line_index, last):
 ARCHIVE_HEAD = "# Retired rules\n\nRules that ended or changed, with when and why. Kept by the never-say-it-twice plugin.\n"
 
 
-def _union_merge(files):
-    """Two branches that each retire a rule both add at the end of the archive: git keeps both."""
-    if not files.exists(ATTRIBUTES):
-        files.write(ATTRIBUTES, ATTRIBUTES_TEXT)
+def _archived(files, private, entry):
+    """Add an entry at the end of the archive: the shared one, or one person's own."""
+    path = PRIVATE_ARCHIVE if private else ARCHIVE
+    if not private and not files.exists(ATTRIBUTES):
+        files.write(ATTRIBUTES, ATTRIBUTES_TEXT)  # two branches that each retire a rule both add here: git keeps both
+    files.write(path, (files.read(path) or ARCHIVE_HEAD).rstrip("\n") + "\n" + "\n".join(entry) + "\n")
+    return path
 
 
-def archive(files, rec, reason, by=None, old_text=None):
-    """Append an ended rule (or a replaced line a person wrote) to the archive."""
-    _union_merge(files)
-    text = files.read(ARCHIVE) or ARCHIVE_HEAD
+def archive(files, rec, reason, by=None, old_text=None, private=False):
+    """Append an ended rule (or a replaced line a person wrote) to the archive. private: for a line with no record."""
     title = old_text or (rec or {}).get("text", "")
     entry = ["", "## %s%s" % (("%s: " % rec["id"]) if rec else "", one_line(title)), ""]
     entry.append("- Ended: %s. %s" % (now_iso(), one_line(reason)))
@@ -819,17 +839,13 @@ def archive(files, rec, reason, by=None, old_text=None):
         entry.append("- Where it lived: %s (%s)" % (rec.get("file"), R.scope_label(rec)))
     if by:
         entry.append("- Replaced by: %s" % by)
-    files.write(ARCHIVE, text.rstrip("\n") + "\n" + "\n".join(entry) + "\n")
-    return Change(ARCHIVE, "archived", [], [entry[1]])
+    return Change(_archived(files, private or (rec or {}).get("private"), entry), "archived", [], [entry[1]])
 
 
-def archive_update(files, ref, before, after, reason):
+def archive_update(files, ref, before, after, reason, private=False):
     """Record a reference updated in place: the line before and after, and why."""
-    _union_merge(files)
-    text = files.read(ARCHIVE) or ARCHIVE_HEAD
     entry = ["", "## Updated %s" % ref, "",
              "- When: %s. %s" % (now_iso(), one_line(reason)),
              "- Before: %s" % one_line(before),
              "- After: %s" % one_line(after)]
-    files.write(ARCHIVE, text.rstrip("\n") + "\n" + "\n".join(entry) + "\n")
-    return Change(ARCHIVE, "recorded", [], [entry[1]])
+    return Change(_archived(files, private, entry), "recorded", [], [entry[1]])
