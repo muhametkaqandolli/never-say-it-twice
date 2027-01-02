@@ -28,9 +28,9 @@ class _Lazy:
         return getattr(self._module, attr)
 
 
-capture, draft, ending, enforce, failures, generated, moved, own, stale, state, tidy, triggers, weaker = (
-    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "moved", "own", "stale", "state",
-                       "tidy", "triggers", "weaker"))
+capture, draft, ending, enforce, failures, generated, keeping, moved, own, stale, state, tidy, triggers, weaker = (
+    _Lazy(n) for n in ("capture", "draft", "ending", "enforce", "failures", "generated", "keeping", "moved", "own", "stale",
+                       "state", "tidy", "triggers", "weaker"))
 P, R, S = _Lazy("places"), _Lazy("rules"), _Lazy("similar")
 
 
@@ -224,6 +224,7 @@ def user_prompt_submit(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     sess = state.session(root, sid)
+    sess.pop("asked_to_keep", None)  # an interrupted turn has no Stop: its answer says nothing about this prompt
     drafts = []
     if not found["correction"]:  # a correction is counted with `nsit break`, as before
         from .util import person
@@ -293,7 +294,8 @@ def pre_tool_use(data, root):
     so it is refused at once with how to rerun it plainly. A rule never depends on an approval.
 
     The one thing that does is taking a block away: a call that weakens a rule that blocks asks the person, in every
-    mode. With nobody to answer, Claude Code refuses it and the block holds.
+    mode. With nobody to answer, Claude Code refuses it and the block holds. Keeping a rule asks too when the person
+    set the plugin to (keeping.py).
     """
     command = (data.get("tool_input") or {}).get("command") if data.get("tool_name") in SHELL_TOOLS else None
     mode = data.get("permission_mode")
@@ -306,8 +308,13 @@ def pre_tool_use(data, root):
         return held
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
-    asked = weaker.ask(command, root, data["tool_name"], data.get("cwd")) \
-        if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny" else None
+    asked = None
+    if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny":
+        asked = weaker.ask(command, root, data["tool_name"], data.get("cwd"))
+        keeps = keeping.ask(command, root, data.get("session_id"), data["tool_name"], data.get("cwd"))
+        if keeps:
+            _asked_to_keep(root, data.get("session_id"))
+            asked = "%s %s" % (asked, keeps) if asked else keeps
     if asked:
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
         out = dict(out or {}, hookSpecificOutput=spec)
@@ -321,6 +328,18 @@ def pre_tool_use(data, root):
         except Exception:  # never cost the call its decision
             pass
     return out
+
+
+def _asked_to_keep(root, sid):
+    """Remember that the person was asked to keep a rule, and what was kept by then: if that is still so at Stop, they
+    said no, and Stop must not send Claude to ask again. Never costs the call its question."""
+    try:
+        with locked(root):
+            sess = state.session(root, sid)
+            sess["asked_to_keep"] = R.Index(root, P.Files(root)).revision
+            state.save_session(root, sid, sess, Redactor(root))
+    except Exception as e:
+        print("never-say-it-twice: could not note the question: %s" % e, file=sys.stderr)
 
 
 def _moved_first(data, root):
@@ -504,6 +523,8 @@ def stop(data, root):
             found.append((f, other))
     if found:
         failures.mark_asked(sess)
+    asked_to_keep = sess.pop("asked_to_keep", None)
+    refused = asked_to_keep is not None and asked_to_keep == revision
     asked_now = any((sess.get(kind) or {}).get("keys") and not (sess.get(kind) or {}).get("asked") for kind in FINDINGS)
     left = _left_as_they_were(sess, root, files, index) if asked_now else []
     judged = sess.get("judged") or {}
@@ -513,11 +534,13 @@ def stop(data, root):
         if judged.get("revision") == revision:  # nothing was retired or kept since the session began
             again = ending.judge_again(root, index, judged["keys"])
             left = left + [again] if again else left
-    if not (pending or found or asked_now or judge_now):
+    if not (pending or found or asked_now or judge_now or asked_to_keep is not None):
         return None
     state.save_session(root, sid, sess, Redactor(root))
     if data.get("stop_hook_active"):
         return None  # never hold a turn twice in a row
+    if refused:  # the person was asked and nothing was kept: an answer, not something left as it was
+        pending, mine, left_open, found = None, [], [], []
     reasons = []
     if left_open:
         reasons.append(draft.stop_reason(left_open, capture.FILTERED))

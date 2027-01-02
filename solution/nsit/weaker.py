@@ -134,11 +134,16 @@ def _only_text(command, tool, parts):
         and not any(p.startswith("sed ") and SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in parts)
 
 
-def _other_form(command, tool):
-    """True when a command that is not one plain `nsit` call runs one that may weaken a rule."""
+def _may_weaken(said):
+    return said[0] in VERBS and (said[0] != "break" or re.search(r"\s--(?:p|con|j)", " " + " ".join(said[1:])) is not None)
+
+
+def _other_form(command, tool, does=_may_weaken, verbs=VERBS):
+    """True when a command that is not one plain `nsit` call runs one that may weaken a rule, or that does what
+    `does` looks for in its words."""
     parts = shell.commands_of(command, tool)
     if parts is None:  # it can't be read
-        return own.runs_nsit(command, tool) and re.search(r"\bnsit\b.*\b(?:%s)\b" % "|".join(VERBS), command, re.S) is not None
+        return own.runs_nsit(command, tool) and re.search(r"\bnsit\b.*\b(?:%s)\b" % "|".join(verbs), command, re.S) is not None
     if _only_text(command, tool, parts):
         for one in [h for part in parts for h in shell.handed_on([part])]:
             for said in shell.commands_of(one, tool) or []:
@@ -147,7 +152,7 @@ def _other_form(command, tool):
     for part in parts:
         m = OTHER_FORM.match(part)
         said = OPTIONS.sub("", m.group("args"), count=1).split(None, 1) if m else []
-        if said and said[0] in VERBS and (said[0] != "break" or re.search(r"\s--(?:p|con|j)", " " + " ".join(said[1:]))):
+        if said and does(said):
             return True
     return False
 
