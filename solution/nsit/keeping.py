@@ -24,7 +24,8 @@ OPTION = "CLAUDE_PLUGIN_OPTION_ASK_BEFORE_KEEPING"
 
 VERBS = ("add", "keep", "replace", "restore", "why", "update")
 WITH_WORDS = ("break", "enforce", "move")  # these add words only with one of:
-WORDS = re.compile(r"\s--(?:why|l|j)")  # --why, --leave, --json
+WORDS = re.compile(r"\s--(?:w(?:h(?:y)?)?(?![a-z])|l|j)")  # --why, --leave and --json, or the start of one
+MOST_SHOWN, MOST_NAMED = 1000, 12
 
 NO_ANSWER = ("If nobody is there to answer, or the answer is no, nothing is kept: don't look for another way, drop the "
              "draft if there is one, and tell the person what was not kept.")
@@ -46,13 +47,23 @@ def _words_in(rec):
     return [one_line(w) for w in (rec.get("text"), rec.get("why"), R.asked_by(rec), end, rec.get("left")) if w]
 
 
-def _here(ctx):
-    """What the rules and the lines a person wrote say now, and each part of a line: the rule and its reason."""
+def _same(text):
+    """A text to compare by: nsit ends a rule with a full stop, which is no new word."""
+    return one_line(text).rstrip(".").lower()
+
+
+def _here(ctx, ref):
+    """What the rules and the lines a person wrote say now, and each part of a line: the rule and its reason. The file
+    the call names counts line by line, since a line too short to look like a rule isn't among them."""
     out = set()
     for rec in ctx.index.active():
-        out.update(_words_in(rec))
-    for _, text, _ in P.whole_lines(ctx.root, ctx.files):
-        out.update([one_line(text)] + [one_line(part) for part in text.partition(" Why: ")])
+        out.update(_same(w) for w in _words_in(rec))
+    lines = [text for _, text, _ in P.whole_lines(ctx.root, ctx.files)]
+    m = cli.REF_LINE.match((ref or "").strip())
+    if m:
+        lines += [P.strip_mark(line) for line in ctx.files.read(ctx.in_project(m.group(1))).splitlines()]
+    for text in lines:
+        out.update([_same(text)] + [_same(part) for part in text.partition(" Why: ")])
     return out
 
 
@@ -82,16 +93,25 @@ def _tokens(text):
 
 def _new_words(ctx, args, cwd, named):
     """The words the call would put into the rules, as [text]; [] when it adds none."""
-    before = _here(ctx)
+    try:
+        before = _here(ctx, getattr(args, "ref", None))
+    except cli.Fail:
+        return []  # a file outside the project: nsit refuses it too
     if not weaker._after(ctx, args, cwd, named):
         return []
     if args.command == "update":  # one reference swapped for another, in a rule or in a person's line
-        return [one_line(args.from_text), one_line(args.to_text)]
+        return [ctx.redactor.text(one_line(t)) for t in (args.from_text, args.to_text)]
     out = []
     for rec in ctx.index.as_saved().values():
         if rec.get("status") == "active":
-            out += [w for w in _words_in(rec) if w not in before and w not in out]
+            out += [w for w in _words_in(rec) if _same(w) not in before and w not in out]
     return out
+
+
+def _cut(text):
+    """What the person is asked about, and how much of it isn't shown."""
+    left = len(text) - MOST_SHOWN
+    return '"%s"' % text if left <= 0 else '"%s" (and %d more characters, not shown here)' % (text[:MOST_SHOWN], left)
 
 
 def _adds(said):
@@ -119,13 +139,14 @@ def ask(command, root, sid, tool="Bash", cwd=None):
         return _reason(root, mode, "What it would keep can't be told first.")
     if not new:
         return None
-    what = "It would keep: %s." % "; ".join('"%s"' % w[:300] for w in new)
+    what = "It would keep: %s." % "; ".join(_cut(w) for w in new)
     if mode == UNTYPED:
         said = _tokens(_typed(root, sid))
         missing = [word for stem, word in _tokens(" ".join(new)).items() if stem not in said]
         if not missing:
             return None
-        what += " Not in your last prompt: %s." % ", ".join(missing[:12])
+        more = " and %d more" % (len(missing) - MOST_NAMED) if len(missing) > MOST_NAMED else ""
+        what += " Not in your last prompt: %s%s." % (", ".join(missing[:MOST_NAMED]), more)
     return _reason(args.project, mode, what)
 
 

@@ -224,6 +224,7 @@ def user_prompt_submit(data, root):
     files = P.Files(root)
     index = R.Index(root, files)
     sess = state.session(root, sid)
+    sess.pop("asked_to_keep", None)  # an interrupted turn has no Stop: its answer says nothing about this prompt
     drafts = []
     if not found["correction"]:  # a correction is counted with `nsit break`, as before
         from .util import person
@@ -307,12 +308,13 @@ def pre_tool_use(data, root):
         return held
     out = rules_before(data, root)
     spec = (out or {}).get("hookSpecificOutput") or {}
-    asked = weaker.ask(command, root, data["tool_name"], data.get("cwd")) \
-        if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny" else None
-    if not asked and command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny":
-        asked = keeping.ask(command, root, data.get("session_id"), data["tool_name"], data.get("cwd"))
-        if asked:
+    asked = None
+    if command and "nsit" in command.lower() and spec.get("permissionDecision") != "deny":
+        asked = weaker.ask(command, root, data["tool_name"], data.get("cwd"))
+        keeps = keeping.ask(command, root, data.get("session_id"), data["tool_name"], data.get("cwd"))
+        if keeps:
             _asked_to_keep(root, data.get("session_id"))
+            asked = "%s %s" % (asked, keeps) if asked else keeps
     if asked:
         spec = dict(spec, hookEventName="PreToolUse", permissionDecision="ask", permissionDecisionReason=asked)
         out = dict(out or {}, hookSpecificOutput=spec)
