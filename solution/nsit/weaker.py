@@ -32,6 +32,11 @@ OTHER_FORM = re.compile(r"(?:(?:npx|sh|bash|py|python[\d.]*)\s+(?:-\S+\s+)*(?:.*
 OPTIONS = re.compile(r"(?:--p[a-z]*(?:=\S+|\s+\S+)\s+)*")
 TAKES_TEXT = ("cd", "echo", "gh", "grep", "printf", "rg", "sed")  # not git: an alias runs its text
 SED_RUNS = re.compile(r"(?:[^\w\s]|\d)[gIimpM\d]*e[gIimpM\d]*(?=[\s;}]|$)|\se(?=[\s;}]|$)")  # sed's own e: `1e date`, `s/a/b/e`
+# One sed call that only changes text, as it is typed: one script in single quotes that is one `s/.../.../` without an e,
+# and then plain file names. Only there can a rule's random id (-47e) be told from sed's own e: sed takes any sign, letter
+# or digit between the parts of an s, and a word that looks like a script may be a file.
+SED_PLAIN = re.compile(r"""\s*sed[ \t]+(?:-[iEnr]+[ \t]+)*(?:-e[ \t]+)?'s([/|,#@])(?:(?!\1)[^\\'"]|\\[^'"])*\1(?:(?!\1)[^\\'"]|\\[^'"])*"""
+                       r"""\1[gIimpM\d]*'(?:[ \t]+[\w./][\w./-]*)*[ \t]*(?=\Z|&&|;)""")
 MAYBE = "It may take the block off a rule (this form of the call can't be checked first)."
 NO_ANSWER = ("If nobody is there to answer, the rule keeps blocking: don't look for another way, do the task the way the "
              "rule says and tell the person what it held back.")
@@ -129,9 +134,12 @@ def _only_text(command, tool, parts):
         return False
     rest = own.QUOTED[tool].sub(lambda m: "x" if m.group(0)[0] in "$'" else m.group(0), own._as_read(command, tool))
     programs = shell.commands_of(rest, tool)
+    seds = [p for p in parts if p.startswith("sed ")]
+    if len(seds) == 1 and SED_PLAIN.match(command):
+        seds = []
     takes = TAKES_TEXT + (() if any(p.startswith("git ") and "nsit" in p.lower() for p in parts) else ("git",))
     return bool(programs) and "nsit" not in rest.lower() and all(p.split(" ", 1)[0] in takes for p in programs) \
-        and not any(p.startswith("sed ") and SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in parts)
+        and not any(SED_RUNS.search(re.sub(r"\s-\w*e(?=\s)", " ", p)) for p in seds)
 
 
 def _other_form(command, tool):

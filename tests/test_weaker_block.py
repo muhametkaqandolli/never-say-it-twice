@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 from tests.helpers import RECORDS, Project, git
 
@@ -163,6 +164,38 @@ class Weakening(Case):
                         "sed -i 's/old/`nsit retire r1 --reason x`/' docs/a.md && git diff",
                         "gh api x -f body='Run $(nsit retire r1 --reason x)'"):
             self.assertIsNone(self.call(command)[0], command)
+
+    def test_a_random_id_is_not_seds_own_e(self):
+        for letters in ("47e", "3e5", "e12"):
+            p = Project("# Shop\n")
+            self.addCleanup(p.cleanup)
+            with mock.patch("nsit.rules._letter", side_effect=letters):
+                code, out, err = p.run("add", "--rule", "Never force-push", "--why", "it lost work", "--tool", "Bash",
+                                       "--pattern", "git push.*--force", "--block-first", "--force")
+            self.assertEqual(code, 0, out + err)
+            rid, = [r for r in os.listdir(p.path(".claude/never-say-it-twice/records"))]
+            rid = rid[:-len(".json")]
+            self.assertTrue(rid.endswith("-" + letters), rid)
+            self.p = p
+            for name in (rid, letters):  # nsit takes the letters alone too
+                for command in ("sed -i 's/old/run `nsit retire %s --reason x`/' docs/a.md", "sed -i 's/old/see `nsit retire %s`/g' docs/a.md",
+                                "sed -i -e 's|old|see `nsit retire %s`|' docs/a.md && git diff"):
+                    self.assertIsNone(self.call(command % name)[0], command % name)
+                for command in ("sed 's/.*/echo `nsit retire %s --reason x`/e' a.md", 'bash -c "nsit retire %s --reason x"',
+                                "sed -e 's/.*/echo $(nsit retire %s --reason x)/' -e e a.md",
+                                "sed 's/a/b/;s/.*/echo `nsit retire %s --reason x`/e' a.md"):
+                    self.asks(command % name, permission_mode="bypassPermissions")
+
+    def test_seds_e_hidden_in_an_id_or_by_the_shell(self):
+        """sed takes any sign, letter or digit between its parts, the shell may put the last one in, and with a later
+        -e the first word is a file."""
+        for command in ("sed 's7.*7`nsit retire r1` #no-force-push-47e' a.md", "sed 's-X-`nsit retire r1`;rule-47e' a.md",
+                        "sed -e 's/.*/`nsit retire r1`/' -e 's-;no-pushes-47e' a.md", r"sed 's/a/`nsit retire r1`'$'\57e;#/' a.md",
+                        "sed 's/a/`nsit retire r1`'\"${D}\"'e;#/' a.md", "sed 's/a/b/;s7.*7`nsit retire r1` #x-47e' a.md",
+                        "sed s/a -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md", "sed s/a '>' -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md",
+                        "sed '-i -e' s/a -e 's|.*|`nsit retire r1`|e;s/x/y/' a.md", "sed 's/a/b/' a.md -e 's/.*/`nsit retire r1`/e'",
+                        "sed 's/a/b/' a.md && sed 's/.*/`nsit retire r1`/e' a.md"):
+            self.asks(command, permission_mode="bypassPermissions")
 
     def test_asking_changes_nothing(self):
         before = snapshot(self.p.root)
