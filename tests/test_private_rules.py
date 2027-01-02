@@ -195,7 +195,8 @@ class PrivateRules(unittest.TestCase):
         self.add("Use the zebra API", "--private", "--until", "path-gone:src/a.ts")
         git(self.p.root, "rm", "-q", "src/a.ts")
         git(self.p.root, "commit", "-q", "-m", "gone")
-        self.p.hook("SessionStart", source="startup")
+        note = json.dumps(self.p.hook("SessionStart", source="startup"))
+        self.assertIn(KEPT + "archive.md", note)
         self.assertEqual([r["status"] for r in self.rules().values()], ["retired"])
         self.assertIn("zebra", self.p.read(KEPT + "archive.md").lower())
         self.assertNothingShared()
@@ -225,11 +226,39 @@ class PrivateRules(unittest.TestCase):
         out = self.ok("add", "--private", "--rule", "Save dates in UTC", "--source", "from now on, dates are saved in UTC")
         self.assertNotIn("nsit replace", out)
 
-    def test_a_shared_add_can_go_beside_a_private_rule_that_says_the_same(self):
-        self.add("Use pnpm, not npm", "--private")
-        code, out, _ = self.p.run("add", "--rule", "Use pnpm, not npm")
-        self.assertEqual(code, 3)
-        self.assertIn("is private", out)
+    def similar(self, rule, *extra):
+        code, out, err = self.p.run("add", "--rule", rule, "--pattern", "npm install", "--correction", *extra)
+        self.assertEqual(code, 3, out + err)
+        return out
+
+    def test_an_add_is_never_sent_to_change_a_rule_of_the_other_side(self):
+        for there, new in (([], ["--private"]), (["--private"], [])):
+            with self.subTest(new=new):
+                self.p = self.project()
+                other = self.add("Use pnpm, not npm", *there)
+                out = self.similar("Use pnpm, not npm", *new)
+                self.assertIn("--force", out)
+                for verb in ("replace", "enforce", "break"):
+                    self.assertNotIn(verb + " ", out)
+                own = self.add("Use pnpm, not npm, for packages", *new)  # with one of each side, only its own is named
+                out = self.similar("Use pnpm, not npm", *new)
+                self.assertIn("nsit enforce %s" % own["id"], out)
+                self.assertNotRegex(out, "(replace|enforce|break) %s" % other["id"])
+
+    def test_a_project_decision_is_never_sent_into_a_private_rule(self):
+        rid = self.add("Use npm to install packages", "--private")["id"]
+        said = "We no longer use npm to install packages, from now on always use pnpm to install packages"
+        self.assertNotIn(rid, json.dumps(self.p.hook("UserPromptSubmit", prompt=said)))
+        self.assertNotIn("replace " + rid, json.dumps(self.p.hook("SessionStart", source="startup", session_id="s2")))
+        _, out, _ = self.p.run("add", "--rule", "Use pnpm to install packages", "--source", said)
+        self.assertNotIn("replace " + rid, out)
+        self.ok("keep", "d1", "--force", "--rule", "Use pnpm to install packages")
+        self.assertIn("Use pnpm to install packages", self.p.read("CLAUDE.md"))
+
+    def test_a_correction_still_names_the_private_rule_it_is_about(self):
+        rid = self.add("Use pnpm, not npm, to install packages", "--private")["id"]
+        said = "no, I told you: use pnpm, not npm, to install packages"
+        self.assertIn(rid, json.dumps(self.p.hook("UserPromptSubmit", prompt=said)))
 
     def test_of_two_copies_the_private_one_goes(self):
         private = self.add("Use pnpm, not npm, to install packages", "--private")

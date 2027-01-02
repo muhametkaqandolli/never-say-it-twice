@@ -324,11 +324,12 @@ class Ctx:
             self.files.commit()
 
     def candidates(self, private=False):
-        """Kept rules and lines a person wrote: (ref, text, where). private: only what a private rule may replace."""
+        """Kept rules and lines a person wrote: (ref, text, where). Only those a new rule may replace: a private one
+        takes the place of private ones, a shared one of shared ones."""
         out = [(rec["id"], rec["text"], rec.get("file") or "") for rec in self.index.active()
-               if rec.get("private") or not private]
+               if bool(rec.get("private")) == private]
         return out + [(ref, text, f) for ref, text, f in P.whole_lines(self.root, self.files)
-                      if not private or P.is_private(self.root, f)]
+                      if P.is_private(self.root, f) == private]
 
     def private(self, args):
         """True when the rule is for this person only: --private, or --file CLAUDE.local.md."""
@@ -445,6 +446,10 @@ def _other_generated(ctx, args):
 def _print_similar(ctx, hits):
     for ref, text, where, score, reason in hits:
         print("  %-22s %s  [%s]%s" % (ref, shown(text), reason, " (private)" if P.is_private(ctx.root, where) else ""))
+
+
+def _are(refs):
+    return "%s %s" % (", ".join(refs), "is" if len(refs) == 1 else "are")
 
 
 def _say_private(ctx, rec):
@@ -581,14 +586,23 @@ def cmd_add(ctx, args):
         if hits:
             print("Not added yet: these rules look related to the new one.")
             _print_similar(ctx, hits)
-            if not private and all(P.is_private(ctx.root, hit[2]) for hit in hits):
-                print("What is there is private, for this person only. If the new rule is for the whole project, run the "
-                      "same add again with --force.")
-            print("If one of them already says this and still holds, add nothing: the rule is kept once. Use its id "
-                  "or FILE:LINE as it is:")
-            for line in _keep_once_steps(args, hits[0][0]):
+            same = [hit[0] for hit in hits if P.is_private(ctx.root, hit[2]) == private]  # the other side is left alone
+            if len(same) < len(hits) and private:
+                print("%s the project's, shared with everyone: leave it as it is, whatever the private rule says. If it "
+                      "already says the same, add nothing; else run the same add again with --force, and both are kept."
+                      % _are([hit[0] for hit in hits if hit[0] not in same]))
+            elif len(same) < len(hits):
+                print("%s private, for this person only, so the project doesn't have it: leave it as it is, and run the "
+                      "same add again with --force." % _are([hit[0] for hit in hits if hit[0] not in same]))
+            if not same:
+                return EXIT_SIMILAR
+            print("If %s already says this and still holds, add nothing: the rule is kept once. Use its id "
+                  "or FILE:LINE as it is:" % ("one of them" if len(same) == len(hits) else " or ".join(same)))
+            for line in _keep_once_steps(args, same[0]):
                 print("  " + line)
-            print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule.")
+            print("If one of them says something else that is now wrong, run `replace <id or FILE:LINE>` with the new rule."
+                  if len(same) == len(hits) else
+                  "If it says something else that is now wrong, run `replace %s` with the new rule." % same[0])
             print("If the new rule is different from all of them, run the same add again with --force.")
             return EXIT_SIMILAR
         if _old_line_first(ctx, args, rule, private):
@@ -892,7 +906,9 @@ def cmd_restore(ctx, args):
     ctx.save()
     _print_changes(ctx, "Restored %s (%s) to %s" % (rec["id"], R.scope_label(rec), rec["file"]), rule=rec)
     if related:
-        print("Note: these rules look related. If one says the same, retire it, so the rule is kept once:")
+        print("Note: these rules look related. If one says the same, retire %s, so the rule is kept once:" % (
+            "the private one" if any(P.is_private(ctx.root, f) != bool(rec.get("private")) for _, _, f, _, _ in related)
+            else "it"))
         _print_similar(ctx, related)
     _say_if_frozen(rec)
     return EXIT_OK
