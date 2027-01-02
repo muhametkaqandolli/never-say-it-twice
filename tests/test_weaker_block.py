@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 
-from tests.helpers import Project, git
+from tests.helpers import RECORDS, Project, git
 
 BLOCKED = "git push --force origin main"
 DB = "supabase db reset"
@@ -135,9 +135,24 @@ class Weakening(Case):
                                   ("Bash", "echo 'a' # don't\ngit status \"$(nsit retire r1 --reason $(date))\" 'b'")):
                 self.asks(command, tool=tool, permission_mode=mode)
 
+    def test_a_program_that_runs_its_text(self):
+        for command in ("git -c alias.x='!echo $(nsit retire r1 --reason x)' x",
+                        "git config alias.x '!echo `nsit retire r1 --reason x`'",
+                        "sed '1e echo $(nsit retire r1 --reason x)' a.md",
+                        "sed -e 's/.*/echo $(nsit retire r1 --reason x)/e' a.md",
+                        "sed 's|.*|echo `nsit retire r1 --reason x`|ge' a.md"):
+            self.asks(command, permission_mode="bypassPermissions")
+
+    def test_a_path_with_a_space(self):
+        for command in ('sh "/c/Users/My Name/p/bin/nsit" retire r1 --reason x', "bash '/opt/my tools/nsit' enforce r1 --pattern zzz",
+                        '"/c/Users/My Name/p/bin/nsit" retire r1 --reason x', "sh -e '/a b/c d/nsit' retire r1 --reason x"):
+            self.asks(command, permission_mode="bypassPermissions")
+        self.assertIsNone(self.call("sh '/a b/nsit' list", permission_mode="bypassPermissions")[0])
+
     def test_text_that_only_mentions_it(self):
         for command in ("git commit -m 'nsit retire r1 --reason x'", "echo 'nsit retire r1'", "grep -rn 'nsit retire' docs",
                         "sed -i 's/old/run `nsit retire r1 --reason x`/' docs/a.md",
+                        "sed -i -e 's/old/run `nsit retire r1 --reason x`/g' docs/e.md",
                         "gh api x -f body='Run $(nsit retire r1 --reason x)'"):
             self.assertIsNone(self.call(command)[0], command)
 
@@ -195,6 +210,22 @@ class StillRuns(Case):
                         "nsit enforce r1", "nsit retire r1 --because x"):
             self.runs(command)
 
+    def test_a_record_that_cannot_be_read(self):
+        self.p.write(RECORDS + "/other.json", "<<<<<<< HEAD\n{}\n=======\n")
+        self.p._learn = lambda: None  # the helper reads the records too
+        self.runs("nsit add --rule 'Use tabs' --why 'the editor does'")  # it stops, and names the file to put right
+        self.assertIsNone(self.call("git status")[0])
+
+    def test_an_odd_record_does_not_stop_the_others(self):
+        rec = json.loads(self.p.read(RECORDS + "/" + self.p.real("r1") + ".json"))
+        for more in (dict(until="soon"), dict(until=["x"]), dict(scope="src"), dict(source="CLAUDE.md")):
+            with self.subTest(**more):
+                self.p.write(RECORDS + "/other.json", json.dumps(dict(rec, **more)))
+                self.asks("nsit retire r1 --reason x")
+                if more.get("scope") != "src":  # there the rule check before this one fails already (task #314)
+                    self.asks("bash -c 'nsit retire r1 --reason x'")
+                self.runs("nsit add --rule 'Use tabs' --why 'the editor does'")
+
     def test_a_rule_that_only_reminds(self):
         self.nsit("add", "--rule", "Never reset the database", "--why", "data", "--pattern", "supabase db reset", "--force")
         self.runs("nsit retire r2 --reason 'x'")
@@ -235,6 +266,16 @@ class FilesLeftAlone(Case):
         self.asks("nsit move r1 --paths 'src/app/**'", "src/app")
         self.asks("nsit replace r1 --rule 'Be careful in src/billing'", "take the block off")
         self.asks("nsit enforce r1 --tool Edit --content 'zzz' --block-first")
+
+    def test_paths_are_read_from_the_folder_the_call_runs_in(self):
+        self.p.write("api/src/billing/a.ts", "1\n")
+        self.p.write("api/only/a.ts", "1\n")
+        here = self.p.path("api")
+        self.asks("nsit move r1 --paths './src/billing/**'", "api/src/billing", cwd=here)  # not the folder it blocks
+        self.asks("nsit move r1 --paths 'only/**'", "api/only", cwd=here)
+        self.runs("nsit move r1 --paths '../src/billing/**'", cwd=here)
+        self.runs("nsit move r1 --paths 'src/billing/**'", cwd=here)  # both have it: nsit stops and asks which one
+        self.runs("nsit move r1 --paths 'src/billing/**'")
 
     def test_a_pattern_on_top_is_no_weaker(self):
         self.runs("nsit enforce r1 --tool Bash --pattern 'billing-cli' --block-first")
