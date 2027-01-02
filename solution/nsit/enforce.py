@@ -181,10 +181,6 @@ def _where(rec):
     return "%s, %s" % (rec.get("file") or "kept rules", R.scope_label(rec))
 
 
-# What a record with odd values raises: it comes with the repo.
-ODD = (AttributeError, KeyError, TypeError, ValueError, re.error)
-
-
 def _hits(index, tool, tool_input, text, cwd):
     """The rules this call breaks: [(rec, what breaks it, whether it is a file the rule leaves alone)]."""
     root, added, found = index.root, None, []
@@ -196,7 +192,7 @@ def _hits(index, tool, tool_input, text, cwd):
             what = text if frozen else _found(rec, tool, text, added or ())
             if what is not None and _live(root, rec):
                 found.append((rec, what, frozen))
-        except ODD as e:
+        except Exception as e:  # it comes with the repo, so its values may be anything
             index.drop(rec, e)
     return found
 
@@ -219,7 +215,7 @@ def _count(index, hits, redactor):
             else:
                 rec["blocked"] = int(rec.get("blocked") or 0) + 1
             deny_reason([rec])  # an odd record fails here, not once the others are decided
-        except ODD as err:
+        except Exception as err:
             index.drop(rec, err)
             continue
         (denied if blocks else reminded).append(rec)
@@ -240,7 +236,7 @@ def _save(root, index, changed, redactor):
         try:
             P.refresh(files, rec)
             files.commit()
-        except (OSError, ValueError):
+        except Exception:  # the count is saved
             pass
 
 

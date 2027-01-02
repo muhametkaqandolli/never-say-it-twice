@@ -70,7 +70,8 @@ class KeepBlocking(unittest.TestCase):
     # -- one broken record
 
     def test_the_other_rules_block_beside_a_broken_record(self):
-        for text in (None, "{", "[]", '{"status": "active", "when": 5, "scope": "x", "enforce": "x", "text": null}',
+        for text in (None, "{", "[]", "[" * 200000,
+                     '{"status": "active", "when": 5, "scope": "x", "enforce": "x", "text": null}',
                      '{"status": "active", "enforce": {"tool": "Bash", "pattern": "git push"}}',
                      '{"status": "active", "text": "x", "source": "odd", "until": "x", "breaks": 3, '
                      '"enforce": {"tool": "Bash", "pattern": "."}}'):
@@ -90,7 +91,8 @@ class KeepBlocking(unittest.TestCase):
         for odd in ({"enforce": dict(blocking), "blocked": "a"}, {"enforce": dict(blocking), "breaks": [1]},
                     {"enforce": dict(blocking, since=None), "breaks": 3}, {"enforce": dict(blocking), "until": 5},
                     {"enforce": "x"}, {"scope": 5}, {"scope": frozen, "text": "Never edit `src/gen`"}, {"when": 5},
-                    {"text": None}, {"source": "x"}):
+                    {"text": None}, {"source": "x"}, {"enforce": dict(blocking), "blocked": float("inf")},
+                    {"enforce": dict(blocking, pattern="a{99999999999}")}):
             with self.subTest(odd=odd):
                 self.break_record("r2", json.dumps(dict(good, **odd)))
                 out = self.bash("git push --force")
@@ -178,6 +180,44 @@ class KeepBlocking(unittest.TestCase):
             self.assertEqual(self.decision(self.bash("db reset")), "deny")
         finally:
             os.chmod(self.p.path("CLAUDE.md"), 0o644)
+
+    def test_a_saved_count_is_never_called_unsaved(self):
+        with open(self.record("r2"), encoding="utf-8") as f:
+            good = json.load(f)
+        for odd in ({"source": "x"}, {"who": None, "when": None, "updates": [5]}):  # its comment can't be written
+            with self.subTest(odd=odd):
+                self.break_record("r2", json.dumps(dict(good, **odd)))
+                out = self.bash("db reset")
+                self.assertIn("is counted", out["hookSpecificOutput"]["additionalContext"])
+                self.assertNotIn("systemMessage", out)
+                with open(self.record("r2"), encoding="utf-8") as f:
+                    self.assertEqual(len(json.load(f)["breaks"]), 1)
+
+    @unittest.skipIf(hasattr(os, "geteuid") and os.geteuid() == 0, "root writes anywhere")
+    def test_an_old_index_that_can_be_read_but_not_converted(self):
+        rule = {"text": "Never publish", "why": "x", "who": "Ana", "when": "2026-11-01T10:00Z", "status": "active",
+                "place": "inline", "file": "CLAUDE.md", "scope": {"paths": [], "words": [], "tools": []},
+                "source": {"kind": "prompt", "text": "x"},
+                "enforce": {"tool": "Bash", "pattern": "npm publish", "since": "2026-11-01T10:00Z"}}
+        self.p.write(STATE + "/index.json", json.dumps({"rules": {"r9": rule}}))
+        with no_writes(self.p.path(RECORDS)):
+            self.assertEqual(self.bash("ls"), {})
+            out = self.bash("npm publish")
+            self.assertEqual(self.decision(out), "deny")
+            self.assertNotIn("can't read", out["systemMessage"])
+
+    def test_the_note_keeps_what_another_hook_saved(self):
+        from nsit import hooks, state
+        from nsit.redact import Redactor
+        self.break_record("r2")
+        real = hooks.Redactor
+
+        def meanwhile(root):  # another hook of the same session writes before this one has the lock
+            state.save_session(root, "s", {"shown": ["r7"]}, Redactor(root))
+            return real(root)
+        with mock.patch("nsit.hooks.Redactor", meanwhile):
+            self.assertTrue(hooks._broken_note(self.p.root, "s", {"x.json": "odd"}, False))
+        self.assertEqual(state.session(self.p.root, "s"), {"shown": ["r7"], "broken": ["x.json"]})
 
     def test_a_state_folder_that_is_a_file(self):
         import shutil

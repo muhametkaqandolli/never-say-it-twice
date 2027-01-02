@@ -79,13 +79,12 @@ def _said(out, message):
 def _broken_note(root, sid, broken, always):
     """Tell the person, once a session, which rule files can't be read. When that can't be noted down, only with
     always: else every call would say it."""
-    sess = state.session(root, sid)
-    if not set(broken) - set(sess.get("broken") or []):
+    if not set(broken) - set(state.session(root, sid).get("broken") or []):
         return None
-    sess["broken"] = sorted(broken)
     redactor = Redactor(root)
     try:
         with locked(root):
+            sess = dict(state.session(root, sid), broken=sorted(broken))
             state.save_session(root, sid, sess, redactor)
     except Exception:
         if not always:

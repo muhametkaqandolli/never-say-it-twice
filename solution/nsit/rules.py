@@ -217,7 +217,7 @@ def _dump(rec):
 def _parse(where, raw):
     try:
         data = json.loads(raw)
-    except ValueError as e:
+    except (ValueError, RecursionError) as e:
         if "<<<<<<<" in raw:
             raise IndexError_("%s has git conflict markers: two branches changed this rule. Keep one side, "
                               "then make sure it is valid JSON" % where)
@@ -241,7 +241,7 @@ class Index:
         self.root = root
         self.files = files
         self.broken = {}  # {the file: what is wrong with it}
-        skip = (IndexError_, OSError) if skip_broken else ()
+        skip = Exception if skip_broken else ()
         self.converted = None
         try:
             self.converted = convert_once(root)
@@ -268,6 +268,8 @@ class Index:
                 old = _parse(OLD_INDEX, files.read(OLD_INDEX) or "{}").get("rules")
             except skip as e:
                 old = self.broken[OLD_INDEX] = str(e)
+            if isinstance(old, dict):
+                self.broken.pop(OLD_INDEX, None)  # not converted, but read
             recs += [dict(rec, id=rid) for rid, rec in (old if isinstance(old, dict) else {}).items()
                      if isinstance(rec, dict) and ID_RE.fullmatch(rid) and rid not in self._raw]
         for rec in recs:
