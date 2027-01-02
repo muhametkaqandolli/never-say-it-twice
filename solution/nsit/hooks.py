@@ -87,7 +87,7 @@ def _broken_note(root, sid, broken, always):
     try:
         with locked(root):
             state.save_session(root, sid, sess, redactor)
-    except OSError:
+    except Exception:
         if not always:
             return None
     return redactor.text("never-say-it-twice can't read %s, so what it says doesn't hold until it is put right; the "
@@ -397,7 +397,7 @@ def rules_before(data, root):
     index = R.Index(root, P.Files(root), skip_broken=True)
     out = _rules_before(data, root, index)
     if index.broken:
-        out = _said(out, _broken_note(root, data.get("session_id"), index.broken, always=bool(out)))
+        out = _said(out, _or_nothing(_broken_note, root, data.get("session_id"), index.broken, bool(out)))
     return out
 
 

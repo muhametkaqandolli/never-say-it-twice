@@ -190,7 +190,7 @@ def _hits(index, tool, tool_input, text, cwd):
     root, added, found = index.root, None, []
     for rec in index.active():
         try:
-            frozen = FZ.breaks(rec, root, tool, text, cwd) is not None
+            frozen = bool(FZ.breaks(rec, root, tool, text, cwd))
             if added is None and tool in EDIT_TOOLS and (rec.get("enforce") or {}).get("content"):
                 added = added_lines(root, tool, tool_input)
             what = text if frozen else _found(rec, tool, text, added or ())
@@ -275,7 +275,7 @@ def check(root, tool, tool_input, cwd=None, index=None):
     out = {"hookSpecificOutput": dict(spec, hookEventName="PreToolUse")}
     if unsaved is not None:
         out["systemMessage"] = redactor.text(
-            "never-say-it-twice couldn't save that rule %s was broken (%s). Its block holds, but breaks aren't counted "
+            "never-say-it-twice couldn't save that rule %s was broken (%s). Blocks still hold, but breaks aren't counted "
             "until %s can be written." % (", ".join(r["id"] for r in denied + reminded),
                                           getattr(unsaved, "strerror", None) or unsaved, STATE_DIR))
     return out

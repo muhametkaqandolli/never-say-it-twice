@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import unittest
+from unittest import mock
 
 from tests.helpers import RECORDS, Project
 
@@ -186,6 +187,14 @@ class KeepBlocking(unittest.TestCase):
         self.break_record("r2")
         self.assertIn("r2.json", self.bash("git push --force")["systemMessage"])
         self.assertEqual(self.bash("ls"), {})  # it can't be noted as said, so not at every call
+
+    def test_telling_the_person_never_costs_the_block(self):
+        self.break_record("r2")
+        for error in (OSError("full"), ValueError("outside"), TypeError("odd")):
+            with self.subTest(error=error), mock.patch("nsit.state.save_session", side_effect=error):
+                out = self.bash("git push --force")
+                self.assertEqual(self.decision(out), "deny")
+                self.assertIn("r2.json", out["systemMessage"])
 
     def test_all_well_says_nothing(self):
         self.assertEqual(self.bash("ls"), {})
