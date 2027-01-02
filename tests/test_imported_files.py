@@ -93,6 +93,15 @@ class ImportedFiles(unittest.TestCase):
             self.assertEqual(P.instruction_files(p.root), ["CLAUDE.md", "AGENTS.md"])
         self.assertEqual(asked, [])
 
+    def test_a_file_outside_is_dropped_by_its_name(self):
+        """A drive or a mount that is away would hold up each session start."""
+        outside = os.path.join(os.path.dirname(self.project().root), "away", "x.md").replace("\\", "/")
+        p = self.project("@%s\n@../away/x.md\n@AGENTS.md\n" % outside)
+        real, asked = os.path.realpath, []
+        with mock.patch("os.path.realpath", lambda path, **how: asked.append(str(path)) or real(path, **how)):
+            self.assertEqual(P.instruction_files(p.root), ["CLAUDE.md", "AGENTS.md"])
+        self.assertEqual([a for a in asked if "away" in a], [])
+
     def test_a_rule_kept_in_an_imported_file_does_not_break_itself(self):
         p = self.project("@docs/style.md\n", {"docs/style.md": "- Never use console.log in the app.\n- Use tabs.\n"})
         code, out, err = p.run("replace", "docs/style.md:1", "--rule", "Never use console.log in the app", "--why", "it leaks",

@@ -19,7 +19,7 @@ import re
 from . import rules as R
 from .capture import shorten_pastes
 from .util import (RULES_DIR, STATE_DIR, NotUtf8, Outside, atomic_write, changed, git, is_utf8, now_iso, one_line,
-                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk)
+                   once_a_run, person, read_text, real_rel, remove_file, sentence, slugify, through_link, walk, written_inside)
 
 STORE_DIR = STATE_DIR + "/store"
 ARCHIVE = STATE_DIR + "/archive.md"
@@ -369,7 +369,8 @@ def _imported(root, by, target):
         return None
     target = target.split("#")[0]
     for name in (target, target.rstrip(".,;:!?)")):
-        rel = real_rel(root, os.path.join(os.path.dirname(by), name))
+        path = os.path.join(os.path.dirname(by), name)
+        rel = real_rel(root, path) if written_inside(root, path) else None
         path = os.path.join(root, *(rel or ".").split("/"))
         if not os.path.isfile(path):
             continue

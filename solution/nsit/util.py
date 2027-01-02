@@ -125,6 +125,12 @@ def _under(top, full):
     return os.path.relpath(full, top).replace(os.sep, "/")
 
 
+def written_inside(root, path):
+    """Whether a path is in the project as it is written. The disk is not asked about it: it may be another machine's."""
+    full = os.path.abspath(os.path.join(root, path))
+    return any(_under(top, full) for top in (os.path.abspath(root), os.path.realpath(root)))
+
+
 def project_path(root, path, base=None):
     """The project-relative path someone means ("." for the project itself), or None when it is outside: the one check
     for a path in a tool call. As it is written, and only when that is outside, as where it really is: the session may
