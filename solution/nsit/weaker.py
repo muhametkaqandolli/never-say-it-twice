@@ -173,7 +173,12 @@ def ask(command, root, tool="Bash", cwd=None):
     """Why the person should be asked about this command first, or None when it weakens no block."""
     words = own._words(command, tool)
     if words is None:
-        return _reason(root, [MAYBE]) if _other_form(command, tool) and _blocks(root) else None
+        if not _other_form(command, tool) or not _blocks(root):
+            return None
+        # A rule's id ends in random letters: `-47e` looks like sed's own e. Only whole ids go, so a real e stays.
+        for rid in R.Index(root, P.Files(root)).rules:
+            command = re.sub(r"(?<![\w-])%s(?![\w-])" % re.escape(rid), "x", command)
+        return _reason(root, [MAYBE]) if _other_form(command, tool) else None
     args = _parsed(words[1:])
     if args is None or args.dry_run or args.command not in VERBS + KEEP:
         return None

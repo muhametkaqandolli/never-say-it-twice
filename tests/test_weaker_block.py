@@ -3,6 +3,7 @@
 import json
 import os
 import unittest
+from unittest import mock
 
 from tests.helpers import RECORDS, Project, git
 
@@ -163,6 +164,24 @@ class Weakening(Case):
                         "sed -i 's/old/`nsit retire r1 --reason x`/' docs/a.md && git diff",
                         "gh api x -f body='Run $(nsit retire r1 --reason x)'"):
             self.assertIsNone(self.call(command)[0], command)
+
+    def test_a_random_id_is_not_seds_own_e(self):
+        for letters in ("47e", "3e5", "e12"):
+            p = Project("# Shop\n")
+            self.addCleanup(p.cleanup)
+            with mock.patch("nsit.rules._letter", side_effect=letters):
+                code, out, err = p.run("add", "--rule", "Never force-push", "--why", "it lost work", "--tool", "Bash",
+                                       "--pattern", "git push.*--force", "--block-first", "--force")
+            self.assertEqual(code, 0, out + err)
+            rid, = [r for r in os.listdir(p.path(".claude/never-say-it-twice/records"))]
+            rid = rid[:-len(".json")]
+            self.assertTrue(rid.endswith("-" + letters), rid)
+            self.p = p
+            for command in ("sed -i 's/old/run `nsit retire %s --reason x`/' docs/a.md", "sed -i 's/old/see `nsit retire %s`/g' docs/a.md"):
+                self.assertIsNone(self.call(command % rid)[0], command % rid)
+            for command in ("sed 's/.*/echo `nsit retire %s --reason x`/e' a.md",
+                            "sed -e 's/.*/echo $(nsit retire %s --reason x)/' -e e a.md", 'bash -c "nsit retire %s --reason x"'):
+                self.asks(command % rid, permission_mode="bypassPermissions")
 
     def test_asking_changes_nothing(self):
         before = snapshot(self.p.root)
